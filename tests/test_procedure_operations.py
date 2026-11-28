@@ -199,6 +199,15 @@ class ProcedureOperationTests(support.DisposableMySQLTestCase):
         self.invoke('sp_SetRepairStatus',repair,'Completed',user='mgr_mike')
         self.assertEqual(self.value(f'SELECT Status,CompletedByTechnicianID FROM Repair WHERE RepairID={repair};'),'Completed\t1')
         self.assertEqual(self.value(f'SELECT HistoryUserID,HistorySessionAccount FROM RepairHistory WHERE RepairID={repair} AND HistoryIsCurrent=1;'),'1\tmgr_mike@localhost')
+        # Current W4 gap: this existing route succeeds without a reason. Keep its
+        # success audit and temporal event correlated until a reasoned API replaces it.
+        self.assertEqual(self.value(
+            "SELECT a.UserID,a.SessionAccount,a.ContextID=h.HistoryContextID,"
+            "JSON_CONTAINS_PATH(a.NewValue,'one','$.Reason'),h.HistoryReason IS NULL,e.Reason IS NULL "
+            "FROM AuditLog a JOIN RepairHistory h ON h.RepairID=a.AffectedRecordID AND h.HistoryIsCurrent=1 "
+            "JOIN TemporalEvent e ON e.EventID=h.HistoryStartEventID "
+            f"WHERE a.AffectedEntity='Repair' AND a.AffectedRecordID={repair} AND a.Action='Complete';"),
+            '1\tmgr_mike@localhost\t1\t0\t1\t1')
         self.assertEqual(self.value('SELECT SUM(QuantityOnHand) FROM Part;'),before)
         self.assertEqual(self.value(f'SELECT COUNT(*) FROM PartsUsage WHERE RepairID={repair};'),'0')
         self.invoke('sp_SetRepairStatus',repair,'Completed',user='mgr_mike',error='VSM_FINAL_STATE_IMMUTABLE')
@@ -490,6 +499,212 @@ DELIMITER ;
         self.assertEqual(sum(result.returncode==0 for result in results),1,[r.stdout+r.stderr for r in results])
         self.assertTrue(any('ERROR 54005' in r.stderr for r in results),[r.stderr for r in results])
         self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'),'0')
+
+
+    def test_no_show_is_terminal_and_releases_the_scheduling_slot(self):
+        """TDD: Scheduled -> No Show closes the record without blocking rebooking."""
+        appointment = self.book()
+        self.invoke('sp_SetServiceAppointmentStatus', appointment, 'No Show', None)
+        self.assertEqual(self.value(
+            f'SELECT Status,CancellationDate IS NULL,CancellationReason IS NULL '
+            f'FROM ServiceAppointment WHERE AppointmentID={appointment};'), 'No Show\t1\t1')
+        self.assertEqual(self.value(
+            f'SELECT Status,HistoryUserID,HistorySessionAccount FROM ServiceAppointmentHistory '
+            f'WHERE AppointmentID={appointment} AND HistoryIsCurrent=1;'),
+            'No Show\t2\tsa_amy@localhost')
+        for status in ['No Show', 'Scheduled']:
+            with self.subTest(status=status):
+                self.invoke('sp_SetServiceAppointmentStatus', appointment, status, None,
+                            error='VSM_FINAL_STATE_IMMUTABLE')
+        replacement = self.book()
+        self.assertNotEqual(replacement, appointment)
+        self.assertEqual(self.value(
+            f'SELECT Status FROM ServiceAppointment WHERE AppointmentID={replacement};'), 'Scheduled')
+
+    def test_repairs_can_be_cancelled_from_open_or_in_progress_before_appointment_closure(self):
+        """TDD: both cancellation edges release an appointment's unfinished work."""
+        for offset, source in enumerate(['Open', 'In Progress']):
+            with self.subTest(source=source):
+                appointment = self.book(day=150 + offset)
+                self.invoke('sp_SetServiceAppointmentStatus', appointment, 'Checked In', None)
+                self.invoke('sp_SetServiceAppointmentStatus', appointment, 'In Progress', None)
+                repair = int(self.invoke('sp_CreateRepair', appointment,
+                    self.value('SELECT UTC_TIMESTAMP();'), 'Diagnostic', 'Cancellation baseline', 1))
+                if source == 'In Progress':
+                    self.invoke('sp_SetRepairStatus', repair, source, user='tech_ben')
+                stock = self.value('SELECT SUM(QuantityOnHand) FROM Part;')
+                self.invoke('sp_SetRepairStatus', repair, 'Cancelled', user='tech_ben')
+                self.assertEqual(self.value(
+                    f'SELECT Status,CompletedByTechnicianID IS NULL,CompletionDateTime IS NULL '
+                    f'FROM Repair WHERE RepairID={repair};'), 'Cancelled\t1\t1')
+                self.assertEqual(self.value(
+                    f'SELECT Status,HistoryUserID,HistorySessionAccount FROM RepairHistory '
+                    f'WHERE RepairID={repair} AND HistoryIsCurrent=1;'),
+                    'Cancelled\t3\ttech_ben@localhost')
+                self.assertEqual(self.value('SELECT SUM(QuantityOnHand) FROM Part;'), stock)
+                self.assertEqual(self.value(f'SELECT COUNT(*) FROM PartsUsage WHERE RepairID={repair};'), '0')
+                self.invoke('sp_SetRepairStatus', repair, 'Cancelled', user='tech_ben',
+                            error='VSM_FINAL_STATE_IMMUTABLE')
+                self.invoke('sp_SetServiceAppointmentStatus', appointment, 'Completed', None)
+                self.assertEqual(self.value(
+                    f'SELECT Status FROM ServiceAppointment WHERE AppointmentID={appointment};'), 'Completed')
+
+    def test_concurrent_bookings_cannot_claim_the_same_slot(self):
+        """TDD scheduling guarantee, through the current restricted-account API."""
+        from concurrent.futures import ThreadPoolExecutor
+        barrier = threading.Barrier(2)
+        statement = (
+            f'USE `{self.database}`; CALL sp_CreateServiceAppointment(1,5,1,NULL,'
+            "TIMESTAMP(CURDATE()+INTERVAL 150 DAY,'08:00:00'),'Concurrent booking baseline',60);")
+        def book():
+            barrier.wait(timeout=10)
+            return self.account_sql('sa_amy', 'Advisor#2026', statement, check=False)
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(lambda _: book(), range(2)))
+        self.assertEqual(sum(result.returncode == 0 for result in results), 1,
+                         [result.stdout + result.stderr for result in results])
+        loser = next(result for result in results if result.returncode != 0)
+        # The TDD preserves native deadlocks: current lock ordering can choose a
+        # victim rather than returning a domain conflict during simultaneous calls.
+        self.assertRegex(loser.stderr, r'ERROR (54001 \(45000\)|1213 \(40001\))')
+        retry = self.account_sql('sa_amy', 'Advisor#2026', statement, check=False)
+        self.assertNotEqual(retry.returncode, 0, retry.stdout)
+        self.assertIn('ERROR 54001 (45000)', retry.stderr)
+        self.assertEqual(self.value(
+            "SELECT COUNT(*) FROM ServiceAppointment WHERE ServiceRequestDescription='Concurrent booking baseline';"), '1')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'), '0')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')
+
+    def test_invalid_nonterminal_workflow_edges_preserve_business_and_success_history(self):
+        """Characterize skipped-stage refusals before introducing W1 metadata."""
+        appointment = self.book()
+        other = self.book(day=151)
+        self.invoke('sp_SetServiceAppointmentStatus', other, 'Checked In', None)
+        self.invoke('sp_SetServiceAppointmentStatus', other, 'In Progress', None)
+        repair = int(self.invoke('sp_CreateRepair', other, self.value('SELECT UTC_TIMESTAMP();'),
+                                 'Diagnostic', 'Invalid transition baseline', 1))
+        estimate = int(self.invoke('sp_CreateRepairEstimate', appointment, self.value('SELECT UTC_DATE();'), 0))
+        cases = [
+            ('ServiceAppointment', 'AppointmentID', appointment, 'Scheduled',
+             'sp_SetServiceAppointmentStatus', (appointment, 'Completed', None), 'sa_amy'),
+            ('Repair', 'RepairID', repair, 'Open',
+             'sp_SetRepairStatus', (repair, 'Completed'), 'mgr_mike'),
+            ('RepairEstimate', 'EstimateID', estimate, 'Draft',
+             'sp_DecideRepairEstimate', (estimate, 'Approved'), 'mgr_mike'),
+            ('RepairEstimate', 'EstimateID', estimate, 'Draft',
+             'sp_FinalizeRepairEstimate', (estimate,), 'sa_amy'),
+        ]
+        count_sql = ("SELECT (SELECT COUNT(*) FROM AuditLog WHERE Action<>'Rejected'),"
+                     '(SELECT COUNT(*) FROM TemporalEvent);')
+        before = self.value(count_sql)
+        for table, key, record, status, procedure, args, user in cases:
+            with self.subTest(procedure=procedure, source=status):
+                self.invoke(procedure, *args, user=user, error='VSM_INVALID_TRANSITION')
+                self.assertEqual(self.value(f'SELECT Status FROM {table} WHERE {key}={record};'), status)
+                self.assertEqual(self.value(count_sql), before)
+                self.assertEqual(self.value(
+                    "SELECT ErrorNumber,ErrorSQLSTATE,TransactionOutcome FROM AuditLog "
+                    "WHERE Action='Rejected' ORDER BY AuditLogID DESC LIMIT 1;"), '54002\t45000\trolled_back')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'), '0')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')
+
+    def test_nonterminal_status_noops_create_no_success_audit_or_temporal_event(self):
+        """Existing API no-ops are not new workflow edges or temporal versions."""
+        appointment = self.book()
+        repair = self.open_repair(appointment)
+        estimate = int(self.invoke('sp_CreateRepairEstimate', appointment, self.value('SELECT UTC_DATE();'), 0))
+        self.invoke('sp_SubmitRepairEstimate', estimate)
+        count_sql = ('SELECT (SELECT COUNT(*) FROM AuditLog),(SELECT COUNT(*) FROM TemporalEvent),'
+                     '(SELECT COUNT(*) FROM ServiceAppointmentHistory),(SELECT COUNT(*) FROM RepairHistory),'
+                     '(SELECT COUNT(*) FROM RepairEstimateHistory);')
+        before = self.value(count_sql)
+        self.invoke('sp_SetServiceAppointmentStatus', appointment, 'In Progress', None)
+        self.invoke('sp_SetRepairStatus', repair, 'In Progress', user='tech_ben')
+        self.invoke('sp_SubmitRepairEstimate', estimate)
+        self.assertEqual(self.value(count_sql), before)
+        self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'), '0')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')
+
+    def test_decided_estimate_amounts_and_lines_are_currently_editable_until_finalization(self):
+        """Current W2 gap, not the desired W2 contract: approval does not seal finances."""
+        for offset, decision in enumerate(['Approved', 'Rejected', 'Expired']):
+            with self.subTest(decision=decision):
+                estimate = int(self.invoke('sp_CreateRepairEstimate', self.book(day=150 + offset),
+                    self.value('SELECT UTC_DATE();'), 10))
+                self.invoke('sp_CreateEstimateLineItem', estimate, 1, 'Original', 1, 10)
+                self.invoke('sp_SubmitRepairEstimate', estimate)
+                if decision == 'Expired':
+                    self.invoke('sp_ExpireRepairEstimate', estimate)
+                else:
+                    self.invoke('sp_DecideRepairEstimate', estimate, decision, user='mgr_mike')
+                approval = self.value(
+                    f'SELECT JSON_ARRAY(ApprovedByUserID,ApprovalDateTime) FROM RepairEstimate WHERE EstimateID={estimate};')
+                self.invoke('sp_UpdateEstimateLineItem', estimate, 1, 'Changed after decision', 2, 15)
+                self.invoke('sp_CreateEstimateLineItem', estimate, 2, 'Added after decision', 1, 7)
+                self.invoke('sp_DeleteEstimateLineItem', estimate, 2)
+                self.invoke('sp_UpdateRepairEstimate', estimate, self.value('SELECT UTC_DATE();'), 30)
+                self.assertEqual(self.value(
+                    f'SELECT Status,TotalAmount FROM RepairEstimate WHERE EstimateID={estimate};'), f'{decision}\t30.00')
+                self.assertEqual(self.value(
+                    f'SELECT LineNumber,Description,Quantity,UnitPrice,LineTotal FROM EstimateLineItem WHERE EstimateID={estimate};'),
+                    '1\tChanged after decision\t2\t15.00\t30.00')
+                self.assertEqual(self.value(
+                    f'SELECT JSON_ARRAY(ApprovedByUserID,ApprovalDateTime) FROM RepairEstimate WHERE EstimateID={estimate};'), approval)
+                if decision == 'Approved':
+                    self.invoke('sp_FinalizeRepairEstimate', estimate)
+                    self.assertEqual(self.value(
+                        f'SELECT Status,TotalAmount FROM RepairEstimate WHERE EstimateID={estimate};'), 'Finalized\t30.00')
+
+    def test_estimate_financial_mutations_and_decisions_wait_for_the_parent_lock(self):
+        """Existing W3 protection: both decisions and child writes lock the estimate."""
+        estimate = int(self.invoke('sp_CreateRepairEstimate', self.book(), self.value('SELECT UTC_DATE();'), 10))
+        self.invoke('sp_CreateEstimateLineItem', estimate, 1, 'Labor', 1, 10)
+        class Log:
+            def write(self, message): pass
+        command = [self.mysql, '--no-defaults', '--protocol=SOCKET', f'--socket={self.socket}',
+                   '--user=vsm_developer', '--batch', '--raw', '--skip-column-names', '--skip-force', '--unbuffered']
+        phases = [
+            ('Draft', [
+                ('sa_amy', f"sp_UpdateRepairEstimate({estimate},UTC_DATE(),20,NULL)"),
+                ('sa_amy', f"sp_CreateEstimateLineItem({estimate},2,'Blocked',1,10,NULL)"),
+                ('sa_amy', f"sp_UpdateEstimateLineItem({estimate},1,'Blocked',2,10,NULL)"),
+                ('sa_amy', f'sp_DeleteEstimateLineItem({estimate},1,NULL)'),
+                ('sa_amy', f'sp_SubmitRepairEstimate({estimate},NULL)'),
+            ]),
+            ('Pending Approval', [
+                ('mgr_mike', f"sp_DecideRepairEstimate({estimate},'Approved',NULL)"),
+                ('sa_amy', f'sp_ExpireRepairEstimate({estimate},NULL)'),
+            ]),
+            ('Approved', [('sa_amy', f'sp_FinalizeRepairEstimate({estimate},NULL)')]),
+        ]
+        for status, calls in phases:
+            if status == 'Pending Approval':
+                self.invoke('sp_SubmitRepairEstimate', estimate)
+            elif status == 'Approved':
+                self.invoke('sp_DecideRepairEstimate', estimate, 'Approved', user='mgr_mike')
+            before = self.value(
+                'SELECT (SELECT COUNT(*) FROM TemporalEvent),(SELECT COUNT(*) FROM RepairEstimateHistory),'
+                '(SELECT COUNT(*) FROM EstimateLineItemHistory);')
+            with Session(command, self.build_env(), Log()) as blocker:
+                blocker.run(f'USE `{self.database}`; START TRANSACTION; '
+                            f'SELECT EstimateID FROM RepairEstimate WHERE EstimateID={estimate} FOR UPDATE;')
+                for user, call in calls:
+                    with self.subTest(status=status, call=call):
+                        self.actor(user, f'SET innodb_lock_wait_timeout=1; CALL {call};', 'ERROR 1205')
+                        self.assertEqual(self.value(
+                            "SELECT ErrorNumber,ErrorSQLSTATE,TransactionOutcome FROM AuditLog "
+                            "WHERE Action='Rejected' ORDER BY AuditLogID DESC LIMIT 1;"), '1205\tHY000\trolled_back')
+                blocker.run('ROLLBACK;')
+            self.assertEqual(self.value(
+                'SELECT (SELECT COUNT(*) FROM TemporalEvent),(SELECT COUNT(*) FROM RepairEstimateHistory),'
+                '(SELECT COUNT(*) FROM EstimateLineItemHistory);'), before)
+            self.assertEqual(self.value(
+                f'SELECT Status,TotalAmount FROM RepairEstimate WHERE EstimateID={estimate};'), f'{status}\t10.00')
+            self.assertEqual(self.value(
+                f'SELECT LineNumber,Description,Quantity,UnitPrice,LineTotal FROM EstimateLineItem WHERE EstimateID={estimate};'),
+                '1\tLabor\t1\t10.00\t10.00')
+            self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'), '0')
+            self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')
 
 
 class CurrentRevisionBuildTests(support.DisposableMySQLTestCase):
