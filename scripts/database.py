@@ -18,6 +18,11 @@ def checksum(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def literal(value):
+    # Environment preflight rejects NO_BACKSLASH_ESCAPES.
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "''") + "'"
+
+
 class RunLog:
     def __init__(self, directory):
         directory.mkdir(parents=True, exist_ok=True)

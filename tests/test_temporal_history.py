@@ -6,7 +6,7 @@ import subprocess
 
 import mysql_test_support as support
 import test_reference_identity as identity
-from generate_temporal_history import TABLES
+from temporal_contract import TABLES
 
 
 class TemporalHistoryTests(support.Version006TestCase):

@@ -4,8 +4,10 @@ import json
 from pathlib import Path
 import re
 
-from database import checksum, Session
-from migrate import literal, schema_fingerprints, verify_objects
+from database import checksum, literal, Session
+from migrate import METADATA_TABLES
+from schema_validation import schema_fingerprints, verify_objects
+from schema_validation import validate_initial_policy as _validate_initial_policy
 
 VERSION = 6
 REVISION = 7
@@ -73,9 +75,7 @@ def validate_revision(session, contract):
 
 
 def validate_initial_policy(session, contract):
-    rows = session.run('SELECT JSON_ARRAY(RoleType, ProcedureName) FROM RoleProcedurePermission ORDER BY RoleType, ProcedureName;')
-    if [json.loads(row) for row in rows.splitlines()] != contract['application_entitlements']:
-        raise ValueError('Revision-007 application entitlement mismatch')
+    _validate_initial_policy(session, contract, context='Revision-007')
 
 
 def load_current_migrations(sql_dir, inputs, contract):
@@ -176,7 +176,7 @@ def install(session, command, env, log, database, inputs, contract, sha, dirty, 
         for principal, sql in reader_grants:
             get_admin().run(sql)
             log.write(f'ADMIN existing role reader grants: {database} {principal}')
-        objects = schema_fingerprints(session, database)
+        objects = schema_fingerprints(session, database, excluded_tables=METADATA_TABLES)
         verify_objects(objects, {k: v['checksum'] for k, v in contract['objects'].items()}, 'Consolidated revision 007')
         validate_initial_policy(session, contract)
         statements = ['START TRANSACTION;']

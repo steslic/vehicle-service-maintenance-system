@@ -7,8 +7,7 @@ import os
 import re
 import subprocess
 
-from database import BUILD_SQL_MODE
-from migrate import literal
+from database import BUILD_SQL_MODE, literal
 
 
 SCHEMA_PRIVILEGES = ("SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, "
