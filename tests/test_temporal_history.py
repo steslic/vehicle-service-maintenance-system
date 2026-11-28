@@ -13,7 +13,7 @@ class TemporalHistoryTests(support.Version006TestCase):
     actor = identity.ReferenceIdentityTests.actor
     service = identity.ReferenceIdentityTests.service
     book = identity.ReferenceIdentityTests.book
-    open_repair = identity.ReferenceIdentityTests.open_repair
+    open_repair = support.Version006TestCase.open_repair
     remove_demo_accounts = identity.ReferenceIdentityTests.remove_demo_accounts
 
     def setUp(self):
