@@ -326,7 +326,7 @@ DELIMITER ;
         self.assertEqual(self.value(f'SELECT COUNT(*) FROM CustomerHistory WHERE CustomerID={customer} AND HistoryIsCurrent=1;'), '0')
         self.assertNotEqual(self.value("SELECT COUNT(*) FROM AuditLog WHERE ErrorNumber IS NULL;"), '0')
         before = self.application_snapshot()
-        self.assertEqual(len(before), 38)
+        self.assertEqual(len(before), 41)
         diagnostic = self.diagnostic(self.appointment_sql(duration=0))
         self.assert_application(diagnostic, 'VSM_INVALID_APPOINTMENT')
         self.assert_only_rejection_added(before)

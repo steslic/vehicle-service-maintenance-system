@@ -408,6 +408,56 @@ INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES
 ('Service Advisor','sp_DeleteInvoiceLineItem'),
 ('Manager','sp_DeleteInvoiceLineItem');
 
+-- Steps 1–2 describe the current rules; runtime procedures do not read this
+-- policy yet. Approved/Rejected/Expired estimates remain financially editable,
+-- and the current manager status-completion override does not require a reason.
+INSERT INTO WorkflowState (EntityType,Status,IsInitial,IsTerminal,LocksFinancialContent) VALUES
+('ServiceAppointment','Scheduled',1,0,0),
+('ServiceAppointment','Checked In',0,0,0),
+('ServiceAppointment','In Progress',0,0,0),
+('ServiceAppointment','Completed',0,1,0),
+('ServiceAppointment','Cancelled',0,1,0),
+('ServiceAppointment','No Show',0,1,0),
+('Repair','Open',1,0,0),
+('Repair','In Progress',0,0,0),
+('Repair','Completed',0,1,0),
+('Repair','Cancelled',0,1,0),
+('RepairEstimate','Draft',1,0,0),
+('RepairEstimate','Pending Approval',0,0,0),
+('RepairEstimate','Approved',0,0,0),
+('RepairEstimate','Rejected',0,1,0),
+('RepairEstimate','Expired',0,1,0),
+('RepairEstimate','Finalized',0,1,1),
+('Invoice','Draft',1,0,0),
+('Invoice','Finalized',0,1,1);
+
+-- ProcedureName is the operation key: normal and supervisor completion have
+-- separate permission rows even though they share the same source/destination.
+INSERT INTO WorkflowTransition (EntityType,FromStatus,ToStatus,ProcedureName,RequiresReason) VALUES
+('ServiceAppointment','Scheduled','Checked In','sp_SetServiceAppointmentStatus',0),
+('ServiceAppointment','Scheduled','Cancelled','sp_SetServiceAppointmentStatus',0),
+('ServiceAppointment','Scheduled','No Show','sp_SetServiceAppointmentStatus',0),
+('ServiceAppointment','Checked In','In Progress','sp_SetServiceAppointmentStatus',0),
+('ServiceAppointment','In Progress','Completed','sp_SetServiceAppointmentStatus',0),
+('Repair','Open','In Progress','sp_SetRepairStatus',0),
+('Repair','Open','Cancelled','sp_SetRepairStatus',0),
+('Repair','In Progress','Cancelled','sp_SetRepairStatus',0),
+('Repair','In Progress','Completed','sp_SetRepairStatus',0),
+('Repair','In Progress','Completed','sp_CompleteRepair',0),
+('RepairEstimate','Draft','Pending Approval','sp_SubmitRepairEstimate',0),
+('RepairEstimate','Pending Approval','Approved','sp_DecideRepairEstimate',0),
+('RepairEstimate','Pending Approval','Rejected','sp_DecideRepairEstimate',0),
+('RepairEstimate','Pending Approval','Expired','sp_ExpireRepairEstimate',0),
+('RepairEstimate','Approved','Finalized','sp_FinalizeRepairEstimate',0),
+('Invoice','Draft','Finalized','sp_FinalizeInvoice',0);
+
+INSERT INTO WorkflowTransitionRole (EntityType,FromStatus,ToStatus,ProcedureName,RoleType)
+SELECT t.EntityType,t.FromStatus,t.ToStatus,t.ProcedureName,p.RoleType
+FROM WorkflowTransition t
+JOIN RoleProcedurePermission p ON p.ProcedureName=t.ProcedureName
+WHERE NOT (t.EntityType='Repair' AND t.ToStatus='Completed'
+           AND t.ProcedureName='sp_SetRepairStatus' AND p.RoleType='Technician');
+
 SET timestamp = 0;
 
 SET @history_snapshot_at = UTC_TIMESTAMP(6);

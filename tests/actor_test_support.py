@@ -17,8 +17,8 @@ class RegisteredActorMixin:
         self.addCleanup(self.remove_demo_accounts)
         result = self.build('--with-demo-accounts')
         self.assert_success(result)
-        self.assertIn('PASS\t45', result.stdout)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (276 objects)', result.stdout)
+        self.assertIn('PASS\t50', result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (279 objects)', result.stdout)
 
     def remove_demo_accounts(self):
         self.admin_sql("DROP USER IF EXISTS 'sa_amy'@'localhost', 'tech_ben'@'localhost', 'mgr_mike'@'localhost', "

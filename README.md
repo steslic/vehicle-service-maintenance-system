@@ -11,7 +11,7 @@ Rutgers University, 01:198:437 Database Systems, Fall 2026.
 
 The eight SQL files below are the authoritative current database sources.
 [scripts/build.py](scripts/build.py) reads the ordered [manifest](sql/build.sql),
-creates a fresh database, runs **45 SQL assertions**, and validates the reviewed
+creates a fresh database, runs **50 SQL assertions**, and validates the reviewed
 [schema contract](sql/schema_contract.json). The contract contains fingerprints
 and permission expectations, not executable SQL. Git commits and tags identify
 source versions. Builds do not update an existing database.
@@ -27,10 +27,13 @@ source versions. Builds do not update an existing database.
 | [07_tests.sql](sql/07_tests.sql) | Current SQL assertions and failure gate |
 | [08_demo_accounts.sql](sql/08_demo_accounts.sql) | Optional native application roles and fictional logins |
 
-There are **276 application objects**: 38 tables, 41 procedures, 4 functions,
+There are **279 application objects**: 41 tables, 41 procedures, 4 functions,
 6 views, and 187 triggers. Initial policy contains 55 role/procedure entitlements.
-The 38 tables include 17 mirrored histories, a temporal event directory, protected
-contexts, reference/security policy, and the append-only operational audit log.
+The 41 tables include 17 mirrored histories, a temporal event directory, protected
+contexts, reference/security policy, three descriptive workflow-policy tables,
+and the append-only operational audit log. Workflow metadata currently records
+existing behavior; procedures and triggers continue to enforce it. See the
+[W1–W4 baseline and acceptance checkpoints](docs/procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12).
 The build phases are tables → indexes → foreign keys → procedures → views/reports
 → fixture/snapshots → triggers → optional accounts → SQL tests → validation.
 Indexes precede foreign keys to avoid redundant implicit indexes.
@@ -75,7 +78,7 @@ python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
     --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --with-demo-accounts
 ```
 
-Expect `PASS 45`, `CURRENT SCHEMA: VERIFIED (276 objects)`, and final `SUCCESS`.
+Expect `PASS 50`, `CURRENT SCHEMA: VERIFIED (279 objects)`, and final `SUCCESS`.
 The standard project database name is `vehicle_service_maintenance` when
 `--database` is omitted; explicit development names make disposable work clear.
 Use an absolute script path when running outside the checkout. The runner resolves
@@ -207,7 +210,7 @@ are skipped merely because an account lacks authority.
 
 [GitHub Actions](.github/workflows/database-ci.yml) checks Python syntax, whitespace,
 manifest and contract integrity, then runs the same full discovery command. Coverage
-includes clean-checkout builds, all 45 SQL assertions, every current object,
+includes clean-checkout builds, all 50 SQL assertions, every current object,
 authorization, reference data, identity, diagnostics, stock/financial invariants,
 rollback, concurrent writers, auditing, and all 17 history tables. The live demo and
 read-only performance examples are also exercised. The

@@ -1,6 +1,12 @@
 -- Final secondary indexes, including constraint-supporting keys.
 USE vehicle_service_maintenance;
 
+ALTER TABLE `WorkflowState` ADD UNIQUE KEY `uq_WorkflowState_InitialEntity` (`InitialEntity`);
+ALTER TABLE `WorkflowState` ADD KEY `fk_WorkflowState_Status` (`StatusIndicator`,`Status`);
+ALTER TABLE `WorkflowTransition` ADD KEY `fk_WorkflowTransition_ToState` (`EntityType`,`ToStatus`);
+ALTER TABLE `WorkflowTransition` ADD KEY `fk_WorkflowTransition_Procedure` (`ProcedureIndicator`,`ProcedureName`);
+ALTER TABLE `WorkflowTransitionRole` ADD KEY `fk_WorkflowTransitionRole_Role` (`RoleType`);
+
 ALTER TABLE `AuditLog` ADD KEY `UserID` (`UserID`);
 ALTER TABLE `AuditLog` ADD KEY `idx_AuditLog_Entity_Record` (`AffectedEntity`,`AffectedRecordID`,`Timestamp`);
 ALTER TABLE `AuditLog` ADD KEY `idx_AuditLog_Context` (`ContextID`);

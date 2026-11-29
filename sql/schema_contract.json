@@ -222,9 +222,9 @@
     ]
   ],
   "input_sha256": {
-    "01_schema.sql": "66708d61966f828d7a4ade5d179ae223871df56199184b11720a664dedf55f45",
-    "06_sample_data.sql": "1f213b77dc809d00fd199f59beeb6799a468afe5bbd400ff29d6a486fcc8108e",
-    "07_tests.sql": "6659424458cfdb548a9a7af1041c4ce524c68e30a1095f7e8e5f27de4f0920d4",
+    "01_schema.sql": "df01c7108df9d936253d1e83127f389a54ab1f61c770a048ab9976c2d30f7048",
+    "06_sample_data.sql": "b8a21c97decfe122f47e486979dde48c2215e7a1be9a696c7aee00142b27610d",
+    "07_tests.sql": "62cb9aee5028d3e423301d7f84bd842de6f87bc2f1dfbce4bb891206bcd2de0c",
     "08_demo_accounts.sql": "de13fd038b70950d0ce4a9989e8fd65b9e95fb0568c03c490d2201c80019333d"
   },
   "native_roles": {
@@ -425,6 +425,9 @@
     "TABLE:userrolepolicyhistory": "366c506be652f422db14c1ccf4083177f8c854406cde18ba0eef7e00135e93ca",
     "TABLE:vehicle": "8f9cbb7d7bcaf8816d288691d3d699820beaf12d4cc620851cb48cec0d06f72b",
     "TABLE:vehiclehistory": "31a17f12f5e5fe1befa2c2e3f91a608d64e4ea7d4b9f6f384bbab10e84a1efcd",
+    "TABLE:workflowstate": "de9a9fdeea3ee2de47f891093a42f2583c773acfc95608652fd6e5a508f2ab41",
+    "TABLE:workflowtransition": "39e71e61ad8f964dd4785f68318bf270616d9e18e51bd5eb9c9891a2f7793832",
+    "TABLE:workflowtransitionrole": "20ec4416cad6126f079ac21b7b66d7feaa36f670d8fb78ba6d8cc580f548006f",
     "TRIGGER:trg_auditlog_indicator_bi": "592182f2a809eb76f09f2f1a7bb933114e115457661ade7be68133f8ae02b495",
     "TRIGGER:trg_auditlog_indicator_bu": "05972023351dd078eed1a3c40a738ac335b7fe1548432fb99e81902ad110ef7f",
     "TRIGGER:trg_auditlog_protect_bd": "d707e3c7c092b728712175258c172bbc1aae03b5bd9df42db29deae60971fa1f",

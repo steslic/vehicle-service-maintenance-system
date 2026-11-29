@@ -148,7 +148,7 @@ class SafeBuildTests(CurrentBuildTestCase):
                                         "DROP ROLE IF EXISTS 'role_service_advisor', 'role_technician', 'role_manager';"))
         result = self.build("--with-demo-accounts")
         self.assert_success(result)
-        self.assertIn("PASS\t45\n", result.stdout)
+        self.assertIn("PASS\t50\n", result.stdout)
         self.assertNotIn("\tFAIL\t", result.stdout)
         self.assertNotIn("\tSKIP\t", result.stdout)
         # Also execute the existing manual T-11 permission cases using real logins.
@@ -188,7 +188,7 @@ class SafeBuildTests(CurrentBuildTestCase):
         log = logs[0].read_text()
         for text in ('SOURCE COMMIT: '+sha, 'WORKTREE DIRTY: false', 'MYSQL CLIENT:',
                      'MYSQL SERVER AND SETTINGS:', 'PREFLIGHT: PASS', 'OPERATION 01_schema.sql',
-                     'OPERATION 07_tests.sql', 'PASS\t45', 'FINAL STATUS: SUCCESS'):
+                     'OPERATION 07_tests.sql', 'PASS\t50', 'FINAL STATUS: SUCCESS'):
             self.assertIn(text, log)
         self.assertNotIn('OPERATION migration', log)
         self.assertNotIn('root@', log)
@@ -246,7 +246,7 @@ class SafeBuildTests(CurrentBuildTestCase):
             self.assertFalse((self.fixture / 'sql' / name).exists())
         result = self.build()
         self.assert_success(result)
-        self.assertIn('PASS\t45', result.stdout)
+        self.assertIn('PASS\t50', result.stdout)
         self.assertIn('ADMINISTRATIVE ACCOUNT: vsm_admin@localhost', result.stdout)
         self.assertNotIn('OPERATION migration', result.stdout)
         self.validate_current_schema()
@@ -307,7 +307,7 @@ class SafeBuildTests(CurrentBuildTestCase):
     def test_current_builds_reproduce_fixture_payloads_and_native_json_types(self):
         self.assert_success(self.build())
         data = self.fixture_payloads()
-        self.assertEqual(len(data), 38)
+        self.assertEqual(len(data), 41)
         types = self.audit_json_types()
         self.validate_current_schema()
         other = self.database + '_second'

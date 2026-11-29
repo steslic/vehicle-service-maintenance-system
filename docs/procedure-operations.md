@@ -125,7 +125,88 @@ logging is best effort, with no autonomous durability guarantee. See
 
 ## Validation and remaining limits
 
-Fresh builds verify all 276 object definitions, developer definers, and 55 initial
+### Incremental workflow baseline (W1–W4, steps 1–2)
+
+`WorkflowState`, `WorkflowTransition`, and `WorkflowTransitionRole` describe the
+current lifecycle below. They are setup-administered reference metadata, with no
+application write grants or mutation API. These tables are not yet read by the
+business procedures or triggers: changing a metadata row does not change current
+runtime behavior. The existing procedure/trigger rules remain authoritative until
+the controlled transition procedure is introduced in later steps.
+
+`WorkflowState` reuses the entity's `IndicatorValue` status catalog and records
+initial, terminal, and financial-lock flags. Terminal means no outgoing workflow
+edge; it does not by itself mean every field is immutable. `WorkflowTransition`
+identifies both the edge and its procedure operation, with a required-reason flag.
+`WorkflowTransitionRole` references the existing role policy; its initial rows
+agree with `RoleProcedurePermission`. Revoking a procedure entitlement remains
+independent of these descriptive rows. Procedure authorization and transition
+authorization remain distinct gates. Metadata stores no executable SQL.
+
+| Entity | From | To | Procedure operation | Roles / additional current checks |
+| --- | --- | --- | --- | --- |
+| ServiceAppointment | Scheduled | Checked In, Cancelled, No Show | `sp_SetServiceAppointmentStatus` | A, M; closure requires no unfinished repairs |
+| ServiceAppointment | Checked In | In Progress | `sp_SetServiceAppointmentStatus` | A, M |
+| ServiceAppointment | In Progress | Completed | `sp_SetServiceAppointmentStatus` | A, M; no unfinished repairs |
+| Repair | Open | In Progress, Cancelled | `sp_SetRepairStatus` | T, M; technician must own assignment |
+| Repair | In Progress | Cancelled | `sp_SetRepairStatus` | T, M; technician must own assignment |
+| Repair | In Progress | Completed | `sp_SetRepairStatus` | M; current inventory-free supervisor override |
+| Repair | In Progress | Completed | `sp_CompleteRepair` | T, M; in-progress appointment, assigned technician, validated parts and stock |
+| RepairEstimate | Draft | Pending Approval | `sp_SubmitRepairEstimate` | A, M |
+| RepairEstimate | Pending Approval | Approved, Rejected | `sp_DecideRepairEstimate` | M; records verified decision actor/time |
+| RepairEstimate | Pending Approval | Expired | `sp_ExpireRepairEstimate` | A, M |
+| RepairEstimate | Approved | Finalized | `sp_FinalizeRepairEstimate` | A, M; stored total equals lines |
+| Invoice | Draft | Finalized | `sp_FinalizeInvoice` | A, M; completed appointment, verified finalizer, total equals lines |
+
+Initial states are Scheduled, Open, Draft, and Draft respectively. Terminal states
+are appointment Completed/Cancelled/No Show; repair Completed/Cancelled; estimate
+Rejected/Expired/Finalized; and invoice Finalized. Approved estimates are not
+terminal because finalization remains permitted.
+
+The initial metadata deliberately preserves the current gaps: only Finalized
+financial documents have `LocksFinancialContent=1`, and all existing transitions
+have `RequiresReason=0`. W2 will also lock Approved/Rejected/Expired estimates and
+validate their totals before approval. W4 will replace the reason-free manager
+status-completion route with a dedicated reasoned override. Do not treat this
+metadata-only increment as enforcement of either requirement.
+
+Acceptance checkpoints for subsequent increments:
+
+- **W1:** use a controlled, actor-verified, transaction-aware transition procedure;
+  changing an allowed edge or role in metadata changes authorization. Preserve
+  specialized completion/decision/finalization checks, initial-state validation,
+  terminal-state refusals, and authorized nonterminal no-ops without new success
+  audit/history events. No-op requests still require ownership/authorization.
+- **W2:** after Approved/Rejected/Expired/Finalized, reject estimate amount changes,
+  all line mutations, and deletion; preserve decision attribution. Reject an
+  inconsistent total before approval seals it, including simultaneous financial
+  changes during the decision. Approved → Finalized must still succeed without
+  changing approved financial content; rejected/expired estimates cannot finalize.
+- **W3:** establish consistent lock order for booking/rescheduling, appointment
+  closure, repair creation/completion/reassignment, and financial parents/lines.
+  Competing operations must preserve schedule, stock, lifecycle, and total
+  invariants; use current locking reads after acquiring their shared locks.
+  Failures roll back business/success-history writes, clean protected contexts,
+  and preserve native timeout/deadlock diagnostics.
+- **W4:** require a verified manager and a nonblank recorded reason; validate repair
+  state, parent appointment, and technician attribution. Correlate the manager and
+  reason across audit, temporal event, and history. Close the old reason-free
+  route; an inventory-free override must not invent parts usage or deduct stock.
+
+Existing characterization tests in `test_procedure_operations.py` cover invalid
+edges, authorized no-ops, concurrent booking and repair creation/closure, financial
+parent locks, editable decided estimates, and the reason-free manager override.
+The last two tests intentionally assert current behavior and must be replaced
+when W2/W4 enforcement lands. `test_workflow_metadata.py` checks the independently
+specified metadata matrix, constraint failures, restricted access, and that
+metadata edits do not yet change runtime behavior.
+
+Baseline evidence: all 49 tests in `test_procedure_operations.py` passed against
+an isolated, unmodified snapshot of commit `15ecddd` on 2026-11-29, using Python
+3.14.2 and MySQL Community Server 26.7.0. Each test used a private temporary
+database/server; no installed project database was used.
+
+Fresh builds verify all 279 object definitions, developer definers, and 55 initial
 application entitlements. Read-only validation compares current definitions and
 preserves administrator-managed live policy. SQL and JSON expectations are reviewed
 source; they are never regenerated from an untrusted deployed database during
