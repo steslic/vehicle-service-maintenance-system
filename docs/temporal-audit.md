@@ -1,73 +1,44 @@
 # Temporal history and audit trail
 
-**Current revision 007:** [Procedure-only operations](procedure-operations.md) adds 29 typed mutation interfaces and removes application table/writable-view DML. Its separately pinned child contract preserves exact v006 ancestry and all existing trigger/history definitions. The v006 installation/entitlement details below remain historical context where superseded by that guide. Current fresh builds require an admin principal-collision inspection and do not silently convert existing native grants; full role/demo provisioning remains optional. Revision 007 has 41 base tables (one additional administrative table), 276 tracked objects, 45 SQL assertions, and 170 Python tests. Applications must use clean connections without caller transactions; A2 detection remains deferred.
-
-Migration [005_temporal_history.sql](../sql/migrations/005_temporal_history.sql) historically introduced row-version history without changing migrations 001–004 or replacing the existing generic `AuditLog`. The current version-006 implementation is defined by consolidated SQL files 01–08, including standardized errors and protected diagnostic propagation. Normal fresh installations use those definitions through [scripts/build.py](../scripts/build.py) and [sql/build.sql](../sql/build.sql); they do not read or execute migrations 001–006. See [SQL consolidation](sql-consolidation.md) for the phased build and baseline coverage records.
-
-Existing databases use `--migrate` to execute only pending historical/later migrations. Migration 005 remains the upgrade that initializes temporal history for a version-004 database; migration 006 subsequently standardizes errors without rebuilding its snapshots. Frozen original files under `sql/legacy/v001/` and the unchanged migrations support historical build reproduction. Stop application writes and retain a verified backup before upgrading; migration locks serialize migration runners, not application traffic. The existing implicit-DDL-commit/manual-recovery contract still applies.
+The current SQL preserves successful row versions separately from the append-only
+`AuditLog`. Source definitions are [01_schema.sql](../sql/01_schema.sql),
+[indexes](../sql/02_indexes.sql), [views](../sql/03_views_reports.sql),
+[procedures](../sql/04_procedures.sql), [triggers](../sql/05_triggers_roles.sql),
+and [initial fixtures/snapshots](../sql/06_sample_data.sql).
 
 ## Coverage and objects
 
-Every source column is copied with its SQL type and collation. Each source table below has a corresponding `<Table>History` table:
+Every ordinary source column retains its SQL type and collation in a corresponding
+`<Table>History` table. Generated source columns are captured as ordinary values.
 
 | Category | Source tables |
 | --- | --- |
 | Master data | Customer, Vehicle, Technician, Part, UserAccount |
 | Transactions | ServiceAppointment, Repair, RepairEstimate, EstimateLineItem, Invoice, InvoiceLineItem, PartsUsage |
-| Reference and security policy | IndicatorValue, UserRolePolicy, DatabasePrincipal, RoleProcedurePermission, PrincipalDelegation |
+| Reference/security policy | IndicatorValue, UserRolePolicy, DatabasePrincipal, RoleProcedurePermission, PrincipalDelegation |
 
-These are 12 business tables and five durable metadata tables. `AuditLog` remains the append-only legacy/security-event log; versioning an audit log inside itself would duplicate evidence recursively. `OperationContext`, `TemporalWriteContext`, and migration/object-version bookkeeping are transient or administrative infrastructure, not business history sources. MySQL's native account/grant tables are outside this schema.
-
-The temporal subsystem introduced by migration 005 and retained in version 006 consists of:
-
-- 17 mirrored history tables, plus `TemporalEvent` and `TemporalWriteContext`: 19 tables, bringing the schema to 40 base tables.
-- Three AFTER source-table triggers per source for insert/update/delete (51), three history-protection triggers per history table (51), and three event-directory protection triggers: **105 temporal triggers**.
-- `sp_BeginTemporalEvent`, an internal writer/actor helper, and `sp_ListAuditTrail`, the read interface.
-- `vw_AuditTrail`, a denormalized UNION ALL view over the event directory and all 17 history tables.
-
-The complete current version-006 schema has **187 triggers: 105 temporal triggers plus 82 other business, generic-audit, domain, and provenance triggers**. This count is verified against the CREATE TRIGGER definitions in file 05 and the independent version-006 baseline inventory. Migration 006 replaces 133 existing triggers across the schema; those replacements do not add 133 to the total or introduce the temporal subsystem a second time.
-
-Current definitions are organized as follows:
-
-| Authoritative source | Temporal responsibility |
-| --- | --- |
-| [sql/01_schema.sql](../sql/01_schema.sql) | Final mirrored-history, `TemporalEvent`, and `TemporalWriteContext` tables, columns, primary keys, checks, and foreign-key definitions |
-| [sql/02_indexes.sql](../sql/02_indexes.sql) | Temporal secondary indexes, including unique event links/current versions and event lookup keys |
-| [sql/03_views_reports.sql](../sql/03_views_reports.sql) | `vw_AuditTrail` and its before/after payload projections |
-| [sql/04_procedures.sql](../sql/04_procedures.sql) | `sp_BeginTemporalEvent`, identity helpers, paginated `sp_ListAuditTrail`, and standardized error/diagnostic handling |
-| [sql/05_triggers_roles.sql](../sql/05_triggers_roles.sql) | All 187 current triggers, including the 105 temporal writers/guards in their deployed action order |
-| [sql/06_sample_data.sql](../sql/06_sample_data.sql) | Fresh-install fixture loading and initial observed snapshots |
-| [sql/07_tests.sql](../sql/07_tests.sql) | Current-schema fixture and snapshot assertions |
-| [sql/08_demo_accounts.sql](../sql/08_demo_accounts.sql) | Optional native demo accounts/roles, including manager audit-reader grants |
-
-[scripts/generate_temporal_history.py](../scripts/generate_temporal_history.py) is a historical development utility that reproduces migration 005 from its explicitly frozen version-004 column/key inventory. Neither a normal fresh build nor an upgrade runs that generator. Existing databases execute the checked-in migration only when 005 is pending; fresh installations execute the consolidated definitions instead.
-
-The historical migration uses `CREATE TABLE ... SELECT ... WHERE FALSE` to copy column types, then adds metadata and indexes before populating snapshots. Consolidated file 01 declares the equivalent final table definitions directly; it does not run that historical CTAS sequence. In both paths, original generated discriminator columns become ordinary stored snapshot values. Source AUTO_INCREMENT, uniqueness, foreign keys, and generated expressions are deliberately not inherited: historical versions must repeat source keys and survive changes/deletions of their original references. See [MySQL CREATE TABLE ... SELECT](https://dev.mysql.com/doc/refman/8.4/en/create-table-select.html).
-
-Never regenerate or edit an applied 005 migration or change its checksum. Future source-column changes need a new numbered migration that updates the matching history table, writer trigger, and read projections together; fresh and upgraded paths must remain equivalent. The current tests compare every source column's type/collation with its history counterpart. The recorded consolidated baseline and published migration checksums remain verification evidence, not values to rewrite to bypass a mismatch.
+These 17 histories plus `TemporalEvent` and `TemporalWriteContext` are 19 of the
+38 current tables. Three source triggers per entity, three protection triggers per
+history, and three event protections give 105 temporal triggers within the total
+187. `OperationContext` carries procedure authority; `TemporalWriteContext`
+authorizes trigger maintenance. Neither is a business-history source. AuditLog
+is not recursively versioned, and native MySQL accounts/grants are outside this
+schema. The writer is `sp_BeginTemporalEvent`; the public reader is
+`sp_ListAuditTrail`.
 
 ## Versions, validity, and initialization
 
-In addition to the mirrored columns, each history table contains:
+History adds a surrogate HistoryID; per-key HistoryVersion; valid-from/to and
+observation UTC times; Snapshot/Insert/Update origin; opening and closing actor,
+session, reason, and context; event links; and generated HistoryIsCurrent.
+Times use DATETIME(6). See file 01 for every column and constraint.
 
-| Fields | Meaning |
-| --- | --- |
-| HistoryID, HistoryVersion | Surrogate primary key and increasing version number for the source key |
-| HistoryValidFrom, HistoryValidTo | Half-open validity interval `[from, to)`; NULL end means current |
-| HistoryRecordedAt, HistoryOrigin | Database observation time; Snapshot, Insert, or Update |
-| HistoryUserID, HistorySessionAccount, HistoryContextID, HistoryReason | Verified opening actor/system/context and inventory reason where applicable |
-| HistoryStartEventID, HistoryEndEventID | Links to the event that opened/closed this version |
-| HistoryClosedByUserID, HistoryClosedBySession, HistoryClosedContextID, HistoryCloseReason, HistoryCloseOperation | Who closed the version, including deletion attribution |
-| HistoryIsCurrent | Generated current marker used by the unique current-version index |
-
-All history/event times use `DATETIME(6)`. Initial snapshot creation differs by installation path:
-
-- **Historical upgrade through migration 005:** the migration creates its history tables and copies every existing source row into one current `Snapshot`, using `@history_snapshot_at = UTC_TIMESTAMP(6)` as the common observation time. It preserves the live business/provenance values. Snapshot inserts happen before the corresponding history guards/writers are installed.
-- **Consolidated fresh installation:** file 01 creates the final tables and file 02 creates their secondary indexes. File 06 imports the tagged implementation's fictional initial state, including its original acceptance-check effects, then initializes one current `Snapshot` per mirrored source row using the fresh database's UTC observation time. File 05's final triggers are installed afterward. This controlled initialization is restricted to a new empty database; it adds no operational identity bypass.
-
-In both cases, the initial row has `HistoryVersion = 1`, while `HistoryValidFrom`, opening actor/system/context, and start event remain NULL: the old/imported row's actual change history cannot be reconstructed from its current values. Business creation/approval/completion fields are copied unchanged, not reinterpreted as evidence of the installation actor. Initialization creates no fictional `TemporalEvent` or change row in the audit view.
-
-`HistoryVersion` is a per-source-key row version, independent of the schema version recorded in `schema_object_versions`. Fresh version-006 installations preserve each object's historical last-change version and register migrations 001–006 as `covered`, not executed. A later `--migrate` never reruns file 06 or repeats snapshots for an already-applied migration 005; migration 006 preserves all existing history and events.
+Fresh builds load fixtures and one observed Snapshot per existing mirrored row
+before installing the final triggers. The snapshot has HistoryVersion=1 and an
+observation time. Its prior valid-from time, responsible actor/session/context,
+and opening event are unknown and remain NULL. Initialization invents neither
+prior changes nor temporal events. These row versions describe business records;
+source versions are tracked separately by [Git](../README.md#source-versions-with-git).
 
 For changes after deployment:
 
@@ -90,19 +61,22 @@ This query makes no claim about state before the first observation.
 
 ## Identity, atomicity, and protection
 
-Ordinary people and service calls use `sp_ActorForWrite` and protected `OperationContext`, introduced at version 004 and now defined in [sql/04_procedures.sql](../sql/04_procedures.sql) and [sql/01_schema.sql](../sql/01_schema.sql). History records `USER()` separately from the verified person. Service delegation remains bounded by person/operation permissions. Caller `@app_user_id`, `@context_id`, and timestamp overrides cannot manufacture attribution. See [reference values and session identity](reference-and-identity.md).
+Ordinary people and service calls use `sp_ActorForWrite` and protected `OperationContext`, defined in [sql/04_procedures.sql](../sql/04_procedures.sql) and [sql/01_schema.sql](../sql/01_schema.sql). History records `USER()` separately from the verified person. Service delegation remains bounded by person/operation permissions. Caller `@app_user_id`, `@context_id`, and timestamp overrides cannot manufacture attribution. See [reference values and session identity](reference-and-identity.md).
 
-The exact local physical maintenance logins `vsm_developer@localhost` and `vsm_admin@localhost` may change master/reference/security metadata under their existing native privileges. Their history has NULL person and actual system login; a supplied person/context variable is ignored. This is explicit system-only maintenance attribution, not the old fallback allowing any unregistered login to impersonate a person. Other unregistered accounts fail identity validation even if accidentally granted source-table DML. No account privileges or operational person mappings are added by the history migration.
+The exact local physical maintenance logins `vsm_developer@localhost` and `vsm_admin@localhost` may change master/reference/security metadata under their existing native privileges. Their history has NULL person and actual system login; a supplied person/context variable is ignored. This is explicit system-only maintenance attribution, not the old fallback allowing any unregistered login to impersonate a person. Other unregistered accounts fail identity validation even if accidentally granted source-table DML. These maintenance identities are not application logins.
 
 `TemporalWriteContext` is a short-lived, per-connection/entity authorization row written inside the business trigger. History INSERT and closing UPDATE require this protected row; history DELETE always fails. Event UPDATE/DELETE always fail, and event INSERT also requires the protected maintenance context. No application role receives DML on histories, the event directory, or write context, or EXECUTE on the internal writer. Tests also grant history DML accidentally and verify that the guards still reject direct writes. Never grant application access to the protected context or internal writer.
 
 The context, event, business row, and history changes all use InnoDB and the same statement/transaction. Temporal writer helpers never commit or start a transaction. A trigger failure rolls back the business statement's writes, including its temporal writes; rollback of a public procedure's owned business transaction also rolls back its history. The protected context is removed before a successful statement completes and cannot remain committed after normal trigger execution. See [MySQL trigger transaction behavior](https://dev.mysql.com/doc/refman/26.10/en/trigger-syntax.html).
 
-Version 006's public business handlers capture original diagnostics, attempt rollback and a structured `Rejected` AuditLog write, and use bare `RESIGNAL`. Rejection logging is an attempt, not a durability guarantee: logger/storage failures and connection loss can prevent a row, and unknown commit outcomes require reconciliation. The audit reader's protected cleanup also preserves the original exception. History protection uses `VSM_HISTORY_WRITE_DENIED` (52008), missing-current-history failures use `VSM_HISTORY_INCONSISTENT` (59001), and invalid audit filters use `VSM_INVALID_AUDIT_QUERY` (51009). Native errors such as deadlocks retain their original diagnostics. See [standardized error handling](error-handling.md) for all classes, caller actions, rollback-outcome meanings, and remaining transaction-ownership limitations.
+Public business handlers capture original diagnostics, attempt rollback and a structured `Rejected` AuditLog write, and use bare `RESIGNAL`. Rejection logging is an attempt, not a durability guarantee: logger/storage failures and connection loss can prevent a row, and unknown commit outcomes require reconciliation. The audit reader's protected cleanup also preserves the original exception. History protection uses `VSM_HISTORY_WRITE_DENIED` (52008), missing-current-history failures use `VSM_HISTORY_INCONSISTENT` (59001), and invalid audit filters use `VSM_INVALID_AUDIT_QUERY` (51009). Native errors such as deadlocks retain their original diagnostics. See [standardized error handling](error-handling.md) for all classes, caller actions, rollback-outcome meanings, and remaining transaction-ownership limitations.
 
-Native application roles retain their existing business entitlements. On a consolidated fresh build without demo provisioning, the separate `vsm_admin` connection grants SELECT on `vw_AuditTrail` and EXECUTE on `sp_ListAuditTrail` only to an existing `role_manager` User/Host pair with a table grant on `AuditLog` in the exact target database. A grant on another target table or on another database's AuditLog is insufficient for these audit permissions. Recipient selection uses the developer's existing metadata-column reads in [scripts/consolidated_baseline.py](../scripts/consolidated_baseline.py); admin authentication happens before creation/reset, and grants happen after object creation, before coverage is finalized. No roles/users are created by this conditional path. With `--with-demo-accounts`, file 08 separately creates the demo principals and their full grants, including the manager audit readers; collisions are refused rather than reused.
-
-Fresh schema/fixture/assertion work, including all triggers and routines, runs as `vsm_developer` and preserves its definer. The admin connection performs native account/privilege operations, not the trigger DDL, and grants no temporary developer authority for this fresh temporal installation. Existing upgrades retain [scripts/migrate.py](../scripts/migrate.py)'s conditional migration-005 audit-reader step; separate historical routine-grant restoration in other migrations is described in [build accounts](build-accounts.md#immutable-migration-exceptions). Admin operations are logged; unrelated principals receive no grants. History integrity does not protect against a trusted schema owner deliberately dropping triggers or truncating tables with DDL; application roles have no such privileges.
+Native application roles have no history/event/context writes or internal-writer
+EXECUTE. Optional file-08 provisioning grants the manager the audit view/reader;
+fresh builds refuse existing fixture principals rather than changing their grants.
+All schema objects remain developer-defined; account/role administration stays on
+the separate admin connection. A trusted schema owner can still drop guards or
+truncate tables with DDL; this is not cryptographic tamper resistance.
 
 ## Denormalized read interface and pagination
 
@@ -134,38 +108,35 @@ Each history table has six indexes: HistoryID PK, unique start/end event links, 
 
 Storage grows with every real change: one closed old version, one new mirrored row, and one small event-directory row for an update. Extra indexes and trigger work add write overhead. The regression suite checks indexed pagination over 300 generated events and concurrent writers; this is functional/index evidence, not a production-scale benchmark or retention policy. Use the paginated procedure for application reads; broad ad hoc scans of the full UNION view can be expensive.
 
-## Existing generic log and limits
+## Operational log and remaining limits
 
-All old `AuditLog` rows, procedures, successful operational audit triggers, rejection handling, and append-only guards remain. Their successful event counts are unchanged. Master/reference/security changes are added to temporal history rather than emitting redundant new generic success rows. Part quantity reasons remain in the original generic log and the linked temporal event/versions. A stale inventory reason is not attached to an unrelated price-only event.
+AuditLog preserves successful operational events and attempted public-procedure
+rejections with numeric diagnostics. Master/reference/security changes have mirrored
+temporal evidence rather than duplicate generic success events. Inventory adjustment
+reasons are retained in the relevant generic and temporal records. Stale reasons
+do not attach to unrelated price-only changes.
 
-On historical databases, temporal capture begins with migration 005. On fresh consolidated databases it begins after initial fixture/snapshot loading and installation of the final triggers. Neither path invents changes before its observed snapshots or replaces incomplete prior history. Older generic events and Rejected/security events remain independently queryable in `AuditLog`; they are not unioned into the success-only temporal view, which would duplicate successes or claim rejected requests changed data.
+The temporal view contains successful changes only. Initial snapshots and rejected
+requests are not invented success events; generic evidence remains independently
+queryable in AuditLog. Rejection logging is best effort, and direct SQL/privilege
+rejections, native account/grant operations, and trusted-owner DDL do not form a
+complete server security audit. Retention/archival, tamper-evident external storage,
+GUI/warehouse integration, and transaction/rejection-durability redesign are separate
+work. Procedure-only business mutations are already implemented.
 
-Version 006 already implements a stable error taxonomy, caller/retry decision helpers, structured rejection diagnostics, and preservation of native failures. Master-data and durable reference/security-policy changes already have mirrored temporal coverage. Existing procedure entitlements and protected booking/completion APIs are also implemented; they are not generic workflow-transition metadata or a shared transition engine.
-
-Genuinely outstanding work includes complete server security auditing for direct SQL/constraint/privilege rejections outside the public handlers, native CREATE USER/GRANT/REVOKE operations, trusted-owner DDL, and attempted attacks on history itself. Full procedure-only business mutations, transaction-ownership/rejection-durability redesign, a metadata-driven workflow engine/action discovery, GUI/service implementation, warehouse/ETL, retention/archival, and tamper-evident external storage remain separate work. The diagnostic helpers do not provide request deduplication or reconciliation for uncertain writes. See [remaining error-handling limitations](error-handling.md#remaining-limitations-and-next-work) and [remaining workflow work](reference-and-identity.md#remaining-workflow-work).
-
-## Requirement coverage and verification
-
-| Requirement/gap | Implementation | Executed regression coverage |
-| --- | --- | --- |
-| Master data, all part attributes, account roles, activation | Corresponding five master history tables and change attributes | `test_master_data_prices_stock_roles_and_activation_are_recorded` |
-| Reference, login mappings, role policy, entitlements/delegation | Five metadata history tables; system-only maintenance attribution | `test_reference_and_identity_policy_insert_update_delete_are_all_covered`, maintenance-attribution test |
-| Existing/current records and honest initialization | Historical upgrade snapshots and consolidated file-06 snapshots; unknown actor/from fields NULL | mirrored-snapshot, version-4 upgrade, and cross-path fixture tests |
-| Insert, successive update, deletion, no-op, key reuse | AFTER triggers; current/version indexes; closure attribution | insert, successive-update, delete, no-op, and reused-key tests |
-| Both identities, real clock, context | Current file-04 actor resolution; actual USER; UTC microseconds | insert-clock, delegated-completion, and unregistered-actor tests |
-| Atomicity, concurrency | InnoDB, locking reads, protected maintenance context | rollback, injected-history-failure, late-procedure-failure, concurrent-update tests |
-| Unauthorized history writes | Native permissions and history/event guards | accidental-DML-grant and unauthorized-reader tests |
-| GUI audit foundation | Denormalized view; indexed, bounded keyset reader | view/payload/filter/page tests and 300-event index test |
-| Standardized errors and native diagnostics | File-04 handlers/classifiers and file-05 stable error numbers | error-handling tests for history protection/consistency, audit filters, logger failure, lock timeout, and deadlocks |
-| Existing business/audit data and behavior | Consolidated fresh definitions equivalent to the tagged schema; immutable historical upgrades; generic log preserved | version-4 upgrade, version-005-to-006 preservation, and tagged cross-path regressions |
-
-Run the complete current suite or the temporal module alone from the repository root:
+## Verification
 
 ```bash
-python3 -B -m unittest discover -s tests -v
 python3 -B -m unittest discover -s tests -p test_temporal_history.py -v
+python3 -B -m unittest discover -s tests -v
 ```
 
-[tests/test_temporal_history.py](../tests/test_temporal_history.py) contains 20 tests. The complete repository suite currently contains 125: 28 build tests, 14 account/binary-logging tests, 22 reference/identity tests, 20 temporal tests, 20 [error-handling tests](../tests/test_error_handling.py), and 21 [consolidation tests](../tests/test_consolidated_build.py). Current operational tests build the consolidated schema; selected build/account tests retain explicit legacy profiles to preserve historical acceptance coverage. Cross-path tests compare all 246 tracked objects, trigger order/definers, effective native permissions, native fixture JSON types, workflow results, and upgrades from versions 001–006. They include qualified existing roles, unrelated same-named roles, manager-specific audit qualification, collisions, and least-privilege execution.
-
-Every server/account/database is private and disposable; root is used only for initial admin bootstrap and is then locked, and automated credential handling remains non-interactive. [scripts/generate_temporal_history.py](../scripts/generate_temporal_history.py)'s frozen table inventory is also used by the temporal tests, but its SQL generation is not an installation step. Local output under `logs/temporal-audit-regression-results.txt`, when retained, records the historical 84-test temporal milestone, not current version-006/full-suite evidence; logs are ignored by Git and are not guaranteed in a clean checkout. Use the commands above for current verification and [SQL consolidation](sql-consolidation.md#validation-result) for the recorded consolidated validation results.
+[Temporal tests](../tests/test_temporal_history.py) validate mirrored columns,
+initial snapshots, all 17 source tables, opening/closing attribution, case-sensitive
+changes, no-ops, deleted-key reuse, real UTC clocks, service delegation, system-only
+maintenance, accidental-grant defenses, rollback, concurrent writers, and indexed
+pagination over 300 generated events. [Current metadata](../tests/temporal_contract.py)
+is test expectation data and generates no SQL. Full-build tests check schema
+fingerprints and reproducible fixture/native JSON values, while read-only validation
+and refused rebuild tests preserve every current row. All test databases and
+credentials are private and disposable.
