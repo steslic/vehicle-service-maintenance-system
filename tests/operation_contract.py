@@ -1,4 +1,4 @@
-"""Revision-007 typed operation catalog; historical migration recipes stay frozen."""
+"""Expected current typed procedure parameters and application role gates."""
 
 OPERATIONS = {'sp_CreateCustomer': {'entity': 'Customer',
                        'roles': ['Service Advisor', 'Manager'],
@@ -158,5 +158,3 @@ OPERATIONS = {'sp_CreateCustomer': {'entity': 'Customer',
  'sp_DeleteInvoiceLineItem': {'entity': 'InvoiceLineItem',
                               'roles': ['Service Advisor', 'Manager'],
                               'params': [['InvoiceLineItemID', 'INT']]}}
-
-CURRENT_ERRORS = {"VSM_RECORD_NOT_FOUND": (53007, "not_found")}

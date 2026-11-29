@@ -1,0 +1,46 @@
+"""Expected current wire identifiers, numeric codes, and error classes.
+
+The SQL classifiers are authoritative; these independent test expectations
+contain no SQL generator or message-based migration rules.
+"""
+
+ERRORS = {
+    'VSM_INVALID_APPOINTMENT': (51001, 'validation'),
+    'VSM_INVALID_INDICATOR': (51002, 'validation'),
+    'VSM_UNKNOWN_INDICATOR': (51003, 'validation'),
+    'VSM_REQUIRED_FIELD': (51004, 'validation'),
+    'VSM_INVALID_PROFILE': (51005, 'validation'),
+    'VSM_INVALID_PARTS_DOCUMENT': (51006, 'validation'),
+    'VSM_INVALID_PART_ITEM': (51007, 'validation'),
+    'VSM_PREMATURE_PROVENANCE': (51008, 'validation'),
+    'VSM_INVALID_AUDIT_QUERY': (51009, 'validation'),
+    'VSM_INVENTORY_REASON_REQUIRED': (51010, 'validation'),
+    'VSM_UNREGISTERED_SESSION': (52001, 'forbidden'),
+    'VSM_ACTOR_MISMATCH': (52002, 'forbidden'),
+    'VSM_LOGIN_MAPPING_MISMATCH': (52003, 'forbidden'),
+    'VSM_DELEGATION_DENIED': (52004, 'forbidden'),
+    'VSM_ACTOR_INACTIVE': (52005, 'forbidden'),
+    'VSM_OPERATION_DENIED': (52006, 'forbidden'),
+    'VSM_PROVENANCE_IMMUTABLE': (52007, 'forbidden'),
+    'VSM_HISTORY_WRITE_DENIED': (52008, 'forbidden'),
+    'VSM_AUDIT_IMMUTABLE': (52009, 'forbidden'),
+    'VSM_COMPLETION_ENTRY_REQUIRED': (52010, 'forbidden'),
+    'VSM_REPAIR_NOT_FOUND': (53001, 'not_found'),
+    'VSM_VEHICLE_NOT_FOUND': (53002, 'not_found'),
+    'VSM_TECHNICIAN_NOT_FOUND': (53003, 'not_found'),
+    'VSM_PART_NOT_FOUND': (53004, 'not_found'),
+    'VSM_CUSTOMER_NOT_FOUND': (53005, 'not_found'),
+    'VSM_USER_NOT_FOUND': (53006, 'not_found'),
+    'VSM_RECORD_NOT_FOUND': (53007, 'not_found'),
+    'VSM_SCHEDULE_CONFLICT': (54001, 'conflict'),
+    'VSM_INVALID_TRANSITION': (54002, 'conflict'),
+    'VSM_FINAL_STATE_IMMUTABLE': (54003, 'conflict'),
+    'VSM_INSUFFICIENT_STOCK': (54004, 'conflict'),
+    'VSM_RELATED_STATE_CONFLICT': (54005, 'conflict'),
+    'VSM_ROLE_POLICY_CONFLICT': (54006, 'conflict'),
+    'VSM_FINANCIAL_TOTAL_CONFLICT': (54007, 'conflict'),
+    'VSM_NOTICE': (55001, 'warning'),
+    'VSM_HISTORY_INCONSISTENT': (59001, 'critical'),
+    'VSM_PARENT_INCONSISTENT': (59002, 'critical'),
+    'VSM_PRINCIPAL_INCONSISTENT': (59003, 'critical'),
+}

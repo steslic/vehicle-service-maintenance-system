@@ -67,15 +67,20 @@ class CurrentBuildCLITests(CurrentBuildTestCase):
                 self.assertNotIn('DATABASE SESSION:', result.stdout)
                 self.assertEqual(self.value('SELECT ID FROM Sentinel;'), '42')
 
-    def test_build_and_validation_work_without_any_historical_runner_or_contract(self):
-        import shutil
-        for name in ('legacy', 'migrations', 'consolidated'):
-            shutil.rmtree(self.fixture / 'sql' / name)
-        (self.fixture / 'sql/09_schema_migrations.sql').unlink()
-        for name in ('migrate.py', 'consolidated_baseline.py', 'generate_temporal_history.py',
-                     'generate_standardized_errors.py'):
-            (self.fixture / 'scripts' / name).unlink()
-        self.assert_success(self.build())
+    def test_fresh_build_and_validation_use_only_the_current_runtime_files(self):
+        required_scripts = {'build.py', 'accounts.py', 'database.py', 'schema_validation.py'}
+        required_sql = {'build.sql', 'schema_contract.json', '01_schema.sql', '02_indexes.sql',
+                        '03_views_reports.sql', '04_procedures.sql', '05_triggers_roles.sql',
+                        '06_sample_data.sql', '07_tests.sql', '08_demo_accounts.sql'}
+        for directory, required in (('scripts', required_scripts), ('sql', required_sql)):
+            for path in (self.fixture / directory).iterdir():
+                if path.name not in required:
+                    self.assertTrue(path.is_file())
+                    path.unlink()
+            self.assertEqual({path.name for path in (self.fixture / directory).iterdir()}, required)
+        result = self.build('--with-demo-accounts')
+        self.assert_success(result)
+        self.assertIn('PASS\t45', result.stdout)
         result = self.build('--validate-only', '--admin-user', 'unavailable_admin')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('CURRENT SCHEMA: VERIFIED (276 objects)', result.stdout)

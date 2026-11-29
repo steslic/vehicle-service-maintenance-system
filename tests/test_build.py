@@ -242,9 +242,8 @@ class SafeBuildTests(CurrentBuildTestCase):
         self.assertFalse(self.database_exists())
 
     def test_current_fresh_build_does_not_require_historical_sql(self):
-        shutil.rmtree(self.fixture / 'sql/legacy')
-        shutil.rmtree(self.fixture / 'sql/migrations')
-        (self.fixture / 'sql/09_schema_migrations.sql').unlink()
+        for name in ('legacy', 'migrations', 'consolidated', '09_schema_migrations.sql'):
+            self.assertFalse((self.fixture / 'sql' / name).exists())
         result = self.build()
         self.assert_success(result)
         self.assertIn('PASS\t45', result.stdout)

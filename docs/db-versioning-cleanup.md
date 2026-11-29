@@ -1,8 +1,8 @@
-# Database versioning cleanup: stages 0 through 5
+# Database versioning cleanup: stages 0 through 6
 
 This record covers preparation, shared-helper extraction, identity/error and
-temporal/build/account test ports, and the fresh-build cutover. Historical-file
-removal belongs to a later stage. Review is required
+temporal/build/account test ports, the fresh-build cutover, and retirement of the
+historical migration infrastructure. Review is required
 before each repository commit. Stages 0 and 1 were reviewed and approved before
 the Stage 1 commit; the historical tag remains a proposal.
 
@@ -654,3 +654,155 @@ commit, push, tag, merge, or pull request had occurred.
 
 The user subsequently approved the Stage 5 commit and push. Do not begin
 historical deletion or any other Stage 6 work without separate approval.
+
+## Stage 6: retired migration infrastructure removal (reviewed)
+
+Stage 6 starts from Stage 5 commit
+`4473a14a5285a3bf06c70b89288eafddcd810806` on
+`refactor/simplify-db-versioning`. After reviewing the implementation and
+validation below, the user authorized its commit and push with message
+`refactor(db): remove legacy migrations and obsolete tooling`.
+Merging, tag creation, and Stage 7 require separate approval.
+
+### Removed paths
+
+The following 26 obsolete files are removed from the current checkout:
+
+| Area | Exact files |
+| --- | --- |
+| History registry DDL | `sql/09_schema_migrations.sql` |
+| Historical migration SQL | `sql/migrations/001_baseline.sql`, `002_customer_name_index.sql`, `003_indicator_values.sql`, `004_session_identity_and_provenance.sql`, `005_temporal_history.sql`, `006_standardized_error_handling.sql` (all under `sql/migrations/`) |
+| Historical baseline metadata | `sql/migrations/baseline.json` |
+| Legacy source copies | `sql/legacy/v001/01_schema.sql`, `02_indexes.sql`, `03_views_reports.sql`, `04_procedures.sql`, `05_triggers_roles.sql`, `06_sample_data.sql`, `07_tests.sql`, `08_demo_accounts.sql` (all under `sql/legacy/v001/`) |
+| Numbered consolidated contracts | `sql/consolidated/006_baseline.json`, `sql/consolidated/007_procedure_only.json` |
+| Old execution/installation modules | `scripts/migrate.py`, `scripts/consolidated_baseline.py` |
+| Frozen SQL generators | `scripts/generate_temporal_history.py`, `scripts/generate_standardized_errors.py` |
+| Archived execution suites | `tests/test_historical_migrations.py`, `tests/test_consolidated_build.py` |
+| Transitional CI selection | `tests/current_suite.py`, `tests/test_current_suite.py` |
+
+The empty `sql/migrations`, `sql/legacy/v001`, `sql/legacy`, and
+`sql/consolidated` directories are removed as well. Historical sources remain
+available through Git, including the complete Stage 5 tree at `4473a14` and the
+last migration-enabled branch implementation at `17adbb8`. No history is rewritten.
+The Stage 0 historical release tag remains a proposal; no tag is created or pushed.
+
+### Current metadata and shared-helper cleanup
+
+Two metadata modules move from `scripts/` to `tests/`:
+
+- `scripts/error_contract.py` becomes `tests/error_contract.py`. All 38 current
+  numeric identifiers/classes, including 53007, are retained in one dictionary.
+  The unused message-to-identifier conversion recipes and historical generator
+  functions are removed. Current SQL classification and message-independence tests
+  remain unchanged.
+- `scripts/operation_contract.py` becomes `tests/operation_contract.py`. All 29
+  procedure parameter/role specifications remain exact. The separate one-error
+  addition is merged into the complete error expectation dictionary above.
+  Neither module contains executable SQL or a SQL generator.
+
+The current runtime now consists of four files: `scripts/build.py`,
+`scripts/database.py`, `scripts/accounts.py`, and `scripts/schema_validation.py`.
+The build runner and database execution helper are unchanged from Stage 5.
+The authoritative SQL 01–08, `sql/build.sql`, `sql/schema_contract.json`, and
+`sql/demo.sql` are byte-identical to the approved Stage 5 versions.
+
+`scripts/accounts.py` removes the obsolete `--legacy-routine-inspection` option
+and bootstrap parameter that could grant SHOW_ROUTINE. Its now-unneeded version
+probe is removed. Current bootstrap, developer provisioning, narrow metadata
+reads, preflight checks, and account/role separation remain intact. A new CLI
+guard proves that the retired option is rejected before prompting or connecting;
+the account security suite also checks that the admin has no SHOW_ROUTINE grant.
+
+`scripts/schema_validation.py` removes unused administrative inspection fallback
+arguments and table-exclusion hooks. It inspects every table and all current
+objects through the developer connection. Hidden definitions still fail closed;
+extra objects, including old metadata names, still fail validation. Fingerprint
+normalization, expected hashes, signatures, trigger ordering, and definer checks
+are unchanged.
+
+`tests/mysql_test_support.py` always copies current sources. It no longer archives
+old Git checkouts, chooses profiles, injects upgrade flags, requests legacy
+inspection privileges, or provides migration-history/adoption/file helpers. Its
+unused 13-table snapshot helper (which omitted diagnostic columns) is removed;
+all active preservation checks already use the complete 38-table snapshot.
+Private server startup, UTC, root bootstrap/lock, restricted account scopes,
+credentials, fail-fast SQL, and cleanup remain intact.
+
+### Coverage and CI after retirement
+
+All meaningful current business, authorization, actor, error/diagnostic, rollback,
+auditing, temporal, build, and account-security tests remain. The 41 archived
+execution cases are retired after their current equivalents were established in
+Stages 2–5. The obsolete historical-file immutability case is retired with its
+subjects; no current behavior assertion is removed with it.
+
+Current preservation checks replace the remaining transitional dependencies:
+
+- Contract validation checks the 276 current objects, 55 initial entitlements,
+  and current permission expectations without loading an old Git contract.
+- Temporal metadata validation covers all 17 mirrored history tables and their
+  current schema inventory without reading the retired generator. The full
+  database temporal tests still validate columns, snapshots, versions, events,
+  provenance, immutability, concurrency, and rollback.
+- `tests/acceptance_coverage.json` is unchanged: 66 result assertions, 22 setup
+  calls, and all six real-login cases retain the same current test targets. Its
+  source-completeness check against deleted SQL becomes a metadata-integrity
+  check. Target-discoverability checks remain, and the previous CI coverage guard
+  now proves that full unittest discovery schedules every mapped target without
+  duplicate or skipped cases.
+- The shared-harness import check moves from the retired selector test to
+  `tests/test_schema_validation.py`; it still runs from a minimal source tree.
+- The minimal runtime integration case now builds with demo accounts and validates
+  using only four current Python files and the ten required SQL/contract inputs.
+  It does not reconstruct, read, or execute historical SQL or generated copies.
+- Default build, missing-input, assertion/SQL failure, protected-name/refused
+  rebuild, interruption, drift, role/principal collision, bad credentials,
+  developer/admin privilege checks, and reproducible fixture/native JSON tests
+  remain. Negative tests still explicitly reject retired CLI options and old
+  metadata names; these strings are safeguards rather than execution machinery.
+
+GitHub Actions returns to `python3 -B -m unittest discover -s tests -v`, covering
+the entire current suite without exclusions or a custom selector. Checkout depth
+is two, sufficient for the existing parent-commit whitespace check; no historical
+fixtures or ancestor SQL are required. MySQL/Python pins and restricted disposable
+server execution are unchanged. Hosted CI execution requires a separately approved
+commit/push.
+
+The count changes from 234 full-discovery cases at Stage 5 to 193 current cases:
+41 archived execution cases and one historical-file-only case retire, and one
+account-option rejection case is added. Existing selector guards are relocated,
+and source-dependent comparisons are replaced with current checks. The count
+matches Stage 5's current CI count while eliminating its historical dependencies.
+
+### Stage 6 review scope and validation
+
+In addition to the removals/relocations above, modified files are:
+`.github/workflows/database-ci.yml`, `scripts/accounts.py`,
+`scripts/schema_validation.py`, `tests/actor_test_support.py`,
+`tests/current_build_support.py`, `tests/mysql_test_support.py`,
+`tests/test_acceptance_coverage.py`, `tests/test_build.py`,
+`tests/test_build_accounts.py`, `tests/test_current_build_cli.py`,
+`tests/test_procedure_operations.py`, `tests/test_schema_validation.py`,
+`README.md`, and this review record. The README opening notice records removal;
+comprehensive guide/link/demo reconciliation remains Stage 7.
+
+| Check | Result |
+| --- | --- |
+| Current schema/metadata/account-helper tests | 12 passed in 6.763 seconds |
+| Current CLI/reset/minimal fresh demo build/read-only validation | 14 passed in 24.849 seconds |
+| Acceptance map integrity/target/full-discovery guards | 3 passed in 0.031 seconds |
+| Privilege preflight regressions | 3 passed |
+| Full current unittest suite / local CI command | 193 passed in 285.787 seconds; no failures, errors, or skips |
+| Authoritative SQL, current schema contract, all 276 expected object hashes, and 55 entitlements | Unchanged |
+| Acceptance map, 17 temporal specs, 38 error identifiers, 29 operation specs | Unchanged values/coverage |
+| Python 3.9 syntax, current manifest/contract preflight, dependency scan, and whitespace | Passed |
+| Final review scope | 44 changed paths: 26 retirements, two metadata relocations, and 14 modifications; unchanged Stage 5 HEAD; nothing staged |
+
+The complete run repeats fresh builds with all 45 SQL assertions, all current
+authorization and account tests, identity/error diagnostics and transaction
+rollback, all temporal/audit tests, and validation/refused-rebuild preservation.
+No Stage 6 test failure was observed. Hosted Actions has not run; this is the
+local execution of its full discovery command.
+
+Stage 6 commit and push are approved. Do not merge, create a tag, or start
+Stage 7 without separate approval.

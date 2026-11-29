@@ -1,6 +1,5 @@
-"""Current validation expectations and compatibility during versioning cleanup."""
+"""Current schema, permission, and temporal expectations on disposable databases."""
 
-import ast
 from collections import Counter
 import copy
 import json
@@ -12,7 +11,7 @@ import tempfile
 import unittest
 
 import mysql_test_support as support
-from database import Session, checksum
+from database import Session
 from current_build_support import CurrentBuildTestCase
 from schema_validation import load_contract, normalize_sql, validate_initial_policy, validate_schema, verify_objects
 from temporal_contract import TABLES
@@ -30,24 +29,13 @@ class CurrentContractTests(unittest.TestCase):
             shutil.copy2(support.ROOT / 'sql' / name, sql_dir / name)
         return root
 
-    def test_current_expectations_match_the_independently_pinned_contract(self):
-        # Read the last migration-based source directly from Git; changed
-        # current input 01 intentionally no longer satisfies its old installer.
-        raw = subprocess.check_output(['git', '-C', str(support.ROOT), 'show',
-            '17adbb8ea44babcf64494cba503b262d11cda729:sql/consolidated/007_procedure_only.json'])
-        self.assertEqual(checksum(raw), 'c4bff6c9a2bd50333bb0f64303ea74a661e2d88ac21c106bbfb8509c8e632539')
-        pinned = json.loads(raw)
+    def test_current_contract_covers_all_application_objects_and_permissions(self):
         current = load_contract(support.ROOT / 'sql')
-        self.assertEqual(current['objects'], {name: record['checksum'] for name, record in pinned['objects'].items()})
-        for field in ('native_roles', 'application_entitlements'):
-            self.assertEqual(current[field], pinned[field])
-        self.assertEqual({name: digest for name, digest in current['input_sha256'].items() if name != '01_schema.sql'},
-                         {name: digest for name, digest in pinned['input_sha256'].items() if name != '01_schema.sql'})
         self.assertEqual(Counter(name.split(':')[0] for name in current['objects']),
                          {'TABLE': 38, 'PROCEDURE': 41, 'FUNCTION': 4, 'VIEW': 6, 'TRIGGER': 187})
         self.assertEqual(len(current['application_entitlements']), 55)
 
-    def test_current_contract_and_account_helpers_work_without_migration_files(self):
+    def test_current_contract_and_account_helpers_load_from_current_inputs(self):
         root = self.current_inputs()
         scripts = root / 'scripts'
         scripts.mkdir()
@@ -112,18 +100,37 @@ class CurrentContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, difference):
                     verify_objects(actual, expected, 'Current')
 
-    def test_temporal_expectations_preserve_all_existing_table_specs(self):
-        # Transitional evidence only: remove this comparison when the frozen
-        # generator is retired; current mirrored-snapshot tests use TABLES now.
-        tree = ast.parse((support.ROOT / 'scripts/generate_temporal_history.py').read_text())
-        assignment = next(node for node in tree.body if isinstance(node, ast.Assign)
-                          and any(isinstance(target, ast.Name) and target.id == 'TABLES' for target in node.targets))
-        self.assertEqual(TABLES, ast.literal_eval(assignment.value))
+    def test_temporal_contract_covers_every_current_mirrored_history_table(self):
         self.assertEqual(len(TABLES), 17)
+        self.assertEqual(len({table for table, _, _, _ in TABLES}), 17)
         objects = load_contract(support.ROOT / 'sql')['objects']
+        expected_history = {'TABLE:' + table.lower() + 'history' for table, _, _, _ in TABLES}
+        actual_history = {name for name in objects if name.startswith('TABLE:') and name.endswith('history')}
+        self.assertEqual(actual_history, expected_history)
         for table, _, _, _ in TABLES:
             self.assertIn('TABLE:' + table.lower(), objects)
-            self.assertIn('TABLE:' + table.lower() + 'history', objects)
+
+    def test_shared_current_harness_loads_from_current_files(self):
+        with tempfile.TemporaryDirectory(prefix='vsm-current-support-', dir='/tmp') as directory:
+            root = Path(directory)
+            (root / 'tests').mkdir()
+            (root / 'scripts').mkdir()
+            shutil.copy2(support.ROOT / 'tests/mysql_test_support.py', root / 'tests')
+            for name in ('accounts.py', 'database.py'):
+                shutil.copy2(support.ROOT / 'scripts' / name, root / 'scripts')
+            result = subprocess.run([sys.executable, '-B', '-c',
+                'import mysql_test_support; print(mysql_test_support.DisposableMySQLTestCase.__name__)'],
+                cwd=root / 'tests', text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.strip(), 'DisposableMySQLTestCase')
+
+    def test_account_cli_rejects_retired_inspection_authority_before_connecting(self):
+        result = subprocess.run([sys.executable, '-B', str(support.ROOT / 'scripts/accounts.py'),
+            '--socket', '/nonexistent-vsm-test.sock', '--database', 'vsm_dev_test',
+            '--legacy-routine-inspection'], stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('unrecognized arguments: --legacy-routine-inspection', result.stderr)
+        self.assertNotIn('connection password:', result.stdout + result.stderr)
 
 
 class CurrentSchemaValidationTests(CurrentBuildTestCase):

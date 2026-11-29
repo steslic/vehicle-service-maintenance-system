@@ -157,6 +157,7 @@ class BuildAccountTests(CurrentBuildTestCase):
             with self.subTest(query=query):
                 self.assertNotEqual(self.sql(query, check=False).returncode, 0)
         self.assertNotEqual(self.admin_sql("SELECT authentication_string FROM mysql.user;", check=False).returncode, 0)
+        self.assertNotIn('SHOW_ROUTINE', self.admin_scalar('SHOW GRANTS FOR CURRENT_USER;'))
 
     def test_developer_setup_account_has_no_operational_person_fallback(self):
         self.assert_success(self.build())

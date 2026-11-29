@@ -7,12 +7,8 @@ import subprocess
 
 import mysql_test_support as support
 from database import Session
-from error_contract import ERRORS as BASE_ERRORS
-from operation_contract import CURRENT_ERRORS
+from error_contract import ERRORS
 from schema_validation import load_contract, validate_schema
-
-
-ERRORS = {**BASE_ERRORS, **CURRENT_ERRORS}
 
 
 class RegisteredActorMixin:

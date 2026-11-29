@@ -1,8 +1,4 @@
-"""Read-only schema inspection and current expectations, independent of migrations.
-
-Fingerprints preserve the existing normalization rules. Callers must explicitly
-name any tables to exclude; inspection otherwise includes every deployed table.
-"""
+"""Read-only current schema inspection, including every deployed object."""
 
 import json
 import re
@@ -78,16 +74,13 @@ def normalize_sql(sql, database):
     return "".join(parts).strip()
 
 
-def schema_fingerprints(session, database, get_admin=None, log=None, *, excluded_tables=()):
+def schema_fingerprints(session, database):
     """Definitions only: row contents, AUTO_INCREMENT counters, and definers are excluded."""
-    excluded_tables = {name.lower() for name in excluded_tables}
     objects = {}
     schema = literal(database)
     tables = session.run(f"SELECT TABLE_NAME FROM information_schema.TABLES "
                          f"WHERE TABLE_SCHEMA = {schema} AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME;")
     for table in tables.splitlines():
-        if table.lower() in excluded_tables:
-            continue
         ddl = session.run(f"SHOW CREATE TABLE `{table.replace('`', '``')}`;").split("\t", 1)[1]
         objects["TABLE:" + table.lower()] = checksum(normalize_sql(ddl, database).encode())
 
@@ -107,12 +100,6 @@ def schema_fingerprints(session, database, get_admin=None, log=None, *, excluded
     }
     for kind, query in queries.items():
         rows = [json.loads(line) for line in session.run(query).splitlines()]
-        if kind == "PROCEDURE" and any(row[2] is None for row in rows) and get_admin is not None:
-            if log:
-                log.write(f"ADMIN metadata inspection: routine bodies in {database} have another definer")
-            # This query remains restricted to the target schema. SHOW_ROUTINE,
-            # when explicitly approved, belongs only to the administrative account.
-            rows = [json.loads(line) for line in get_admin().run(query).splitlines()]
         for row in rows:
             definition = row[2] if kind == "PROCEDURE" else row[1]
             if definition is None:
@@ -129,9 +116,9 @@ def verify_objects(actual, expected, context):
         raise ValueError(f"{context} schema mismatch: " + ", ".join(differences))
 
 
-def validate_schema(session, database, contract, *, excluded_tables=()):
+def validate_schema(session, database, contract):
     """Compare deployed definitions without writing rows or registering versions."""
-    objects = schema_fingerprints(session, database, excluded_tables=excluded_tables)
+    objects = schema_fingerprints(session, database)
     verify_objects(objects, contract['objects'], "Current")
     # Object normalization excludes account names; check ownership separately
     # without administrative fallback or broader routine-inspection privileges.

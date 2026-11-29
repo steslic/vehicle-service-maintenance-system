@@ -102,6 +102,4 @@ class BuildInspectionMixin:
 class CurrentBuildTestCase(BuildInspectionMixin, support.DisposableMySQLTestCase):
     def setUp(self):
         super().setUp()
-        self.assertIsNone(self.fixture_ref)
-        self.assertEqual(self.build_profile, 'auto')
         self.addCleanup(self.remove_demo_accounts)

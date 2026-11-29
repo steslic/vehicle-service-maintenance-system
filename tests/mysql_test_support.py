@@ -1,4 +1,4 @@
-"""Build and migration tests. Always start a private, disposable MySQL server.
+"""Current database tests. Always start a private, disposable MySQL server.
 
 Run: python3 -B -m unittest discover -s tests -v
 MYSQL_BIN and MYSQLD_BIN may select executables, never an existing server.
@@ -19,10 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import accounts
 
-BUSINESS_TABLES = ("customer", "vehicle", "technician", "part", "useraccount", "serviceappointment",
-                   "repair", "repairestimate", "estimatelineitem", "invoice", "invoicelineitem", "partsusage", "auditlog")
-
-
 def executable(env_name, name):
     candidate = os.environ.get(env_name) or shutil.which(name)
     if candidate is None:
@@ -34,14 +30,11 @@ def executable(env_name, name):
 
 class DisposableMySQLTestCase(unittest.TestCase):
     binary_logging = False
-    legacy_routine_inspection = False
-    build_profile = 'auto'
-    fixture_ref = None
     @classmethod
     def setUpClass(cls):
         cls.mysql = executable("MYSQL_BIN", "mysql")
         cls.mysqld = executable("MYSQLD_BIN", "mysqld")
-        cls.temp = tempfile.TemporaryDirectory(prefix="vsm-stage1-", dir="/tmp")
+        cls.temp = tempfile.TemporaryDirectory(prefix="vsm-tests-", dir="/tmp")
         cls.addClassCleanup(cls.temp.cleanup)
         cls.server_dir = Path(cls.temp.name)
         cls.socket = str(cls.server_dir / "mysql.sock")
@@ -88,8 +81,7 @@ class DisposableMySQLTestCase(unittest.TestCase):
                 probe = subprocess.run(
                     [cls.mysql, "--no-defaults", "--protocol=SOCKET", f"--socket={cls.socket}",
                      "--user=root", "--batch", "--skip-force"],
-                    input=accounts.bootstrap_admin(cls.admin_password, test_namespace=True, lock_root=True,
-                                                   legacy_routine_inspection=cls.legacy_routine_inspection),
+                    input=accounts.bootstrap_admin(cls.admin_password, test_namespace=True, lock_root=True),
                     env={key: value for key, value in os.environ.items() if key != "MYSQL_PWD"},
                     text=True, capture_output=True, timeout=30)
                 if probe.returncode == 0:
@@ -137,17 +129,10 @@ class DisposableMySQLTestCase(unittest.TestCase):
         self.database = "vsm_dev_" + uuid.uuid4().hex[:12]
         self.grant_database(self.database)
         self.fixture = self.server_dir / ("fixture_" + uuid.uuid4().hex[:8])
-        if self.fixture_ref is not None:
-            # Immutable original coverage, including the v006 consolidated installer.
-            self.fixture.mkdir()
-            archive = subprocess.check_output(['git', '-C', str(ROOT), 'archive', self.fixture_ref,
-                'sql', 'scripts', '.gitignore', '.gitattributes'])
-            subprocess.run(['tar', '-x', '-C', str(self.fixture)], input=archive, check=True)
-        else:
-            shutil.copytree(ROOT / "sql", self.fixture / "sql")
-            shutil.copytree(ROOT / "scripts", self.fixture / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
-            shutil.copy2(ROOT / ".gitignore", self.fixture / ".gitignore")
-            shutil.copy2(ROOT / ".gitattributes", self.fixture / ".gitattributes")
+        shutil.copytree(ROOT / "sql", self.fixture / "sql")
+        shutil.copytree(ROOT / "scripts", self.fixture / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy2(ROOT / ".gitignore", self.fixture / ".gitignore")
+        shutil.copy2(ROOT / ".gitattributes", self.fixture / ".gitattributes")
         # Each fixture is a disposable Git clone source, never the project repository.
         subprocess.run(["git", "-C", str(self.fixture), "init", "-q"], check=True)
         subprocess.run(["git", "-C", str(self.fixture), "add", "."], check=True)
@@ -161,8 +146,6 @@ class DisposableMySQLTestCase(unittest.TestCase):
 
     def build_command(self, *options, database=None, root=None):
         self.grant_database(database or self.database)
-        if self.build_profile != 'auto' and '--migrate' not in options and '--build-profile' not in options:
-            options = (*options, '--build-profile', self.build_profile)
         return [sys.executable, "-B", str((root or self.fixture) / "scripts" / "build.py"),
                 "--mysql", self.mysql, "--socket", self.socket,
                 "--database", database or self.database, *options]
@@ -195,46 +178,3 @@ class DisposableMySQLTestCase(unittest.TestCase):
     def database_exists(self, database=None):
         return self.scalar("SELECT COUNT(*) FROM information_schema.SCHEMATA "
                            f"WHERE SCHEMA_NAME = '{database or self.database}';") == "1"
-
-
-    def snapshot(self):
-        keys = self.scalar("SELECT TABLE_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION) "
-                           "FROM information_schema.KEY_COLUMN_USAGE "
-                           f"WHERE TABLE_SCHEMA = '{self.database}' AND CONSTRAINT_NAME = 'PRIMARY' "
-                           "AND LOWER(TABLE_NAME) IN (" + ",".join("'" + name + "'" for name in BUSINESS_TABLES) + ") "
-                           "GROUP BY TABLE_NAME ORDER BY TABLE_NAME;")
-        result = []
-        for row in keys.splitlines():
-            table, columns = row.split("\t")
-            order = ", ".join(f"`{column}`" for column in columns.split(","))
-            columns = self.scalar("SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                                  f"WHERE TABLE_SCHEMA = '{self.database}' AND TABLE_NAME = '{table}' "
-                                  "AND EXTRA NOT LIKE '%GENERATED%' AND COLUMN_NAME NOT IN "
-                                  "('SessionAccount', 'ApplicationErrorID', 'ErrorClass', 'ErrorSQLSTATE', "
-                                  "'ErrorNumber', 'ErrorMessage', 'TransactionOutcome') "
-                                  "ORDER BY ORDINAL_POSITION;")
-            selected = ", ".join(f"`{column}`" for column in columns.splitlines())
-            result.append((table, self.scalar(f"SELECT {selected} FROM `{self.database}`.`{table}` ORDER BY {order};")))
-        return result
-
-
-    def migration_history(self):
-        return self.scalar(f"SELECT * FROM `{self.database}`.schema_migrations ORDER BY version;")
-
-
-    def remove_version_metadata(self):
-        self.sql(f"DROP TABLE `{self.database}`.schema_object_versions; "
-                 f"DROP TABLE `{self.database}`.schema_migrations;")
-
-
-    def add_migration(self, name, sql, listed=True):
-        (self.fixture / "sql" / "migrations" / name).write_text(sql)
-        if listed:
-            path = self.fixture / "sql" / "build.sql"
-            path.write_text(path.read_text() + f"\nSOURCE migrations/{name}\n")
-
-
-
-class Version006TestCase(DisposableMySQLTestCase):
-    """Preserve all original assertions against the merged, immutable v006 implementation."""
-    fixture_ref = '839ff8efb1c72703589a86a2920b4d9db6f60646'

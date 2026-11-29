@@ -23,10 +23,10 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       TZ: UTC
     steps:
-      - name: Check out source and independent contract evidence
+      - name: Check out current source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -70,9 +70,7 @@ jobs:
           print("Python syntax, current manifest, SQL input hashes, and 276-object contract passed")
           PY
 
-      - name: Run current build, database, and restricted-account regression suite
+      - name: Run full build, database, and restricted-account regression suite
         # The harness creates private servers, sockets, and generated credentials.
         # It never connects to an existing database or starts the system service.
-        # Archived migration execution tests remain available through full local
-        # discovery until Stage 6; they do not gate current-schema CI.
-        run: python3 -B tests/current_suite.py
+        run: python3 -B -m unittest discover -s tests -v

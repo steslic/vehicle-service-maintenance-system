@@ -1,15 +1,16 @@
 # Vehicle Service and Maintenance Management System
 
-> **Stage 5 build interface:** `scripts/build.py` builds a fresh database from
+> **Current build interface:** `scripts/build.py` builds a fresh database from
 > current SQL; `--validate-only` inspects an existing schema without changing it.
 > `--migrate`, `--baseline`, `--target-version`, and `--build-profile` are removed.
-> See the [current commands and review record](docs/db-versioning-cleanup.md#stage-5-fresh-only-build-and-read-only-validation-reviewed).
+> See the [current commands](docs/db-versioning-cleanup.md#commands-and-validation-semantics)
+> and [Stage 6 removal review](docs/db-versioning-cleanup.md#stage-6-retired-migration-infrastructure-removal-reviewed).
 > Versioned installation/upgrade examples elsewhere in these guides describe
 > earlier commits and await the planned documentation cleanup.
 
 A MySQL database for an auto repair shop. It tracks customers, vehicles, service appointments, repairs, parts inventory, repair estimates, and invoices. Business rules are enforced through constraints, stored procedures, triggers, and role-based privileges. Successful business and durable policy changes have protected temporal history; the separate append-only `AuditLog` retains operational events and attempted rejection diagnostics. See [audit coverage and limits](docs/temporal-audit.md).
 
-Fresh installations use one authoritative current SQL set and an unversioned 276-object schema contract. Git commits and tags retain historical source versions. Historical files remain untouched pending their planned removal. See [business procedure interfaces and entitlements](docs/procedure-operations.md) for the preserved application interfaces and authorization rules.
+Fresh installations use one authoritative current SQL set and an unversioned 276-object schema contract. Historical migrations, source copies, and execution machinery have been removed from the current checkout; their earlier versions remain in Git history. See [business procedure interfaces and entitlements](docs/procedure-operations.md) for the preserved application interfaces and authorization rules.
 
 Rutgers University, 01:198:437 Database Systems, Fall 2026.
 
