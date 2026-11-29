@@ -103,13 +103,14 @@ def main(argv=None):
                         f'(SELECT COUNT(*) FROM Customer WHERE Name={literal(NAME)});')
                     if used != '0':
                         raise ValueError('Demo records already exist; use a fresh disposable database. No records were changed.')
+                    audit_start = int(session.run('SELECT COALESCE(MAX(AuditLogID), 0) FROM AuditLog;'))
         now = datetime.now(timezone.utc)
         slot = (now + timedelta(days=200)).replace(hour=9, minute=0, second=0, microsecond=0)
         preamble = (f"SET SESSION sql_mode={literal(BUILD_SQL_MODE)}; SET SESSION time_zone='+00:00'; "
                     'SET SESSION completion_type=0; SET autocommit=1; '
                     f'SET @demo_vin={literal(VIN)}, @demo_name={literal(NAME)}, '
                     f"@demo_slot={literal(slot.strftime('%Y-%m-%d %H:%M:%S'))}, "
-                    f"@demo_started={literal(now.strftime('%Y-%m-%d %H:%M:%S.%f'))};\n")
+                    f'@demo_audit_start={audit_start};\n')
         checks = 0
         rejections = 0
         for step in steps:

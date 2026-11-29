@@ -2,7 +2,7 @@
 -- names the real login for that step. This is not a single-login SOURCE script.
 -- All business mutations use existing public procedures. Expected failures run
 -- in separate fail-fast clients. The developer only inspects or proves denial.
--- The runner supplies a fixed demo VIN/name, one future slot, and UTC start time.
+-- The runner supplies a fixed demo VIN/name, one future slot, and starting audit ID.
 
 -- @demo register-customer-and-vehicle sa_amy
 CALL sp_CreateCustomer(@demo_name, '555-0205', 'live-demo@example.invalid', NULL);
@@ -132,7 +132,7 @@ SELECT 'DEMO_CHECK', 'both stock deductions are one unit', COUNT(*)=2 AND MIN(JS
     AND MAX(JSON_EXTRACT(PreviousValue,'$.QuantityOnHand')-JSON_EXTRACT(NewValue,'$.QuantityOnHand'))=1
 FROM AuditLog WHERE ContextID=@completion_context AND AffectedEntity='Part';
 SELECT AuditLogID, Action, AffectedEntity, AffectedRecordID, UserID, SessionAccount, ContextID, ErrorNumber, TransactionOutcome
-FROM AuditLog WHERE `Timestamp`>=@demo_started ORDER BY AuditLogID;
+FROM AuditLog WHERE AuditLogID>@demo_audit_start ORDER BY AuditLogID;
 SELECT sa.AppointmentID, sa.AppointmentDateTime, sa.Status, v.VIN, t.Name AS TechnicianName
 FROM ServiceAppointment sa JOIN Vehicle v USING(VehicleID) JOIN Technician t USING(TechnicianID)
 WHERE sa.AppointmentDateTime>=DATE(@demo_slot) AND sa.AppointmentDateTime<DATE(@demo_slot)+INTERVAL 1 DAY

@@ -34,10 +34,17 @@ class DemonstrationTests(CurrentBuildTestCase):
         self.assertIn('WORKTREE DIRTY: false', build.stdout)
         stocks = {part: int(self.value(f'SELECT QuantityOnHand FROM Part WHERE PartID={part};')) for part in (1,2,4)}
         grants = self.native_grants()
+        audit_start = self.value('SELECT COALESCE(MAX(AuditLogID),0) FROM AuditLog;')
         result = self.demo(root=clone)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('DEMO PASSED:', result.stdout)
-        self.assertIn('9 expected rejections', result.stdout)
+        self.assertIn('DEMO PASSED: 20 steps; 18 checks; 9 expected rejections', result.stdout)
+        # Whole-second audit timestamps must not hide evidence from a fast demo.
+        audit_rows = self.value('SELECT AuditLogID, Action, AffectedEntity, AffectedRecordID, UserID, '
+            'SessionAccount, ContextID, ErrorNumber, TransactionOutcome FROM AuditLog '
+            f'WHERE AuditLogID>{audit_start} ORDER BY AuditLogID;').splitlines()
+        self.assertTrue(audit_rows)
+        printed = set(result.stdout.splitlines())
+        self.assertEqual([row for row in audit_rows if row not in printed], [])
         self.assertEqual(int(self.value('SELECT QuantityOnHand FROM Part WHERE PartID=1;')), stocks[1]-1)
         self.assertEqual(int(self.value('SELECT QuantityOnHand FROM Part WHERE PartID=4;')), stocks[4]-1)
         self.assertEqual(int(self.value('SELECT QuantityOnHand FROM Part WHERE PartID=2;')), stocks[2]+5)

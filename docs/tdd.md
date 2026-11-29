@@ -73,7 +73,7 @@ python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
 
 Omit `--with-demo-accounts` for schema-only installation. Expected completion is `PASS 45`, `CURRENT SCHEMA: VERIFIED (276 objects)`, and `SUCCESS`. The default database name is `vehicle_service_maintenance`; explicit `vsm_dev_*` names identify disposable development databases. Account creation refuses existing principals and never resets their passwords. Even a build without demo provisioning checks fixture principal collisions through the administrator. Reset does not delete or reuse native users/roles; use a fresh disposable instance for repeat demo provisioning.
 
-Existing databases are refused by default. An explicit development reset deletes business, audit, and history data only for a selected `vsm_dev_*` database. Before DROP, the runner checks all required inputs, manifest phases, reviewed contract, connection/server settings, credentials, principal collisions, and owner/admin privileges, then obtains its build lock:
+Existing databases are refused by default. An explicit development reset deletes business, audit, and history data only for a selected `vsm_dev_*` database. Before DROP, the runner checks all required inputs, manifest phases, reviewed contract, connection/server settings, credentials, principal collisions, and owner/admin privileges. It holds its build lock during account preflight, reset, and installation:
 
 ```bash
 python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
