@@ -408,8 +408,8 @@ INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES
 ('Service Advisor','sp_DeleteInvoiceLineItem'),
 ('Manager','sp_DeleteInvoiceLineItem');
 
--- Steps 1–2 describe the current rules; runtime procedures do not read this
--- policy yet. Approved/Rejected/Expired estimates remain financially editable,
+-- Step 3 enforces this policy for appointment status transitions only.
+-- Approved/Rejected/Expired estimates remain financially editable,
 -- and the current manager status-completion override does not require a reason.
 INSERT INTO WorkflowState (EntityType,Status,IsInitial,IsTerminal,LocksFinancialContent) VALUES
 ('ServiceAppointment','Scheduled',1,0,0),

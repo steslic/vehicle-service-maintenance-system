@@ -129,10 +129,10 @@ logging is best effort, with no autonomous durability guarantee. See
 
 `WorkflowState`, `WorkflowTransition`, and `WorkflowTransitionRole` describe the
 current lifecycle below. They are setup-administered reference metadata, with no
-application write grants or mutation API. These tables are not yet read by the
-business procedures or triggers: changing a metadata row does not change current
-runtime behavior. The existing procedure/trigger rules remain authoritative until
-the controlled transition procedure is introduced in later steps.
+application write grants or mutation API. Step 3 now reads this policy for
+appointment status changes as described below.
+Repair, estimate, and invoice policy remains descriptive; their current
+procedure/trigger rules are unchanged.
 
 `WorkflowState` reuses the entity's `IndicatorValue` status catalog and records
 initial, terminal, and financial-lock flags. Terminal means no outgoing workflow
@@ -140,7 +140,7 @@ edge; it does not by itself mean every field is immutable. `WorkflowTransition`
 identifies both the edge and its procedure operation, with a required-reason flag.
 `WorkflowTransitionRole` references the existing role policy; its initial rows
 agree with `RoleProcedurePermission`. Revoking a procedure entitlement remains
-independent of these descriptive rows. Procedure authorization and transition
+independent of these workflow rows. Procedure authorization and transition
 authorization remain distinct gates. Metadata stores no executable SQL.
 
 | Entity | From | To | Procedure operation | Roles / additional current checks |
@@ -168,7 +168,7 @@ financial documents have `LocksFinancialContent=1`, and all existing transitions
 have `RequiresReason=0`. W2 will also lock Approved/Rejected/Expired estimates and
 validate their totals before approval. W4 will replace the reason-free manager
 status-completion route with a dedicated reasoned override. Do not treat this
-metadata-only increment as enforcement of either requirement.
+metadata and appointment increment as enforcement of either requirement.
 
 Acceptance checkpoints for subsequent increments:
 
@@ -199,14 +199,79 @@ parent locks, editable decided estimates, and the reason-free manager override.
 The last two tests intentionally assert current behavior and must be replaced
 when W2/W4 enforcement lands. `test_workflow_metadata.py` checks the independently
 specified metadata matrix, constraint failures, restricted access, and that
-metadata edits do not yet change runtime behavior.
+repair, estimate, and invoice metadata edits still do not change runtime behavior.
 
 Baseline evidence: all 49 tests in `test_procedure_operations.py` passed against
 an isolated, unmodified snapshot of commit `15ecddd` on 2026-11-29, using Python
 3.14.2 and MySQL Community Server 26.7.0. Each test used a private temporary
 database/server; no installed project database was used.
 
-Fresh builds verify all 279 object definitions, developer definers, and 55 initial
+### Step 3: controlled appointment transition validation
+
+`sp_SetServiceAppointmentStatus` retains its signature, native grants, result ID,
+verified-actor resolution, transaction ownership, protected context, and failure
+handler. It locks the appointment as before, reads the locked current status, and
+calls the private helper before performing the existing UPDATE:
+
+```sql
+sp_ValidateWorkflowTransition(EntityType VARCHAR(30), FromStatus VARCHAR(20),
+                              ToStatus VARCHAR(20), Reason VARCHAR(500))
+```
+
+The helper is `SQL SECURITY DEFINER`, `READS SQL DATA`, and has no application
+EXECUTE grant, procedure-catalog entry, or role entitlement. It derives the
+operation and person from the current connection/session's `OperationContext`,
+then verifies the person and their entitlement to the public operation with
+`sp_ResolveActor`. It accepts only ServiceAppointment under the protected
+`sp_SetServiceAppointmentStatus` operation. It takes no caller-selected role,
+actor, or procedure and performs no business UPDATE, context mutation, transaction
+start, commit, or rollback. Repair, estimate, and invoice callers are refused.
+
+It validates both states against `WorkflowState`, rejects terminal sources,
+requires the exact operation's `WorkflowTransition`, and checks the verified
+person's role in `WorkflowTransitionRole`. Removing an edge returns
+`VSM_INVALID_TRANSITION`; removing its role returns `VSM_OPERATION_DENIED`.
+Missing source/target metadata fails closed. NULL/unknown indicator values retain
+`VSM_INVALID_INDICATOR`; terminal requests retain `VSM_FINAL_STATE_IMMUTABLE`.
+If setup policy sets `RequiresReason=1`, the existing public cancellation-reason
+argument supplies it; NULL/blank reasons return `VSM_REQUIRED_FIELD`. The seeded
+reason requirements remain unchanged. This does not implement a manager override.
+
+Authorized nonterminal no-ops do not require a self-edge or transition-role row.
+They still require valid state metadata, native/public procedure permission, and
+verified identity/delegation. The public UPDATE still runs: an unchanged request
+creates no new audit/history event, while an actual reason-only edit preserves
+its existing Update audit and temporal behavior. Terminal no-ops remain refused.
+
+The appointment status trigger calls the same helper for actual status changes.
+An accidental direct UPDATE grant or helper EXECUTE grant, even with forged
+session variables, cannot manufacture protected operation context. Insert-time
+Scheduled-state validation, provenance checks, terminal immutability, the existing
+appointment transition graph, cancellation-date handling, unfinished-repair
+closure checks, and scheduling guards remain in their existing triggers. This
+Step 3 policy therefore restricts the existing graph: adding metadata alone cannot
+allow a previously forbidden appointment stage change. Removing the remaining
+hard-coded graph is deferred with the broader trigger-thinning work.
+
+Both validation calls read within the public transaction; only the public
+procedure commits or rolls it back. No new resource-lock protocol or concurrent
+policy-edit guarantee is introduced. Callers must continue using a clean
+connection with autocommit and no pending caller transaction. Setup-managed
+workflow metadata still has no mirrored history. The W2 estimate editability,
+W3 lock-order work, and W4 reason-free supervisor route remain unchanged.
+
+`test_appointment_workflow.py` exercises every seeded edge for advisor/manager,
+forbidden and terminal requests, exact state/edge/operation/role enforcement,
+reason policy, authorized no-ops, actor/native/delegation gates, accidental grants,
+existing business guards, late failure rollback, parent row-lock timeouts, and a
+caller-owned transaction probe on helper success and failure.
+
+Step 3 local verification on 2026-11-29 passed all 15 appointment tests, all six
+metadata tests, the complete 225-test Python suite, and all 52 fresh-build SQL
+assertions. The suite used only private disposable MySQL servers. This records
+local verification, not a hosted CI run.
+
+Fresh builds verify all 280 object definitions, developer definers, and 55 initial
 application entitlements. Read-only validation compares current definitions and
 preserves administrator-managed live policy. SQL and JSON expectations are reviewed
 source; they are never regenerated from an untrusted deployed database during
@@ -218,7 +283,7 @@ python3 -B -m unittest discover -s tests -p test_procedure_operations.py -v
 ```
 
 Triggers still contain business/lifecycle validation. Thinner triggers, a generic
-workflow engine, GUI/action discovery, caller-transaction detection, durable
+workflow migration for repairs/estimates/invoices, GUI/action discovery, caller-transaction detection, durable
 rejection-audit redesign, new deletion/reversal rights, and administrative business
 APIs are separate work. Approved estimates remain editable until Finalized;
 finalized invoices cannot currently be voided. No extra direct grants should be

@@ -274,6 +274,77 @@ BEGIN
     END IF;
 END //
 
+-- Internal validation only: the public operation owns its row lock, mutation,
+-- context lifetime, and transaction. No application EXECUTE grant is issued.
+CREATE PROCEDURE sp_ValidateWorkflowTransition(
+    IN p_EntityType VARCHAR(30),
+    IN p_FromStatus VARCHAR(20),
+    IN p_ToStatus VARCHAR(20),
+    IN p_Reason VARCHAR(500)
+)
+READS SQL DATA
+SQL SECURITY DEFINER
+validate_transition: BEGIN
+    DECLARE v_ContextUserID INT DEFAULT NULL;
+    DECLARE v_ActorUserID INT;
+    DECLARE v_ProcedureName VARCHAR(64) DEFAULT NULL;
+    DECLARE v_ContextID CHAR(36) DEFAULT NULL;
+    DECLARE v_RoleType VARCHAR(30);
+    DECLARE v_IsTerminal TINYINT DEFAULT NULL;
+    DECLARE v_RequiresReason TINYINT DEFAULT NULL;
+
+    SELECT MAX(UserID), MAX(ProcedureName), MAX(ContextID)
+    INTO v_ContextUserID, v_ProcedureName, v_ContextID
+    FROM OperationContext
+    WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER();
+
+    -- Only the appointment status operation is migrated in Step 3. Neither
+    -- entity names, roles, actor IDs, nor operation names supplied by a caller
+    -- can select a different privileged operation.
+    IF p_EntityType IS NULL OR p_EntityType <> 'ServiceAppointment'
+       OR v_ContextUserID IS NULL OR v_ContextID IS NULL
+       OR v_ProcedureName IS NULL OR v_ProcedureName <> 'sp_SetServiceAppointmentStatus' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Workflow validation requires the protected appointment status operation';
+    END IF;
+    CALL sp_ResolveActor(v_ContextUserID, v_ProcedureName, v_ActorUserID);
+    SELECT RoleType INTO v_RoleType FROM UserAccount WHERE UserID = v_ActorUserID;
+
+    -- Retain the indicator error for NULL/unknown target values, including
+    -- requests against an already-terminal appointment.
+    CALL sp_ValidateIndicator('appointment_status', p_ToStatus);
+    SELECT MAX(IsTerminal) INTO v_IsTerminal FROM WorkflowState
+    WHERE EntityType = p_EntityType AND Status = p_FromStatus;
+    IF v_IsTerminal IS NULL OR NOT EXISTS (
+        SELECT 1 FROM WorkflowState WHERE EntityType = p_EntityType AND Status = p_ToStatus
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Invalid appointment status transition';
+    END IF;
+    IF v_IsTerminal = 1 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Completed, cancelled, or no-show appointments cannot be modified';
+    END IF;
+
+    -- An authorized nonterminal no-op has no edge and needs no edge permission.
+    -- The public UPDATE still runs, preserving reason-only edits and auditing.
+    IF p_FromStatus <=> p_ToStatus THEN LEAVE validate_transition; END IF;
+
+    SELECT MAX(RequiresReason) INTO v_RequiresReason FROM WorkflowTransition
+    WHERE EntityType = p_EntityType AND FromStatus = p_FromStatus
+      AND ToStatus = p_ToStatus AND ProcedureName = v_ProcedureName;
+    IF v_RequiresReason IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Invalid appointment status transition';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM WorkflowTransitionRole
+        WHERE EntityType = p_EntityType AND FromStatus = p_FromStatus
+          AND ToStatus = p_ToStatus AND ProcedureName = v_ProcedureName AND RoleType = v_RoleType
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Responsible person is not entitled to this workflow transition';
+    END IF;
+    IF v_RequiresReason = 1 AND (p_Reason IS NULL OR TRIM(p_Reason) = '') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Workflow transition requires a reason';
+    END IF;
+END //
+
 CREATE PROCEDURE sp_CreateServiceAppointment(
     IN p_CustomerID INT,
     IN p_VehicleID INT,
@@ -1772,6 +1843,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -1823,10 +1895,12 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_SetServiceAppointmentStatus', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT AppointmentID INTO v_RecordID FROM ServiceAppointment WHERE AppointmentID = p_AppointmentID FOR UPDATE;
+    SELECT AppointmentID, Status INTO v_RecordID, v_CurrentStatus
+    FROM ServiceAppointment WHERE AppointmentID = p_AppointmentID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
+    CALL sp_ValidateWorkflowTransition('ServiceAppointment', v_CurrentStatus, p_Status, p_CancellationReason);
     UPDATE ServiceAppointment SET Status = p_Status, CancellationReason = p_CancellationReason
     WHERE AppointmentID = p_AppointmentID;
 

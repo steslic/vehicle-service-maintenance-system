@@ -18,8 +18,9 @@ Every ordinary source column retains its SQL type and collation in a correspondi
 | Reference/security policy | IndicatorValue, UserRolePolicy, DatabasePrincipal, RoleProcedurePermission, PrincipalDelegation |
 
 These 17 histories plus `TemporalEvent` and `TemporalWriteContext` are 19 of the
-41 current tables. The three descriptive workflow-policy tables introduced in
-steps 1–2 have no mirrored histories or runtime consumers in this increment.
+41 current tables. The three workflow-policy tables introduced in steps 1–2
+have no mirrored histories. Step 3 reads them for appointment status transitions;
+other workflow policy remains descriptive.
 Three source triggers per entity, three protection triggers per history, and
 three event protections give 105 temporal triggers within the total
 187. `OperationContext` carries procedure authority; `TemporalWriteContext`

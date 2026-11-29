@@ -80,10 +80,10 @@ class CurrentBuildCLITests(CurrentBuildTestCase):
             self.assertEqual({path.name for path in (self.fixture / directory).iterdir()}, required)
         result = self.build('--with-demo-accounts')
         self.assert_success(result)
-        self.assertIn('PASS\t50', result.stdout)
+        self.assertIn('PASS\t52', result.stdout)
         result = self.build('--validate-only', '--admin-user', 'unavailable_admin')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (279 objects)', result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (280 objects)', result.stdout)
         self.assertNotIn('ADMINISTRATIVE ACCOUNT:', result.stdout)
         self.assertEqual(len(self.application_snapshot()), 41)
 
@@ -104,7 +104,7 @@ class CurrentBuildCLITests(CurrentBuildTestCase):
                                 env=env, text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('Validation succeeded:', result.stdout)
-        for forbidden in ('OPERATION ', 'ADMINISTRATIVE ACCOUNT:', 'PASS\t50', 'Building '):
+        for forbidden in ('OPERATION ', 'ADMINISTRATIVE ACCOUNT:', 'PASS\t52', 'Building '):
             self.assertNotIn(forbidden, result.stdout)
         self.assertEqual(self.application_snapshot(), before)
         self.assertEqual(self.admin_scalar(f"SELECT User,Host,Routine_name,Proc_priv FROM mysql.procs_priv "

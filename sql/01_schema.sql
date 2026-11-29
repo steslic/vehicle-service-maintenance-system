@@ -802,8 +802,8 @@ CREATE TABLE `VehicleHistory` (
   CONSTRAINT `vehiclehistory_chk_3` CHECK (((`HistoryValidTo` is null) or (`HistoryValidFrom` is null) or (`HistoryValidTo` > `HistoryValidFrom`)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Workflow policy is descriptive in steps 1–2; procedures/triggers still enforce
--- the current lifecycle. No application role receives writes to these tables.
+-- Appointment status transitions use this policy in Step 3; other workflows
+-- remain descriptive. No application role receives writes to these tables.
 CREATE TABLE `WorkflowState` (
   `EntityType` varchar(30) NOT NULL,
   `Status` varchar(20) NOT NULL,

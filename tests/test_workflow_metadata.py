@@ -123,27 +123,26 @@ class WorkflowMetadataTests(RegisteredActorMixin, CurrentBuildTestCase):
                         self.actor(user, statement + ';', error='ERROR 1142')
         self.assertEqual(self.application_snapshot(), before)
 
-    def test_descriptive_metadata_does_not_yet_change_runtime_rules(self):
-        first = self.book(150)
-        self.value("UPDATE WorkflowTransition SET RequiresReason=1 WHERE EntityType='ServiceAppointment' "
-                   "AND FromStatus='Scheduled' AND ToStatus='Checked In'; "
-                   "DELETE FROM WorkflowTransitionRole WHERE EntityType='ServiceAppointment' "
-                   "AND FromStatus='Scheduled' AND ToStatus='Checked In' AND RoleType='Service Advisor';")
-        self.actor('sa_amy', f"CALL sp_SetServiceAppointmentStatus({first},'Checked In',NULL,NULL);")
-        self.value("DELETE FROM WorkflowTransitionRole WHERE EntityType='ServiceAppointment' "
-                   "AND FromStatus='Scheduled' AND ToStatus='Checked In'; "
-                   "DELETE FROM WorkflowTransition WHERE EntityType='ServiceAppointment' "
-                   "AND FromStatus='Scheduled' AND ToStatus='Checked In';")
-        second = self.book(151)
-        self.actor('sa_amy', f"CALL sp_SetServiceAppointmentStatus({second},'Checked In',NULL,NULL);")
-        third = self.book(152)
-        self.value("INSERT INTO WorkflowTransition(EntityType,FromStatus,ToStatus,ProcedureName) VALUES "
-                   "('ServiceAppointment','Scheduled','Completed','sp_SetServiceAppointmentStatus'); "
-                   "INSERT INTO WorkflowTransitionRole VALUES "
-                   "('ServiceAppointment','Scheduled','Completed','sp_SetServiceAppointmentStatus','Service Advisor');")
-        self.actor('sa_amy', f"CALL sp_SetServiceAppointmentStatus({third},'Completed',NULL,NULL);",
-                   error='VSM_INVALID_TRANSITION')
-        self.assertEqual(self.value(f'SELECT Status FROM ServiceAppointment WHERE AppointmentID={third};'), 'Scheduled')
+    def test_unmigrated_repair_estimate_and_invoice_metadata_remains_descriptive(self):
+        self.value("DELETE FROM WorkflowTransitionRole WHERE EntityType IN ('Repair','RepairEstimate','Invoice'); "
+                   "DELETE FROM WorkflowTransition WHERE EntityType IN ('Repair','RepairEstimate','Invoice');")
+        appointment = self.book(150)
+        self.invoke('sp_SetServiceAppointmentStatus', appointment, 'Checked In', None)
+        self.invoke('sp_SetServiceAppointmentStatus', appointment, 'In Progress', None)
+        repair = int(self.invoke('sp_CreateRepair', appointment, self.value('SELECT UTC_TIMESTAMP();'),
+                                 'Diagnostic', 'Unmigrated repair', 1))
+        self.invoke('sp_SetRepairStatus', repair, 'In Progress', user='tech_ben')
+        estimate = int(self.invoke('sp_CreateRepairEstimate', appointment, self.value('SELECT UTC_DATE();'), 0))
+        self.invoke('sp_SubmitRepairEstimate', estimate)
+        self.invoke('sp_DecideRepairEstimate', estimate, 'Approved', user='mgr_mike')
+        self.invoke('sp_FinalizeRepairEstimate', estimate)
+        self.actor('tech_ben', f'CALL sp_CompleteRepair({repair},1,NULL,NULL);')
+        self.invoke('sp_SetServiceAppointmentStatus', appointment, 'Completed', None)
+        invoice = int(self.invoke('sp_CreateInvoice', appointment, self.value('SELECT UTC_DATE();'), 0))
+        self.invoke('sp_FinalizeInvoice', invoice)
+        self.assertEqual(self.value(f'SELECT Status FROM Repair WHERE RepairID={repair};'), 'Completed')
+        self.assertEqual(self.value(f'SELECT Status FROM RepairEstimate WHERE EstimateID={estimate};'), 'Finalized')
+        self.assertEqual(self.value(f'SELECT Status FROM Invoice WHERE InvoiceID={invoice};'), 'Finalized')
         self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'), '0')
         self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')
 

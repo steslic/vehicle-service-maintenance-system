@@ -32,7 +32,7 @@ class CurrentContractTests(unittest.TestCase):
     def test_current_contract_covers_all_application_objects_and_permissions(self):
         current = load_contract(support.ROOT / 'sql')
         self.assertEqual(Counter(name.split(':')[0] for name in current['objects']),
-                         {'TABLE': 41, 'PROCEDURE': 41, 'FUNCTION': 4, 'VIEW': 6, 'TRIGGER': 187})
+                         {'TABLE': 41, 'PROCEDURE': 42, 'FUNCTION': 4, 'VIEW': 6, 'TRIGGER': 187})
         self.assertEqual(len(current['application_entitlements']), 55)
 
     def test_current_contract_and_account_helpers_load_from_current_inputs(self):
@@ -47,7 +47,7 @@ class CurrentContractTests(unittest.TestCase):
             "print(len(load_contract(Path(sys.argv[2]))['objects']))",
             str(scripts), str(root / 'sql')], text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.strip(), '279')
+        self.assertEqual(result.stdout.strip(), '280')
 
     def test_changed_pinned_input_is_rejected(self):
         root = self.current_inputs()

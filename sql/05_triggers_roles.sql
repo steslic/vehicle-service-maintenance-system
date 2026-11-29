@@ -1269,6 +1269,9 @@ BEGIN
     END IF;
 
     IF NOT (OLD.Status <=> NEW.Status) THEN
+        -- Keep the existing appointment guards in Step 3. A direct write must
+        -- also have protected operation context and pass the metadata policy.
+        CALL sp_ValidateWorkflowTransition('ServiceAppointment', OLD.Status, NEW.Status, NEW.CancellationReason);
         IF NOT (
             (OLD.Status = 'Scheduled'   AND NEW.Status IN ('Checked In', 'Cancelled', 'No Show')) OR
             (OLD.Status = 'Checked In'  AND NEW.Status = 'In Progress') OR

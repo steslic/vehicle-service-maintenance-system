@@ -10,11 +10,18 @@
 | Date           | 10/25/2026                                        |
 | Version        | 1.9                                               |
 
-This document describes the current database while retaining the original 13 core entity specifications and requirement identifiers. The complete implementation contains **279 application objects: 41 tables, 41 procedures, 4 functions, 6 views, and 187 triggers**. The 41 tables include the 13 core tables, five durable reference/security tables, three descriptive workflow-policy tables, protected operation context, 17 mirrored histories, a temporal event directory, and protected temporal-write context.
+This document describes the current database while retaining the original 13 core entity specifications and requirement identifiers. The complete implementation contains **280 application objects: 41 tables, 42 procedures, 4 functions, 6 views, and 187 triggers**. The 41 tables include the 13 core tables, five durable reference/security tables, three workflow-policy tables, protected operation context, 17 mirrored histories, a temporal event directory, and protected temporal-write context.
 
 Business mutations use 31 explicit stored-procedure interfaces (29 typed operations plus booking and repair completion). Native roles permit authorized EXECUTE and reads only. Verified session/person identity, reference-domain foreign keys, provenance validation, structured error diagnostics, append-only operational audit, and temporal versions remain part of the current design. The 55 initial role/procedure entitlements are checked during fresh installation; live policy is preserved by read-only validation.
 
 Eight authoritative SQL files define the current schema, indexes, procedures, views/reports, triggers, reference/sample data, tests, and optional demo accounts. Git commits and tags preserve source versions. There are no historical SQL copies, upgrade runner, or database-version bookkeeping tables. Sections 4, 10, 12, and 13 document installation, object ownership, recovery boundaries, and current verification in detail. Business validation remains in triggers; the proposed thin-trigger redesign and caller-transaction detection are not implemented.
+
+Step 3 adds the internal `sp_ValidateWorkflowTransition` for appointment status
+changes, called from the public status procedure and the appointment trigger.
+The helper reads workflow metadata and protected context without owning a
+transaction or updating a business row. Existing appointment guards remain, and
+repair/estimate/invoice transition metadata is still descriptive. See the
+[Step 3 design and limitations](procedure-operations.md#step-3-controlled-appointment-transition-validation).
 
 ## 2. Design overview
 
@@ -52,7 +59,7 @@ The project uses a single MySQL database/schema. It will use fictional, non-sens
 | `sql/04_procedures.sql` | Business APIs, actor resolution, error contracts, audit helpers/readers |
 | `sql/05_triggers_roles.sql` | Business, provenance, operational audit, temporal writer/protection triggers |
 | `sql/06_sample_data.sql` | Reference domains, fictional fixtures, initial history snapshots |
-| `sql/07_tests.sql` | 50 fixture/contract assertions and fail-fast failure gate |
+| `sql/07_tests.sql` | 52 fixture/contract assertions and fail-fast failure gate |
 | `sql/08_demo_accounts.sql` | Optional native application roles and fictional logins |
 
 `scripts/build.py` uses shared `scripts/database.py` utilities and the ordered `sql/build.sql` manifest. Build phases are tables → indexes → foreign keys → procedures → views/reports → fixtures/snapshots → triggers → optional accounts → SQL assertions → validation. Indexes precede foreign keys to avoid redundant implicit indexes. The manifest refuses direct sourcing; use the Python runner. `scripts/schema_validation.py` compares deployed definitions with reviewed `sql/schema_contract.json` fingerprints, signatures, security/definers, trigger order, constraints, indexes, and initial authorization expectations. That JSON is a validation contract, not an executable or consolidated SQL copy.
@@ -71,7 +78,7 @@ python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
     --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --with-demo-accounts
 ```
 
-Omit `--with-demo-accounts` for schema-only installation. Expected completion is `PASS 50`, `CURRENT SCHEMA: VERIFIED (279 objects)`, and `SUCCESS`. The default database name is `vehicle_service_maintenance`; explicit `vsm_dev_*` names identify disposable development databases. Account creation refuses existing principals and never resets their passwords. Even a build without demo provisioning checks fixture principal collisions through the administrator. Reset does not delete or reuse native users/roles; use a fresh disposable instance for repeat demo provisioning.
+Omit `--with-demo-accounts` for schema-only installation. Expected completion is `PASS 52`, `CURRENT SCHEMA: VERIFIED (280 objects)`, and `SUCCESS`. The default database name is `vehicle_service_maintenance`; explicit `vsm_dev_*` names identify disposable development databases. Account creation refuses existing principals and never resets their passwords. Even a build without demo provisioning checks fixture principal collisions through the administrator. Reset does not delete or reuse native users/roles; use a fresh disposable instance for repeat demo provisioning.
 
 Existing databases are refused by default. An explicit development reset deletes business, audit, and history data only for a selected `vsm_dev_*` database. Before DROP, the runner checks all required inputs, manifest phases, reviewed contract, connection/server settings, credentials, principal collisions, and owner/admin privileges. It holds its build lock during account preflight, reset, and installation:
 
@@ -142,7 +149,7 @@ The core 13-entity ER diagram is maintained in the project repository under the 
 - One UserAccount may record zero or many PartsUsage records. Each PartsUsage record is recorded by exactly one UserAccount.
 - One Technician may complete zero or many Repair records. A Repair may have zero or one completed-by Technician until completion.
 
-The core diagram is supplemented by the five reference/security tables, three descriptive workflow-policy tables, and 17 history relations described below; it does not depict every infrastructure table in the 41-table implementation. Person/service login mappings and operation delegation are explicit relations, rather than inferred from a username string or caller variable.
+The core diagram is supplemented by the five reference/security tables, three workflow-policy tables, and 17 history relations described below; it does not depict every infrastructure table in the 41-table implementation. Person/service login mappings and operation delegation are explicit relations, rather than inferred from a username string or caller variable.
 
 ## 6. Relational schema
 
@@ -662,7 +669,7 @@ sp_DecideRepairEstimate accepts Approved or Rejected; sp_FinalizeRepairEstimate 
 
 The original booking signature is `sp_CreateServiceAppointment(CustomerID INT, VehicleID INT, TechnicianID INT, CreatedByUserID INT, AppointmentDateTime DATETIME, ServiceRequestDescription VARCHAR(500), EstimatedDuration INT)`. Completion is `sp_CompleteRepair(RepairID INT, TechnicianID INT, RecordedByUserID INT, Parts JSON)`. Actor arguments in these signatures are checked assertions, with NULL for a registered human. Completion parses each integer partId/positive integer qty via JSON_TABLE and stores normalized usage, captured sale/cost prices, and stock deductions. Typed create/update APIs return affected identifiers; line-item creation retains its owning/composite identifier.
 
-There are no general business deletion, parts reversal, invoice voiding, policy-management, or account-management APIs. Native grants, identity metadata, temporal/rejection writers, and context rows remain protected setup/internal infrastructure. All 41 procedures, four functions, six views, 187 triggers, and 41 table definitions are validated against the current contract; temporary SQL assertion helpers do not remain installed.
+There are no general business deletion, parts reversal, invoice voiding, policy-management, or account-management APIs. Native grants, identity metadata, temporal/rejection writers, and context rows remain protected setup/internal infrastructure. All 42 procedures, four functions, six views, 187 triggers, and 41 table definitions are validated against the current contract; temporary SQL assertion helpers do not remain installed.
 
 ## 11. Query and report design
 
@@ -710,7 +717,7 @@ Indexes were chosen from the common access paths: appointments by date (RQ-01), 
 
 Each index adds a small cost to inserts and updates on its table. ServiceAppointment and Repair rows change status only a few times, while reports and conflict checks read them constantly, so the read benefit outweighs the write cost. AuditLog is write-heavy. Its record-history and context indexes support operational correlation; domain and responsible-person foreign-key indexes are also present. Every history adds source-key/version/current and event-join access paths; the temporal subsystem has 108 persistent indexes. These costs must be assessed on the current schema rather than inferred from an earlier two-index design.
 
-Earlier EXPLAIN/EXPLAIN ANALYZE measurements are retained as captured evidence, not measurements of the current 279-object schema or a current throughput guarantee. The three optimization records in docs/performance/ document their data volumes and query shapes:
+Earlier EXPLAIN/EXPLAIN ANALYZE measurements are retained as captured evidence, not measurements of the current 280-object schema or a current throughput guarantee. The three optimization records in docs/performance/ document their data volumes and query shapes:
 
 | Record                           | Change                                           | Result                                                                       |
 | -------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------- |
@@ -795,11 +802,11 @@ A timeout can roll back one statement without rolling back the entire transactio
 
 ## 13. Test plan and acceptance criteria
 
-Verification has three layers: 50 current SQL installation assertions, independent schema/security validation against all 279 definitions, and the Python unittest suite exercising real workflows under restricted native accounts. Historical T-01–T-57 identifiers remain below so requirements can be traced without retaining historical SQL fixtures. T-12 is the original duplicate of T-15/T-16 and is retained as an alias, not counted as a new test.
+Verification has three layers: 52 current SQL installation assertions, independent schema/security validation against all 280 definitions, and the Python unittest suite exercising real workflows under restricted native accounts. Historical T-01–T-57 identifiers remain below so requirements can be traced without retaining historical SQL fixtures. T-12 is the original duplicate of T-15/T-16 and is retained as an alias, not counted as a new test.
 
 ### Current SQL assertions
 
-sql/07_tests.sql reads the freshly installed business/policy state, records 50 PASS/FAIL results in temporary TestResult, prints every description/result and a grouped summary, and calls temporary tst_FailIfNeeded. A FAIL raises SQLSTATE 45000 and stops the build with a nonzero result before following SQL. The helper procedure and temporary table are dropped on success and are not application objects. These assertions do not create workflow data, impersonate actors, or change native permissions. They are a fresh-fixture gate, not a substitute for live --validate-only or for Python business/security tests; business activity can legitimately change their seeded counts.
+sql/07_tests.sql reads the freshly installed business/policy state, records 52 PASS/FAIL results in temporary TestResult, prints every description/result and a grouped summary, and calls temporary tst_FailIfNeeded. A FAIL raises SQLSTATE 45000 and stops the build with a nonzero result before following SQL. The helper procedure and temporary table are dropped on success and are not application objects. These assertions do not create workflow data, impersonate actors, or change native permissions. They are a fresh-fixture gate, not a substitute for live --validate-only or for Python business/security tests; business activity can legitimately change their seeded counts.
 
 | Assertion group | Count | Required result |
 | --- | --- | --- |
@@ -810,7 +817,8 @@ sql/07_tests.sql reads the freshly installed business/policy state, records 50 P
 | Missing-record error contract | 2 | 53007 maps to VSM_RECORD_NOT_FOUND and class not_found |
 | Procedure catalog and least-privilege policy | 2 | All 31 cataloged business mutation procedures exist; Technician has no sp_CreateCustomer entitlement |
 | Descriptive workflow metadata | 5 | 18 states, 16 procedure-specific transitions, 29 role permissions; terminal-source, override, entitlement, and status-catalog consistency |
-| **Total** | **50** | **PASS 50, no FAIL; helper removed after success** |
+| Controlled appointment validator | 2 | Internal definer/read-only helper exists; no application procedure catalog entry or entitlement |
+| **Total** | **52** | **PASS 52, no FAIL; helper removed after success** |
 
 ### Test harness
 
@@ -843,21 +851,26 @@ python3 -B -m unittest discover -s tests -p test_acceptance_coverage.py -v
 | tests/test_build_accounts.py | 15 | Developer/admin separation, exact schema scope, definers, grant preservation, optional accounts and binary-log behavior |
 | tests/test_build_preflight.py | 3 | Partial revocations, dynamic ROLE_ADMIN authority, demo grant-delegation preflight |
 | tests/test_current_build_cli.py | 14 | Fresh-only options, preflight-before-reset, read-only validation of data/policy/definers without admin or build lock |
-| tests/test_demonstration.py | 4 | Clean-checkout installation and 50 assertions; real-user demo and nine expected denials; read-only performance/validation; preflight refusal |
+| tests/test_demonstration.py | 4 | Clean-checkout installation and 52 assertions; real-user demo and nine expected denials; read-only performance/validation; preflight refusal |
 | tests/test_error_handling.py | 20 | Stable identifiers, exact native diagnostics, warning/retry/outcome decisions, rejection logger faults, complete rollback |
 | tests/test_procedure_operations.py | 49 | Every typed API/role combination, service delegation, manager override, transactions/concurrency/faults, current contract/build security |
 | tests/test_reference_identity.py | 23 | Domains, exact session/person mapping, service delegation, provenance/database clocks, no forged authority, atomic failure |
 | tests/test_schema_validation.py | 12 | Current object/input/security contracts, shared utilities, hidden/drifted definitions and initial policy rejection |
 | tests/test_temporal_history.py | 24 | 17 mirrored snapshots; insert/update/delete/no-op; clocks, attribution, concurrent versions, fault rollback, guards, audit paging |
-| tests/test_workflow_metadata.py | 6 | Exact state/edge/role matrix, metadata constraints, application write denials, unchanged runtime behavior, independent procedure revocation |
+| tests/test_workflow_metadata.py | 6 | Exact state/edge/role matrix, constraints, application write denials, unmigrated workflows, independent procedure revocation |
+| tests/test_appointment_workflow.py | 15 | Appointment policy enforcement, permissions/delegation, no-ops, direct-call/write defenses, existing guards, audit/history rollback, and helper transaction ownership |
 
-The completed Stage 7 implementation run passed its then-current 197 tests with no failures, errors, or skips. Workflow metadata coverage is added in `test_workflow_metadata.py`; see the [steps 1–2 baseline](procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12) for its behavior boundary and subsequent acceptance checkpoints. A fresh build must pass all 50 SQL assertions, current definition/definer validation, and 55 initial entitlements. --validate-only must preserve all 41 application tables and native grants, including changed live policy. Tests prove SQL failures stop execution, all destructive preflight precedes DROP, native role rights remain procedure-only, and historical source files are unnecessary.
+The current inventory contains 225 tests. Step 3 local verification passed all
+225 tests and all 52 fresh-build SQL assertions; its focused runs also passed all
+15 appointment tests and six metadata tests. No hosted CI result is implied.
 
-GitHub Actions runs the full suite on Ubuntu 22.04 with pinned MySQL 26.7.0 and Python 3.14. Its preceding check parses Python files in scripts/ and tests/ with ast, loads the ordered current inputs and pinned hashes, checks the 279-object contract, and runs git diff --check. A local suite pass does not assert a hosted CI run occurred.
+The completed Stage 7 implementation run passed its then-current 197 tests with no failures, errors, or skips. Workflow metadata coverage is added in `test_workflow_metadata.py`; see the [steps 1–2 baseline](procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12) for its behavior boundary and subsequent acceptance checkpoints. A fresh build must pass all 52 SQL assertions, current definition/definer validation, and 55 initial entitlements. --validate-only must preserve all 41 application tables and native grants, including changed live policy. Tests prove SQL failures stop execution, all destructive preflight precedes DROP, native role rights remain procedure-only, and historical source files are unnecessary.
+
+GitHub Actions runs the full suite on Ubuntu 22.04 with pinned MySQL 26.7.0 and Python 3.14. Its preceding check parses Python files in scripts/ and tests/ with ast, loads the ordered current inputs and pinned hashes, checks the 280-object contract, and runs git diff --check. A local suite pass does not assert a hosted CI run occurred.
 
 ### Acceptance scenarios and current executable evidence
 
-The following retains the original action/expected-result detail with targeted corrections for the current API and identity model. Historical observed IDs, stock counts, and message strings are not presented as current results; the listed tests assert the current state and stable/native diagnostic contract. The map's SQL-xxx entries identify historical coverage sites, not the ordinal positions of today's 50 fixture assertions. Split historical cases such as T-13a/b and T-28a/b retain their exact subcase IDs in acceptance_coverage.json; the rows here group their targets under the original parent ID.
+The following retains the original action/expected-result detail with targeted corrections for the current API and identity model. Historical observed IDs, stock counts, and message strings are not presented as current results; the listed tests assert the current state and stable/native diagnostic contract. The map's SQL-xxx entries identify historical coverage sites, not the ordinal positions of today's 52 fixture assertions. Split historical cases such as T-13a/b and T-28a/b retain their exact subcase IDs in acceptance_coverage.json; the rows here group their targets under the original parent ID.
 
 Application mutations use authorized procedures. Direct statements appear only where a test intentionally verifies a constraint, immutability guard, or denial under a controlled temporary grant. Such fault injection confers no application entitlement. T-25 is updated from an unset-variable check to verified-session failure; T-33 excludes separate Rejected attempt evidence from rolled-back success evidence.
 
