@@ -1,7 +1,7 @@
-# Database versioning cleanup: stages 0 through 3
+# Database versioning cleanup: stages 0 through 4
 
 This record covers preparation, shared-helper extraction, and the identity/error
-and temporal test ports. The fresh-build cutover and historical-file removal
+and temporal/build/account test ports. The fresh-build cutover and historical-file removal
 belong to later stages. Review is required
 before each repository commit. Stages 0 and 1 were reviewed and approved before
 the Stage 1 commit; the historical tag remains a proposal.
@@ -263,5 +263,145 @@ production change was needed.
 | Python syntax and whitespace | All scripts/tests parse with Python 3.9 syntax; `git diff --check` passes |
 | Production SQL/scripts, historical files, and CI | Unchanged |
 
-Stage 3 commit and push are authorized. Stage 4, merging, and pull-request
-creation remain outside this authorization.
+The Stage 3 commit-and-push authorization did not include Stage 4, merging, or
+pull-request creation.
+
+## Stage 4: current account/build coverage and acceptance handoff (reviewed)
+
+Stage 4 starts from Stage 3 commit
+`b38b6f6928dfe13ca15c505a628d5044f0497657` on
+`refactor/simplify-db-versioning`. The user reviewed and authorized the Stage 4
+commit and push with message
+`test(db): preserve build and security coverage on current schema`.
+Stage 5 requires separate approval.
+
+`SafeBuildTests`, `BuildAccountTests`, and `BinaryLoggingBuildTests` now use
+current checkout fixtures through `CurrentBuildTestCase`. They do not select
+historical profiles, target versions, or migration execution. Current fresh builds
+retain administrator principal inspection, optional demo provisioning, developer
+object ownership, procedure-only native permissions, and the 45 SQL assertions.
+
+`tests/current_build_support.py` contains inspection helpers and deliberate fault
+candidate handling. Fault inputs are changed only in disposable checkouts. The
+helper updates the candidate's input checksum and child-contract digest while
+preserving every deployed object fingerprint, parent contract, entitlement, and
+native role expectation. It also updates the candidate's unversioned input hash;
+it never disables schema/security validation or derives expected object hashes
+from the database being tested. Remove the numbered-contract bridge at Stage 5.
+
+The safe-build suite covers existing-data refusal, explicit development reset,
+protected-name refusal, SQL/assertion fail-fast behavior, missing inputs before
+reset, direct-SOURCE/database-create guards, principal collision refusal before
+creation/reset, clean-clone logs from another directory, server preflight, manifest
+order/nested SOURCE, installation without historical SQL, deployed-object drift,
+interrupted-build retention/no replay, and reproducible current fixture payloads.
+
+Account tests retain wrong-password/no-fallback behavior, separate developer/admin
+identities, root refusal, exact escaped schema scopes, protected privilege metadata,
+denied account/global/foreign-definer operations, setup-account identity rejection,
+and explicit administrator CLI provisioning. They additionally verify:
+
+- Administrator collision inspection is required for every current fresh build,
+  including builds without demo accounts. The old v002 no-admin exception remains
+  historical behavior rather than a current-installation expectation.
+- Custom developer accounts own the definitions they build. Another developer
+  cannot silently validate hidden routine bodies or acquire SHOW_ROUTINE authority.
+- Read-only current validation preserves application data and explicitly granted
+  EXECUTE/ALTER ROUTINE rights, including pre-existing recipient grant options.
+- Demo provisioning failure leaves partial database/principal state available for
+  inspection, refuses implicit replay, and grants no authority to the developer.
+- Binary-logging routine creation still requires the administrator-approved server
+  setting, with no privileged fallback.
+
+### Consolidation coverage transferred to current tests
+
+The historical consolidation suite remains until its later retirement; current
+coverage no longer depends on it for these properties:
+
+| Historical consolidation concern | Current equivalent |
+| --- | --- |
+| Object definitions/security and tagged equivalence | Current schema validation and error-contract tests compare all 276 pinned definitions, signatures, trigger order, native policies, and developer definers |
+| Full fixture and native JSON payload fidelity | `SafeBuildTests.test_current_builds_reproduce_fixture_payloads_and_native_json_types` compares all 38 tables and native JSON types across two fresh builds |
+| Runtime observation clocks | Only the declared fixture-clock anchor and snapshot observation fields are normalized; business dates, quantities, amounts, keys, payloads, and provenance remain compared |
+| Historical SQL independence | `test_current_fresh_build_does_not_require_historical_sql` removes historical SQL from the private checkout before building |
+| Clean-clone logs and source revision | `test_clean_clone_build_from_another_directory_has_revision_and_test_log` |
+| SQL failure, assertion gate, manifest/nested SOURCE, and missing inputs | Current safe-build failure tests, including a sentinel after the assertion gate |
+| Wrong final object and partial/interrupted installation | Current drift and interruption tests retain the database and refuse normal rebuild/replay |
+| Principal collision, bad admin before reset, failed grants | Current build/account tests preserve principals/data and prohibit developer escalation |
+| Historical conditional existing-role reader grants | Superseded by current collision refusal; current role-policy contracts and unrelated-reader tests enforce the present authorization model |
+| Migration coverage/provenance, upgrades, future migrations, frozen generators | Retained as migration-only regressions until the runner/history machinery is removed; these are not current-build requirements |
+
+Fourteen migration-mechanics cases and four migration-account cases were moved
+unchanged into `tests/test_historical_migrations.py`, using explicitly historical
+fixtures. Their method ASTs were compared to the Stage 3 versions. This isolates
+temporary migration-only coverage while preserving it until Stage 6; it adds no
+historical SQL copy or second execution runner. Build/account safety tests use
+the current implementation independently of that module. The existing
+`tests/test_consolidated_build.py` comparison suite is unchanged.
+
+### Complete legacy acceptance map
+
+`tests/acceptance_coverage.json` maps every original SQL site to named current
+database tests:
+
+- 66 result assertions, including the optional T-49 native privilege check;
+- 22 success setup calls that historically recorded a row only on failure;
+- all six manual T-11 real-login permission cases.
+
+`tests/test_acceptance_coverage.py` checks completeness against all 88 SQL sites
+and verifies that every mapped target exists, is discoverable, is not skipped,
+and uses current fixtures/profiles. Retire only its historical-source comparison
+when legacy SQL is removed in Stage 6; retain the current-target integrity check.
+The map includes explicit adaptations for verified identity, numeric diagnostics,
+structured rejection auditing, current fixture data, and deliberate direct grants.
+
+`tests/test_acceptance.py` fills the gaps in current coverage identified by that
+audit. Its 18 tests use authoritative report queries with controlled current API
+fixtures and exercise:
+
+- All six reports, including completed-only repair history/common repairs, idle
+  technicians, strict low-stock thresholds, and captured-price revenue after prices
+  change.
+- Appointment durations 0/1/1440/1441, vehicle-only/technician-only overlap, the
+  one-minute overlap and exact back-to-back boundary, and vehicle ownership.
+- Parent/creator/key immutability, native FK/line-total constraints, finalized
+  invoice/estimate guards, and append-only audit protection after accidental grants.
+- Two-part completion with exactly five correlated generic audit rows, captured
+  costs/prices, stock decrements, terminal repair/appointment protection, and a
+  second assigned technician's own native login/person attribution.
+- Exact-stock-to-zero completion, invalid zero/negative duplicate part quantities,
+  insufficient stock and a later-part failure, with complete row/history rollback
+  and exactly one correctly attributed rejection.
+- Parent workflow prerequisites, direct completion-entry protection, reschedule
+  identity/context (including the direct NULL-context boundary), invoice no-ops,
+  draft-line auditing, and required/recorded inventory adjustment reasons.
+- Technician filtered reads and base-table denial, plus the six existing real-login
+  permission cases in the current safe-build suite.
+
+No business/security test was replaced solely by a native permission error when
+its intent was to reach a deeper invariant. Scoped disposable grants retain those
+checks and are revoked in `finally`; normal application operations use procedures.
+
+### Stage 4 validation
+
+Initial targeted runs found two test-harness issues. Fixture comparisons needed
+to account for file 06's build-relative clock in addition to history observation
+times. The helper now normalizes only those declared values while retaining the
+native JSON-type comparison. Custom-definer cleanup also needed to drop its
+private database before DROP USER, because MySQL correctly protects referenced
+definer accounts. Neither fix changed production SQL, account authority, or data.
+
+| Check | Result |
+| --- | --- |
+| Current safe-build suite | 19 passed in 26.617 seconds |
+| Current account/binary-logging suite | 14 passed in 23.166 seconds |
+| Current acceptance replacements | 18 passed in 48.656 seconds |
+| Acceptance map completeness/current-target checks | 2 passed in 0.029 seconds |
+| Isolated unchanged historical regressions | 18 passed in 31.072 seconds |
+| Full Python suite (`python3 -B -m unittest discover -s tests -v`) | 214 passed in 342.917 seconds |
+| Python 3.9 syntax, whitespace, and exact eight-file change scope | Passed; no staged files or project commits |
+| Production SQL/scripts, historical SQL/contracts, and CI | Unchanged |
+
+Stage 5's fresh-only runner/schema cutover and Stage 6's historical removal have
+not begun. Stage 4 commit and push are authorized; later stages, merging, and
+pull-request creation remain outside this authorization.

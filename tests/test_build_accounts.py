@@ -5,12 +5,10 @@ import sys
 import uuid
 
 import mysql_test_support as support
+from current_build_support import CurrentBuildTestCase
 
 
-class BuildAccountTests(support.Version006TestCase):
-    legacy_routine_inspection = True
-    # These assertions include migration-specific temporary authority and old SQL counts.
-    build_profile = 'legacy'
+class BuildAccountTests(CurrentBuildTestCase):
 
     def remove_demo_accounts(self):
         self.admin_sql("DROP USER IF EXISTS 'sa_amy'@'localhost', 'tech_ben'@'localhost', 'mgr_mike'@'localhost'; "
@@ -27,7 +25,7 @@ class BuildAccountTests(support.Version006TestCase):
         self.assert_success(result)
         self.assertIn("DATABASE SESSION: vsm_developer@localhost", result.stdout)
         self.assertIn("ADMINISTRATIVE ACCOUNT: vsm_admin@localhost", result.stdout)
-        self.assertIn("PASS\t65", result.stdout)
+        self.assertIn("PASS\t45", result.stdout)
         self.assertNotIn("root@", result.stdout)
         for table in ("ROUTINES", "VIEWS", "TRIGGERS"):
             schema_column = {"ROUTINES": "ROUTINE_SCHEMA", "VIEWS": "TABLE_SCHEMA", "TRIGGERS": "TRIGGER_SCHEMA"}[table]
@@ -35,74 +33,72 @@ class BuildAccountTests(support.Version006TestCase):
                                          f"WHERE {schema_column} = '{self.database}';"), "vsm_developer@localhost")
         self.assert_no_developer_grant_authority()
 
-    def test_upgrade_preserves_data_and_restores_routine_privileges(self):
-        self.addCleanup(self.remove_demo_accounts)
-        self.admin_sql("CREATE USER 'grant_receiver'@'localhost';")
+    def test_current_build_and_validation_preserve_explicit_routine_grants(self):
+        self.assert_success(self.build('--with-demo-accounts'))
+        self.admin_sql("CREATE USER 'grant_receiver'@'localhost' ACCOUNT LOCK;")
         self.addCleanup(lambda: self.admin_sql("DROP USER 'grant_receiver'@'localhost';"))
-        self.assert_success(self.build("--target-version", "2", "--with-demo-accounts"))
-        self.admin_sql(f"GRANT EXECUTE, ALTER ROUTINE ON PROCEDURE `{self.database}`.sp_CompleteRepair "
+        self.admin_sql(f"GRANT EXECUTE,ALTER ROUTINE ON PROCEDURE `{self.database}`.sp_CompleteRepair "
                        "TO 'grant_receiver'@'localhost' WITH GRANT OPTION;")
-        query = ("SELECT User, Host, Routine_name, Proc_priv FROM mysql.procs_priv "
-                 f"WHERE Db = '{self.database}' AND User <> 'vsm_developer' ORDER BY User, Routine_name;")
-        before_grants = self.admin_scalar(query)
-        before = self.snapshot()
-        result = self.build("--migrate")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("DATABASE SESSION: vsm_developer@localhost", result.stdout)
-        self.assertEqual(before, self.snapshot())
-        # The reference reader is deliberately added by migration 003.
-        actual = self.admin_scalar(query)
-        self.assertEqual([line for line in actual.splitlines()
-                          if 'sp_listindicatorvalues' not in line.lower() and 'sp_listaudittrail' not in line.lower()],
-                         before_grants.splitlines())
+        query = ("SELECT User,Host,Routine_name,Proc_priv FROM mysql.procs_priv "
+                 f"WHERE Db='{self.database}' AND User<>'vsm_developer' ORDER BY User,Host,Routine_name;")
+        grants = self.admin_scalar(query)
+        before = self.application_snapshot()
+        self.validate_current_schema()
+        self.assertEqual(self.application_snapshot(), before)
+        self.assertEqual(self.admin_scalar(query), grants)
         self.assert_no_developer_grant_authority()
 
-    def test_legacy_definer_upgrade_uses_admin_for_metadata_only(self):
-        self.admin_sql("CREATE USER 'legacy_builder'@'localhost' IDENTIFIED BY 'Legacy#2026';")
+    def test_custom_developer_owns_objects_and_hidden_definitions_fail_closed(self):
+        self.admin_sql("CREATE USER 'other_builder'@'localhost' IDENTIFIED BY 'Other#2026';")
         def cleanup():
-            self.sql(f"DROP DATABASE IF EXISTS `{self.database}`;")
-            self.admin_sql("DROP USER 'legacy_builder'@'localhost';")
+            self.sql(f'DROP DATABASE IF EXISTS `{self.database}`;')
+            self.admin_sql("DROP USER 'other_builder'@'localhost';")
         self.addCleanup(cleanup)
-        schema = support.accounts.database_scope(self.database)
-        self.admin_sql(f"GRANT {support.accounts.SCHEMA_PRIVILEGES} ON `{schema}`.* TO 'legacy_builder'@'localhost';")
+        scope = support.accounts.database_scope(self.database)
+        self.admin_sql(f"GRANT {support.accounts.SCHEMA_PRIVILEGES} ON `{scope}`.* TO 'other_builder'@'localhost';")
         for table, columns in support.accounts.METADATA_COLUMNS.items():
-            self.admin_sql(f"GRANT SELECT ({columns}) ON mysql.{table} TO 'legacy_builder'@'localhost';")
+            self.admin_sql(f"GRANT SELECT ({columns}) ON mysql.{table} TO 'other_builder'@'localhost';")
         env = self.build_env()
-        env['MYSQL_PWD'] = 'Legacy#2026'
-        result = subprocess.run(self.build_command('--user', 'legacy_builder', '--target-version', '2'),
-                                env=env, text=True, capture_output=True, timeout=60)
+        env['MYSQL_PWD'] = 'Other#2026'
+        result = subprocess.run(self.build_command('--user', 'other_builder'), env=env,
+                                text=True, capture_output=True, timeout=60)
         self.assert_success(result)
+        self.assertIn('PASS\t45', result.stdout)
+        for table, column in [('ROUTINES','ROUTINE_SCHEMA'),('VIEWS','TABLE_SCHEMA'),('TRIGGERS','TRIGGER_SCHEMA')]:
+            self.assertEqual(self.scalar(f"SELECT GROUP_CONCAT(DISTINCT DEFINER) FROM information_schema.{table} "
+                                         f"WHERE {column}='{self.database}';"), 'other_builder@localhost')
         self.assertNotEqual(self.scalar("SELECT COUNT(*) FROM information_schema.ROUTINES "
-                                        f"WHERE ROUTINE_SCHEMA = '{self.database}' AND ROUTINE_DEFINITION IS NULL;"), '0')
-        before = self.snapshot()
-        result = self.build('--migrate')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('DATABASE SESSION: vsm_developer@localhost', result.stdout)
-        self.assertIn('ADMIN metadata inspection:', result.stdout)
-        self.assertEqual(before, self.snapshot())
+            f"WHERE ROUTINE_SCHEMA='{self.database}' AND ROUTINE_DEFINITION IS NULL;"), '0')
+        before = self.application_snapshot()
+        with self.assertRaisesRegex(ValueError, 'Cannot inspect definition'):
+            self.validate_current_schema()
+        self.assertEqual(self.application_snapshot(), before)
         self.assertNotIn('SHOW_ROUTINE', self.scalar('SHOW GRANTS;'))
         self.assert_no_developer_grant_authority()
 
-    def test_baseline_build_and_noop_upgrade_need_no_administrator_connection(self):
-        result = self.build("--target-version", "2", "--admin-user", "unavailable_admin")
-        self.assert_success(result)
-        self.assertNotIn("ADMINISTRATIVE ACCOUNT", result.stdout)
-        self.assertEqual(self.build("--migrate").returncode, 0)
-        result = self.build("--migrate", "--admin-user", "unavailable_admin")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("ADMINISTRATIVE ACCOUNT", result.stdout)
-
-    def test_bad_admin_credentials_refuse_build_and_upgrade_before_ddl(self):
-        result = self.build("--admin-user", "unavailable_admin")
+    def test_admin_inspection_is_required_for_current_fresh_builds(self):
+        result = self.build('--admin-user', 'unavailable_admin')
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.database_exists())
-        self.assert_success(self.build("--target-version", "2"))
-        before = self.snapshot()
-        history = self.migration_history()
-        result = self.build("--migrate", "--admin-user", "unavailable_admin")
+        self.assert_success(self.build())
+        before = self.application_snapshot()
+        # Read-only inspection uses the developer connection; it neither needs
+        # an administrative password nor performs account/grant operations.
+        self.validate_current_schema()
+        self.assertEqual(self.application_snapshot(), before)
+        self.assert_no_developer_grant_authority()
+
+    def test_bad_admin_credentials_refuse_creation_and_reset_before_ddl(self):
+        result = self.build('--admin-user', 'unavailable_admin')
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(before, self.snapshot())
-        self.assertEqual(history, self.migration_history())
+        self.assertFalse(self.database_exists())
+        self.sql(f'CREATE DATABASE `{self.database}`; CREATE TABLE `{self.database}`.Sentinel(ID INT); '
+                 f'INSERT INTO `{self.database}`.Sentinel VALUES(42);')
+        before = self.application_snapshot()
+        result = self.build('--dev-reset', '--admin-user', 'unavailable_admin')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.application_snapshot(), before)
+        self.assert_no_developer_grant_authority()
 
     def test_bad_developer_password_has_no_fallback(self):
         env = self.build_env()
@@ -200,21 +196,30 @@ prompt.assert_called_once_with('vsm_admin connection password: ')
         self.sql(f"CREATE DATABASE `{database}`;")
         self.addCleanup(lambda: self.sql(f"DROP DATABASE `{database}`;"))
 
-    def test_failed_migration_helper_removes_temporary_grant_authority(self):
-        self.addCleanup(self.remove_demo_accounts)
-        path = self.fixture / 'sql' / 'migrations' / '003_indicator_values.sql'
-        sql = path.read_text()
-        needle = '    CLOSE principals;'
-        self.assertEqual(sql.count(needle), 1)
-        path.write_text(sql.replace(needle, "    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Injected grant helper failure';\n" + needle))
+    def test_failed_demo_provisioning_retains_partial_build_without_developer_escalation(self):
+        path = self.fixture / 'sql/08_demo_accounts.sql'
+        self.replace_current_input('08_demo_accounts.sql', path.read_text() +
+            "\nSIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Injected demo provisioning failure';\n")
         result = self.build('--with-demo-accounts')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Injected grant helper failure', result.stderr)
-        self.assertEqual(self.scalar(f"SELECT status FROM `{self.database}`.schema_migrations WHERE version = 3;"), 'failed')
+        self.assertIn('Injected demo provisioning failure', result.stderr)
+        self.assertIn('ADMIN OPERATION: 08_demo_accounts.sql', result.stdout)
+        self.assertNotIn('Build succeeded:', result.stdout)
+        self.assertNotIn('root@', result.stdout)
+        self.assertTrue(self.database_exists())
+        self.assertEqual(self.admin_scalar("SELECT COUNT(*) FROM mysql.user WHERE User IN "
+            "('role_service_advisor','role_technician','role_manager','sa_amy','tech_ben','mgr_mike');"), '6')
+        before = self.application_snapshot()
+        again = self.build()
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn('Refusing existing database', again.stderr)
+        self.assertEqual(self.application_snapshot(), before)
+        log = next((self.fixture / 'logs').glob('*-build.log')).read_text()
+        self.assertIn('FINAL STATUS: FAILED', log)
         self.assert_no_developer_grant_authority()
 
 
-class BinaryLoggingBuildTests(support.Version006TestCase):
+class BinaryLoggingBuildTests(CurrentBuildTestCase):
     binary_logging = True
 
     def test_routine_creation_requires_admin_approved_binary_logging_setting(self):

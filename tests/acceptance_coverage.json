@@ -1,0 +1,860 @@
+{
+  "sql_sites": [
+    {
+      "site": "SQL-001",
+      "legacy_id": "T-14",
+      "kind": "tst_Assert",
+      "description": "RQ-01 returns the appointments for 2026-10-15",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_daily_appointment_report_uses_the_selected_day"
+      ]
+    },
+    {
+      "site": "SQL-002",
+      "legacy_id": "T-15",
+      "kind": "tst_Assert",
+      "description": "RQ-02 returns completed repairs for vehicle 1",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_vehicle_history_and_common_repair_reports_exclude_uncompleted_repairs"
+      ]
+    },
+    {
+      "site": "SQL-003",
+      "legacy_id": "T-16",
+      "kind": "tst_Assert",
+      "description": "RQ-05 shows active appointments per technician, including idle ones",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_workload_report_counts_active_work_and_keeps_idle_technicians"
+      ]
+    },
+    {
+      "site": "SQL-004",
+      "legacy_id": "T-17",
+      "kind": "tst_Assert",
+      "description": "RQ-06 calculates parts revenue from prices at time of use",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_revenue_report_uses_captured_prices_after_current_prices_change"
+      ]
+    },
+    {
+      "site": "SQL-005",
+      "legacy_id": "T-34",
+      "kind": "tst_Assert",
+      "description": "Low inventory report lists Brake Rotor and Spark Plug",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_low_inventory_report_uses_the_strict_minimum_boundary"
+      ]
+    },
+    {
+      "site": "SQL-006",
+      "legacy_id": "T-49",
+      "kind": "PrivilegeCheck",
+      "description": "Technician role reads only through the filtered views",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_filtered_technician_reads_include_only_assigned_work",
+        "test_procedure_operations.ProcedureOperationTests.test_all_native_grants_are_read_or_authorized_execute_only"
+      ]
+    },
+    {
+      "site": "SQL-007",
+      "legacy_id": "T-50",
+      "kind": "tst_ExpectError",
+      "description": "Appointment with an open repair cannot be completed",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_parent_workflow_blocks_open_repair_closure_and_premature_completion"
+      ]
+    },
+    {
+      "site": "SQL-008",
+      "legacy_id": "T-52",
+      "kind": "tst_ExpectError",
+      "description": "Rescheduling into a technician's busy time is rejected",
+      "current_tests": [
+        "test_procedure_operations.ProcedureOperationTests.test_appointment_updates_preserve_overlap_reassignment_and_cancellation_rules"
+      ]
+    },
+    {
+      "site": "SQL-009",
+      "legacy_id": "T-53",
+      "kind": "tst_ExpectError",
+      "description": "Line item with a wrong line total is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_provenance_and_financial_constraints_survive_accidental_grants"
+      ]
+    },
+    {
+      "site": "SQL-010",
+      "legacy_id": "T-55",
+      "kind": "tst_ExpectError",
+      "description": "Advisor cannot approve an estimate by naming a Manager",
+      "current_tests": [
+        "test_reference_identity.ReferenceIdentityTests.test_forged_person_is_rejected_and_real_session_is_audited"
+      ]
+    },
+    {
+      "site": "SQL-011",
+      "legacy_id": "T-56",
+      "kind": "tst_ExpectError",
+      "description": "Appointment cannot be moved to another vehicle",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_provenance_and_financial_constraints_survive_accidental_grants"
+      ]
+    },
+    {
+      "site": "SQL-012",
+      "legacy_id": "T-57",
+      "kind": "tst_ExpectError",
+      "description": "Record ID cannot be changed",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_provenance_and_financial_constraints_survive_accidental_grants"
+      ]
+    },
+    {
+      "site": "SQL-013",
+      "legacy_id": "T-57",
+      "kind": "tst_ExpectError",
+      "description": "Creating user cannot be changed",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_provenance_and_financial_constraints_survive_accidental_grants"
+      ]
+    },
+    {
+      "site": "SQL-014",
+      "legacy_id": "T-02",
+      "kind": "tst_ExpectError",
+      "description": "Vehicle with a nonexistent CustomerID is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_provenance_and_financial_constraints_survive_accidental_grants"
+      ]
+    },
+    {
+      "site": "SQL-015",
+      "legacy_id": "T-35",
+      "kind": "tst_ExpectError",
+      "description": "Duplicate primary key is rejected",
+      "current_tests": [
+        "test_error_handling.ErrorHandlingTests.test_native_constraint_errors_are_not_replaced"
+      ]
+    },
+    {
+      "site": "SQL-016",
+      "legacy_id": "T-36",
+      "kind": "tst_ExpectError",
+      "description": "Duplicate VIN is rejected",
+      "current_tests": [
+        "test_error_handling.ErrorHandlingTests.test_native_constraint_errors_are_not_replaced"
+      ]
+    },
+    {
+      "site": "SQL-017",
+      "legacy_id": "T-37",
+      "kind": "tst_ExpectError",
+      "description": "Customer without a name is rejected",
+      "current_tests": [
+        "test_reference_identity.ReferenceIdentityTests.test_role_technician_links_and_required_text_are_validated",
+        "test_error_handling.ErrorHandlingTests.test_changing_human_message_does_not_change_the_error_contract"
+      ]
+    },
+    {
+      "site": "SQL-018",
+      "legacy_id": "T-06",
+      "kind": "tst_ExpectError",
+      "description": "Appointment with an invalid status value is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_provenance_and_financial_constraints_survive_accidental_grants"
+      ]
+    },
+    {
+      "site": "SQL-019",
+      "legacy_id": "T-13a",
+      "kind": "tst_ExpectError",
+      "description": "Finalized invoice cannot be updated",
+      "current_tests": [
+        "test_error_handling.ErrorHandlingTests.test_scheduling_and_workflow_conflicts_use_conflict_identifiers"
+      ]
+    },
+    {
+      "site": "SQL-020",
+      "legacy_id": "T-13b",
+      "kind": "tst_ExpectError",
+      "description": "Finalized invoice cannot be deleted",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_finalized_invoice_and_append_only_audit_guards_survive_direct_grants"
+      ]
+    },
+    {
+      "site": "SQL-021",
+      "legacy_id": "T-19",
+      "kind": "tst_ExpectError",
+      "description": "Completed repair cannot change back to In Progress",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_two_part_completion_preserves_usage_prices_audit_and_shared_context"
+      ]
+    },
+    {
+      "site": "SQL-022",
+      "legacy_id": "T-20a",
+      "kind": "tst_ExpectError",
+      "description": "Cannot add a line item to a finalized invoice",
+      "current_tests": [
+        "test_procedure_operations.ProcedureOperationTests.test_invoice_line_items_and_finalization_preserve_immutability_and_totals"
+      ]
+    },
+    {
+      "site": "SQL-023",
+      "legacy_id": "T-20b",
+      "kind": "tst_ExpectError",
+      "description": "Cannot delete a line item of a finalized invoice",
+      "current_tests": [
+        "test_procedure_operations.ProcedureOperationTests.test_invoice_line_items_and_finalization_preserve_immutability_and_totals"
+      ]
+    },
+    {
+      "site": "SQL-024",
+      "legacy_id": "T-21a",
+      "kind": "tst_ExpectError",
+      "description": "Finalized estimate cannot be updated",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_finalized_invoice_and_append_only_audit_guards_survive_direct_grants"
+      ]
+    },
+    {
+      "site": "SQL-025",
+      "legacy_id": "T-21b",
+      "kind": "tst_ExpectError",
+      "description": "Line item of a finalized estimate cannot be updated",
+      "current_tests": [
+        "test_procedure_operations.ProcedureOperationTests.test_estimate_line_items_decisions_totals_and_finalization"
+      ]
+    },
+    {
+      "site": "SQL-026",
+      "legacy_id": "T-22a",
+      "kind": "tst_ExpectError",
+      "description": "Audit record cannot be updated",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_finalized_invoice_and_append_only_audit_guards_survive_direct_grants"
+      ]
+    },
+    {
+      "site": "SQL-027",
+      "legacy_id": "T-22b",
+      "kind": "tst_ExpectError",
+      "description": "Audit record cannot be deleted",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_finalized_invoice_and_append_only_audit_guards_survive_direct_grants"
+      ]
+    },
+    {
+      "site": "SQL-028",
+      "legacy_id": "T-24",
+      "kind": "tst_ExpectError",
+      "description": "Completed appointment cannot change back to Scheduled",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_two_part_completion_preserves_usage_prices_audit_and_shared_context"
+      ]
+    },
+    {
+      "site": "SQL-029",
+      "legacy_id": "T-25",
+      "kind": "tst_ExpectError",
+      "description": "Audited write without @app_user_id is rejected",
+      "current_tests": [
+        "test_build_accounts.BuildAccountTests.test_developer_setup_account_has_no_operational_person_fallback",
+        "test_reference_identity.ReferenceIdentityTests.test_unmapped_login_and_invalid_responsible_actor_fail_closed"
+      ]
+    },
+    {
+      "site": "SQL-030",
+      "legacy_id": "T-27",
+      "kind": "tst_ExpectError",
+      "description": "Service Advisor cannot approve an estimate",
+      "current_tests": [
+        "test_procedure_operations.ProcedureOperationTests.test_estimate_line_items_decisions_totals_and_finalization"
+      ]
+    },
+    {
+      "site": "SQL-031",
+      "legacy_id": "T-29",
+      "kind": "tst_ExpectError",
+      "description": "Technician cannot start a repair assigned to another technician",
+      "current_tests": [
+        "test_procedure_operations.ProcedureOperationTests.test_technician_cannot_modify_another_repair_even_with_noop_status"
+      ]
+    },
+    {
+      "site": "SQL-032",
+      "legacy_id": "T-38",
+      "kind": "tst_ExpectError",
+      "description": "Repair cannot be completed by a direct status update",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_parent_workflow_blocks_open_repair_closure_and_premature_completion"
+      ]
+    },
+    {
+      "site": "SQL-033",
+      "legacy_id": "T-28a",
+      "kind": "tst_ExpectError",
+      "description": "Inventory adjustment without @adj_reason is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_inventory_adjustment_requires_and_records_the_reason"
+      ]
+    },
+    {
+      "site": "SQL-034",
+      "legacy_id": "T-07",
+      "kind": "tst_ExpectError",
+      "description": "Parts usage exceeding inventory is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_rejections_keep_inventory_history_and_audit_atomic"
+      ]
+    },
+    {
+      "site": "SQL-035",
+      "legacy_id": "T-07",
+      "kind": "tst_Assert",
+      "description": "Inventory unchanged after rejected parts usage",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_rejections_keep_inventory_history_and_audit_atomic"
+      ]
+    },
+    {
+      "site": "SQL-036",
+      "legacy_id": "T-30",
+      "kind": "tst_ExpectError",
+      "description": "Negative quantity offset by a duplicate entry is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_rejections_keep_inventory_history_and_audit_atomic"
+      ]
+    },
+    {
+      "site": "SQL-037",
+      "legacy_id": "T-31",
+      "kind": "tst_ExpectError",
+      "description": "Service Advisor cannot be recorded as completing a repair",
+      "current_tests": [
+        "test_error_handling.ErrorHandlingTests.test_unauthorized_person_and_native_permission_errors_remain_distinct",
+        "test_reference_identity.ReferenceIdentityTests.test_service_delegation_is_scoped_and_cannot_escalate_person_permissions"
+      ]
+    },
+    {
+      "site": "SQL-038",
+      "legacy_id": "T-26",
+      "kind": "tst_ExpectError",
+      "description": "Repair with one part short is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_rejections_keep_inventory_history_and_audit_atomic"
+      ]
+    },
+    {
+      "site": "SQL-039",
+      "legacy_id": "T-26",
+      "kind": "tst_Assert",
+      "description": "No parts recorded, inventory unchanged, repair not completed",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_rejections_keep_inventory_history_and_audit_atomic"
+      ]
+    },
+    {
+      "site": "SQL-040",
+      "legacy_id": "T-32",
+      "kind": "tst_ExpectError",
+      "description": "Appointment for a vehicle owned by another customer is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_vehicle_technician_overlap_and_exact_back_to_back_boundary"
+      ]
+    },
+    {
+      "site": "SQL-041",
+      "legacy_id": "T-39",
+      "kind": "tst_ExpectError",
+      "description": "Appointment duration of 1441 minutes is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_appointment_duration_boundaries_preserve_success_and_rejection"
+      ]
+    },
+    {
+      "site": "SQL-042",
+      "legacy_id": "T-40",
+      "kind": "tst_ExpectError",
+      "description": "Appointment duration of 0 minutes is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_appointment_duration_boundaries_preserve_success_and_rejection"
+      ]
+    },
+    {
+      "site": "SQL-043",
+      "legacy_id": "T-41",
+      "kind": "tst_ExpectError",
+      "description": "Part quantity of 0 is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_rejections_keep_inventory_history_and_audit_atomic"
+      ]
+    },
+    {
+      "site": "SQL-044",
+      "legacy_id": "T-09",
+      "kind": "tst_Assert",
+      "description": "Final step of a repair transaction fails",
+      "current_tests": [
+        "test_reference_identity.ReferenceIdentityTests.test_late_repair_failure_rolls_back_context_stock_and_success_audits",
+        "test_temporal_history.TemporalHistoryTests.test_late_procedure_failure_rolls_back_history_but_retains_existing_rejection_log"
+      ]
+    },
+    {
+      "site": "SQL-045",
+      "legacy_id": "T-09",
+      "kind": "tst_Assert",
+      "description": "Rollback removed the earlier steps of the transaction",
+      "current_tests": [
+        "test_reference_identity.ReferenceIdentityTests.test_late_repair_failure_rolls_back_context_stock_and_success_audits",
+        "test_temporal_history.TemporalHistoryTests.test_late_procedure_failure_rolls_back_history_but_retains_existing_rejection_log"
+      ]
+    },
+    {
+      "site": "SQL-046",
+      "legacy_id": "T-33",
+      "kind": "tst_Assert",
+      "description": "Rejected and rolled-back operations wrote no data-change audit rows",
+      "current_tests": [
+        "test_error_handling.ErrorHandlingTests.test_failed_operation_preserves_every_existing_data_history_and_audit_value",
+        "test_temporal_history.TemporalHistoryTests.test_transaction_rollback_removes_business_history_and_event_changes"
+      ]
+    },
+    {
+      "site": "SQL-047",
+      "legacy_id": "T-48",
+      "kind": "tst_ExpectError",
+      "description": "Repair completion with too many rotors is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_rejections_keep_inventory_history_and_audit_atomic"
+      ]
+    },
+    {
+      "site": "SQL-048",
+      "legacy_id": "T-48",
+      "kind": "tst_Assert",
+      "description": "Failed repair completion wrote exactly one Rejected audit row",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_rejections_keep_inventory_history_and_audit_atomic"
+      ]
+    },
+    {
+      "site": "SQL-049",
+      "legacy_id": "T-01",
+      "kind": "tst_ExpectSuccess",
+      "description": "Insert customer",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_provenance_and_financial_constraints_survive_accidental_grants"
+      ]
+    },
+    {
+      "site": "SQL-050",
+      "legacy_id": "T-01",
+      "kind": "tst_ExpectSuccess",
+      "description": "Insert vehicle",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_provenance_and_financial_constraints_survive_accidental_grants"
+      ]
+    },
+    {
+      "site": "SQL-051",
+      "legacy_id": "T-01",
+      "kind": "tst_Assert",
+      "description": "Customer and vehicle inserted; vehicle references the customer",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_provenance_and_financial_constraints_survive_accidental_grants"
+      ]
+    },
+    {
+      "site": "SQL-052",
+      "legacy_id": "T-03",
+      "kind": "tst_ExpectSuccess",
+      "description": "Create appointment through sp_CreateServiceAppointment",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_vehicle_technician_overlap_and_exact_back_to_back_boundary"
+      ]
+    },
+    {
+      "site": "SQL-053",
+      "legacy_id": "T-03",
+      "kind": "tst_Assert",
+      "description": "Appointment created as Scheduled with correct vehicle, technician, and user",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_vehicle_technician_overlap_and_exact_back_to_back_boundary"
+      ]
+    },
+    {
+      "site": "SQL-054",
+      "legacy_id": "T-04",
+      "kind": "tst_ExpectError",
+      "description": "Overlapping appointment for the same vehicle is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_vehicle_technician_overlap_and_exact_back_to_back_boundary"
+      ]
+    },
+    {
+      "site": "SQL-055",
+      "legacy_id": "T-05",
+      "kind": "tst_ExpectError",
+      "description": "Overlapping appointment for the same technician is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_vehicle_technician_overlap_and_exact_back_to_back_boundary"
+      ]
+    },
+    {
+      "site": "SQL-056",
+      "legacy_id": "T-42",
+      "kind": "tst_ExpectSuccess",
+      "description": "Create appointment with a 1-minute duration",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_appointment_duration_boundaries_preserve_success_and_rejection"
+      ]
+    },
+    {
+      "site": "SQL-057",
+      "legacy_id": "T-42",
+      "kind": "tst_Assert",
+      "description": "Appointment with a 1-minute duration was created",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_appointment_duration_boundaries_preserve_success_and_rejection"
+      ]
+    },
+    {
+      "site": "SQL-058",
+      "legacy_id": "T-43",
+      "kind": "tst_ExpectSuccess",
+      "description": "Create appointment with a 1440-minute duration",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_appointment_duration_boundaries_preserve_success_and_rejection"
+      ]
+    },
+    {
+      "site": "SQL-059",
+      "legacy_id": "T-43",
+      "kind": "tst_Assert",
+      "description": "Appointment with a 1440-minute duration was created",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_appointment_duration_boundaries_preserve_success_and_rejection"
+      ]
+    },
+    {
+      "site": "SQL-060",
+      "legacy_id": "T-44",
+      "kind": "tst_ExpectError",
+      "description": "Appointment starting 1 minute before the previous one ends is rejected",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_vehicle_technician_overlap_and_exact_back_to_back_boundary"
+      ]
+    },
+    {
+      "site": "SQL-061",
+      "legacy_id": "T-45",
+      "kind": "tst_ExpectSuccess",
+      "description": "Create back-to-back appointment",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_vehicle_technician_overlap_and_exact_back_to_back_boundary"
+      ]
+    },
+    {
+      "site": "SQL-062",
+      "legacy_id": "T-45",
+      "kind": "tst_Assert",
+      "description": "Appointment starting exactly when the previous one ends was created",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_vehicle_technician_overlap_and_exact_back_to_back_boundary"
+      ]
+    },
+    {
+      "site": "SQL-063",
+      "legacy_id": "T-10",
+      "kind": "tst_ExpectSuccess",
+      "description": "Reschedule appointment 8",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_reschedule_audit_records_identity_and_direct_context_boundary"
+      ]
+    },
+    {
+      "site": "SQL-064",
+      "legacy_id": "T-10",
+      "kind": "tst_Assert",
+      "description": "Audit row records user, action, entity, and record",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_reschedule_audit_records_identity_and_direct_context_boundary"
+      ]
+    },
+    {
+      "site": "SQL-065",
+      "legacy_id": "T-23",
+      "kind": "tst_ExpectSuccess",
+      "description": "No-op update of invoice 3",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_invoice_noops_and_draft_line_edits_keep_the_audit_contract"
+      ]
+    },
+    {
+      "site": "SQL-066",
+      "legacy_id": "T-23",
+      "kind": "tst_Assert",
+      "description": "No-op update created no audit row",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_invoice_noops_and_draft_line_edits_keep_the_audit_contract"
+      ]
+    },
+    {
+      "site": "SQL-067",
+      "legacy_id": "T-28b",
+      "kind": "tst_ExpectSuccess",
+      "description": "Adjust oil filter inventory with a reason",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_inventory_adjustment_requires_and_records_the_reason"
+      ]
+    },
+    {
+      "site": "SQL-068",
+      "legacy_id": "T-28b",
+      "kind": "tst_Assert",
+      "description": "Adjustment audited with previous quantity, new quantity, and reason",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_inventory_adjustment_requires_and_records_the_reason"
+      ]
+    },
+    {
+      "site": "SQL-069",
+      "legacy_id": "T-08",
+      "kind": "tst_ExpectSuccess",
+      "description": "Complete repair 7 with one air filter",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_second_assigned_technician_completes_repair_with_own_attribution"
+      ]
+    },
+    {
+      "site": "SQL-070",
+      "legacy_id": "T-08",
+      "kind": "tst_Assert",
+      "description": "PartsUsage recorded and inventory reduced",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_second_assigned_technician_completes_repair_with_own_attribution"
+      ]
+    },
+    {
+      "site": "SQL-071",
+      "legacy_id": "T-18",
+      "kind": "tst_ExpectSuccess",
+      "description": "Complete repair 6 with brake pads and rotors",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_two_part_completion_preserves_usage_prices_audit_and_shared_context"
+      ]
+    },
+    {
+      "site": "SQL-072",
+      "legacy_id": "T-18",
+      "kind": "tst_Assert",
+      "description": "Repair completed, both parts recorded, inventory reduced, audited",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_two_part_completion_preserves_usage_prices_audit_and_shared_context"
+      ]
+    },
+    {
+      "site": "SQL-073",
+      "legacy_id": "T-47",
+      "kind": "tst_Assert",
+      "description": "Audit rows from one procedure call share one context ID",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_two_part_completion_preserves_usage_prices_audit_and_shared_context"
+      ]
+    },
+    {
+      "site": "SQL-074",
+      "legacy_id": "T-47",
+      "kind": "tst_Assert",
+      "description": "Direct update outside a procedure has no context ID",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_reschedule_audit_records_identity_and_direct_context_boundary"
+      ]
+    },
+    {
+      "site": "SQL-075",
+      "legacy_id": "T-54",
+      "kind": "tst_ExpectSuccess",
+      "description": "Change the price of a draft invoice line",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_invoice_noops_and_draft_line_edits_keep_the_audit_contract"
+      ]
+    },
+    {
+      "site": "SQL-076",
+      "legacy_id": "T-54",
+      "kind": "tst_Assert",
+      "description": "Line item edit was audited",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_invoice_noops_and_draft_line_edits_keep_the_audit_contract"
+      ]
+    },
+    {
+      "site": "SQL-077",
+      "legacy_id": "T-46",
+      "kind": "tst_ExpectSuccess",
+      "description": "Book appointment for the stock boundary test",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_accepts_exact_available_stock_and_leaves_zero"
+      ]
+    },
+    {
+      "site": "SQL-078",
+      "legacy_id": "T-46",
+      "kind": "tst_ExpectSuccess",
+      "description": "Check in appointment",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_accepts_exact_available_stock_and_leaves_zero"
+      ]
+    },
+    {
+      "site": "SQL-079",
+      "legacy_id": "T-46",
+      "kind": "tst_ExpectSuccess",
+      "description": "Start appointment",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_accepts_exact_available_stock_and_leaves_zero"
+      ]
+    },
+    {
+      "site": "SQL-080",
+      "legacy_id": "T-46",
+      "kind": "tst_ExpectSuccess",
+      "description": "Open repair",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_accepts_exact_available_stock_and_leaves_zero"
+      ]
+    },
+    {
+      "site": "SQL-081",
+      "legacy_id": "T-46",
+      "kind": "tst_ExpectSuccess",
+      "description": "Start repair",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_accepts_exact_available_stock_and_leaves_zero"
+      ]
+    },
+    {
+      "site": "SQL-082",
+      "legacy_id": "T-46",
+      "kind": "tst_ExpectSuccess",
+      "description": "Complete repair using every spark plug in stock",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_accepts_exact_available_stock_and_leaves_zero"
+      ]
+    },
+    {
+      "site": "SQL-083",
+      "legacy_id": "T-46",
+      "kind": "tst_Assert",
+      "description": "Quantity equal to stock accepted; inventory is now 0",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_completion_accepts_exact_available_stock_and_leaves_zero"
+      ]
+    },
+    {
+      "site": "SQL-084",
+      "legacy_id": "T-51",
+      "kind": "tst_ExpectSuccess",
+      "description": "Book appointment for the status test",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_parent_workflow_blocks_open_repair_closure_and_premature_completion"
+      ]
+    },
+    {
+      "site": "SQL-085",
+      "legacy_id": "T-51",
+      "kind": "tst_ExpectSuccess",
+      "description": "Check in appointment",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_parent_workflow_blocks_open_repair_closure_and_premature_completion"
+      ]
+    },
+    {
+      "site": "SQL-086",
+      "legacy_id": "T-51",
+      "kind": "tst_ExpectSuccess",
+      "description": "Open repair",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_parent_workflow_blocks_open_repair_closure_and_premature_completion"
+      ]
+    },
+    {
+      "site": "SQL-087",
+      "legacy_id": "T-51",
+      "kind": "tst_ExpectSuccess",
+      "description": "Start repair",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_parent_workflow_blocks_open_repair_closure_and_premature_completion"
+      ]
+    },
+    {
+      "site": "SQL-088",
+      "legacy_id": "T-51",
+      "kind": "tst_ExpectError",
+      "description": "Repair on a Checked In appointment cannot be completed",
+      "current_tests": [
+        "test_acceptance.CurrentAcceptanceTests.test_parent_workflow_blocks_open_repair_closure_and_premature_completion"
+      ]
+    }
+  ],
+  "manual_cases": [
+    {
+      "site": "T11-01",
+      "legacy_id": "T-11",
+      "description": "Technician can read parts",
+      "current_tests": [
+        "test_build.SafeBuildTests.test_current_sql_assertions_and_six_real_login_permission_cases"
+      ]
+    },
+    {
+      "site": "T11-02",
+      "legacy_id": "T-11",
+      "description": "Technician cannot update customers",
+      "current_tests": [
+        "test_build.SafeBuildTests.test_current_sql_assertions_and_six_real_login_permission_cases"
+      ]
+    },
+    {
+      "site": "T11-03",
+      "legacy_id": "T-11",
+      "description": "Technician cannot read invoices",
+      "current_tests": [
+        "test_build.SafeBuildTests.test_current_sql_assertions_and_six_real_login_permission_cases"
+      ]
+    },
+    {
+      "site": "T11-04",
+      "legacy_id": "T-11",
+      "description": "Advisor can read customers",
+      "current_tests": [
+        "test_build.SafeBuildTests.test_current_sql_assertions_and_six_real_login_permission_cases"
+      ]
+    },
+    {
+      "site": "T11-05",
+      "legacy_id": "T-11",
+      "description": "Advisor cannot complete repairs",
+      "current_tests": [
+        "test_build.SafeBuildTests.test_current_sql_assertions_and_six_real_login_permission_cases"
+      ]
+    },
+    {
+      "site": "T11-06",
+      "legacy_id": "T-11",
+      "description": "Advisor cannot read the generic audit log",
+      "current_tests": [
+        "test_build.SafeBuildTests.test_current_sql_assertions_and_six_real_login_permission_cases"
+      ]
+    }
+  ],
+  "adaptations": {
+    "fixture_values": "Report fixtures are built through current APIs; original pre-acceptance row totals are not asserted against the later current seed.",
+    "identity": "Registered logins supply identity; the setup account no longer manufactures a person with @app_user_id.",
+    "diagnostics": "Stable numbers/SQLSTATE replace business-message matching; native errors and guard constraints remain checked.",
+    "rejections": "No successful data-change audit may leak after rollback; current public failures append exactly one structured rejection.",
+    "direct_writes": "Ordinary DML is denied. Scoped disposable grants reach lower-level invariants and are revoked in finally."
+  }
+}
