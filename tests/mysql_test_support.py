@@ -240,10 +240,3 @@ class DisposableMySQLTestCase(unittest.TestCase):
 class Version006TestCase(DisposableMySQLTestCase):
     """Preserve all original assertions against the merged, immutable v006 implementation."""
     fixture_ref = '839ff8efb1c72703589a86a2920b4d9db6f60646'
-
-    def open_repair(self, appointment, repair_type="Oil Change"):
-        self.actor("sa_amy", f"UPDATE ServiceAppointment SET Status = 'Checked In' WHERE AppointmentID = {appointment}; "
-                   f"UPDATE ServiceAppointment SET Status = 'In Progress' WHERE AppointmentID = {appointment};")
-        return int(self.actor("sa_amy", "INSERT INTO Repair (AppointmentID, RepairDateTime, RepairType, "
-                             "RepairDescription, LaborHours, Status) VALUES "
-                             f"({appointment}, NOW(), '{repair_type}', 'Valid repair', 0.5, 'Open'); SELECT LAST_INSERT_ID();"))

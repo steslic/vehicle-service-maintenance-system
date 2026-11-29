@@ -1,7 +1,8 @@
-# Database versioning cleanup: stages 0 through 2
+# Database versioning cleanup: stages 0 through 3
 
 This record covers preparation, shared-helper extraction, and the identity/error
-test port. The fresh-build cutover and historical-file removal belong to later stages. Review is required
+and temporal test ports. The fresh-build cutover and historical-file removal
+belong to later stages. Review is required
 before each repository commit. Stages 0 and 1 were reviewed and approved before
 the Stage 1 commit; the historical tag remains a proposal.
 
@@ -175,5 +176,92 @@ additional metadata authority was granted to resolve the failure.
 | Python syntax and whitespace | All scripts/tests parse with Python 3.9 syntax; `git diff --check` passes |
 | Production SQL, scripts, historical migration files, and CI | Unchanged |
 
-Stage 3 still requires separate approval. No merge or pull-request creation is
-included in the Stage 2 commit-and-push authorization.
+The Stage 2 commit-and-push authorization did not include Stage 3, merging, or
+pull-request creation.
+
+## Stage 3: temporal coverage (reviewed and approved)
+
+Stage 3 starts from Stage 2 commit
+`c56bfecd639e73ac6180fceadbc62c5f9cdf1eda` on
+`refactor/simplify-db-versioning`. Stage 3 was reviewed and approved for commit
+and push. Stage 4 requires separate approval.
+
+`TemporalHistoryTests` now uses `RegisteredActorMixin` and
+`DisposableMySQLTestCase`, with the same current fresh build and 45 SQL assertions
+as the identity/error suites. It does not select historical fixtures, target
+versions, migration commands, or generators. The existing 17-table temporal
+contract remains unchanged.
+
+Normal customer, vehicle, technician, part, appointment, repair, and invoice-line
+workflows use current authorized procedures and database-assigned identifiers.
+Reference/security-policy maintenance continues to use the existing physical
+maintenance account and verifies NULL person attribution plus the actual login.
+
+The port preserves the original temporal assertions and strengthens these areas:
+
+- Every source column's type, collation, and initial snapshot payload is compared
+  across all 17 mirrored tables. Initial snapshots retain version 1 and unknown
+  actor, valid-from, operation context, and start-event fields without inventing
+  historical events.
+- Case-only and NULL changes produce the expected changed attributes, successive
+  versions share exact validity boundaries, and no-op procedures leave all 38
+  application tables unchanged.
+- Public procedures generate protected contexts shared by history and events;
+  caller-supplied contexts and clocks cannot forge attribution. Direct statements
+  under accidental grants retain their separate NULL-context behavior. Customer
+  successes remain temporal-only, without redundant generic AuditLog rows.
+- Public creation/history faults, a fault after successor history insertion, and
+  a late multi-table repair fault roll back every existing application/history row
+  and context. Only one new rejection may append to AuditLog.
+- Direct-statement transaction rollback and the audit reader's preservation of
+  caller-owned transactions remain tested under scoped grants. Public mutation
+  procedures continue to own their own transactions; those distinct semantics
+  are not conflated.
+- Concurrent public procedure updates and the original explicit row-lock scenario
+  both verify serialized history versions. The direct row-lock test uses a scoped
+  grant, which is revoked before checking ordinary write denial again.
+- History/event INSERT, UPDATE, and DELETE protections survive accidental grants;
+  protected context tables and the private temporal writer remain inaccessible.
+  Unregistered logins cannot acquire person authority through a business-table
+  grant or forged session variable.
+- Audit payloads, identity filters, keyset cursors, and invalid/unauthorized reader
+  calls remain covered. The 300-row indexed-pagination fixture now uses current
+  customer procedures instead of bulk direct application DML.
+
+### Temporal coverage mapping
+
+| Previous case or behavior | Current coverage |
+| --- | --- |
+| Original 17-table snapshot comparison | Same test, now on current fixtures, with explicit version/NULL provenance checks |
+| Direct insert identity/clock check | Current public insert retains verified attribution and real UTC clock; a separate accidental-grant test preserves direct NULL-context behavior |
+| Direct update concurrency | Public procedure concurrency plus a separate scoped-grant test retaining the explicit lock-held ordering scenario |
+| Direct transaction rollback and reader transaction ownership | Same invariants under scoped test grants; public create/update and late-repair fault tests separately verify procedure-owned rollback |
+| `test_upgrade_from_version_four_preserves_all_business_and_generic_audit_rows` | `test_read_only_validation_and_refused_rebuild_preserve_history_and_generic_audit`: all 38 tables, closed/deleted history, and existing audit rows survive read-only validation and refused rebuild |
+| Upgrade case's unrelated-table grant must not imply audit access | `test_audit_reader_is_not_implied_by_unrelated_table_read`: a customer reader receives neither audit procedure EXECUTE nor audit view SELECT |
+| Delete attribution and primary-key reuse | Current invoice-line delete procedure records the verified closing actor/context; scoped grants retain the lower-level reused-key version invariant |
+| History tampering and forged context | Native denial before/after scoped fault grants, exact protected-history errors, blocked private writers/context tables, and unchanged application snapshots |
+
+The temporal suite contains 24 tests, replacing the 20 historical-fixture tests
+without dropping their functional intent. The transitional
+`Version006TestCase.open_repair` helper is now unused and removed. Historical
+fixture support for build/account/consolidation suites remains for Stage 4;
+their tests, production SQL/scripts, historical files, and CI are unchanged.
+
+### Stage 3 validation
+
+The first temporal run exposed two incorrect new test assertions expecting
+generic AuditLog success rows for customer inserts. The existing implementation
+intentionally records customer changes in temporal history without duplicating
+them in AuditLog. The assertions now validate history/event identity and context
+directly and assert the absence of redundant generic customer audit rows. No
+production change was needed.
+
+| Check | Result |
+| --- | --- |
+| Current temporal suite | 24 passed in 46.704 seconds |
+| Full Python suite | 185 passed in 271.040 seconds |
+| Python syntax and whitespace | All scripts/tests parse with Python 3.9 syntax; `git diff --check` passes |
+| Production SQL/scripts, historical files, and CI | Unchanged |
+
+Stage 3 commit and push are authorized. Stage 4, merging, and pull-request
+creation remain outside this authorization.
