@@ -7,8 +7,7 @@ import os
 import re
 import subprocess
 
-from database import BUILD_SQL_MODE
-from migrate import literal
+from database import BUILD_SQL_MODE, literal
 
 
 SCHEMA_PRIVILEGES = ("SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, "
@@ -29,8 +28,7 @@ def database_scope(database, partial_revokes=False):
     return database if partial_revokes else database.replace("_", r"\_")
 
 
-def bootstrap_admin(password, databases=(), *, test_namespace=False, lock_root=False,
-                    legacy_routine_inspection=False):
+def bootstrap_admin(password, databases=(), *, test_namespace=False, lock_root=False):
     """SQL for one initial root connection; it creates no developer or business data."""
     scopes = [database_scope(name) for name in databases]
     if test_namespace:
@@ -42,8 +40,6 @@ def bootstrap_admin(password, databases=(), *, test_namespace=False, lock_root=F
     if test_namespace:
         # Only negative environment-preflight tests change server variables.
         statements.append(f"GRANT SYSTEM_VARIABLES_ADMIN ON *.* TO {ADMIN};")
-    if legacy_routine_inspection:
-        statements.append(f"GRANT SHOW_ROUTINE ON *.* TO {ADMIN};")
     for scope in scopes:
         statements.append(f"GRANT {SCHEMA_PRIVILEGES} ON `{scope}`.* TO {ADMIN} WITH GRANT OPTION;")
     for table, columns in METADATA_COLUMNS.items():
@@ -66,6 +62,54 @@ def grant_developer_schema(database, partial_revokes=False):
     return f"GRANT {SCHEMA_PRIVILEGES} ON `{scope}`.* TO {DEVELOPER};"
 
 
+def verify_build_privileges(session, database, required, *, context, grantable=False, direct_only=False):
+    """Read effective schema/global grants before any destructive build step.
+
+    Table/routine-specific grants cannot authorize their replacements after a
+    reset. Definer builds require direct owner rights; caller roles alone do not
+    prove that installed views/functions can execute. Other checks expand active
+    roles. Match database patterns using MySQL LIKE (literal names with partial
+    revokes enabled).
+    """
+    if direct_only:
+        # CURRENT_USER expands active roles on the pinned server. An explicit
+        # account shows owner rights, which definer execution actually needs.
+        user, host = session.run('SELECT CURRENT_USER();').rsplit('@', 1)
+        grants = session.run(f'SHOW GRANTS FOR {literal(user)}@{literal(host)};')
+    else:
+        roles = session.run('SELECT CURRENT_ROLE();')
+        grants = session.run('SHOW GRANTS FOR CURRENT_USER' + ('' if roles == 'NONE' else ' USING ' + roles) + ';')
+    partial = session.run('SELECT @@partial_revokes;') == '1'
+    global_grants, schema_grants, restrictions = set(), set(), set()
+    for line in grants.splitlines():
+        match = re.match(r'^(GRANT|REVOKE) (.*?) ON (\*\.\*|`((?:``|[^`])+)`\.\*) (?:TO|FROM) ', line)
+        if not match:
+            continue
+        action, privileges, scope, pattern = match.groups()
+        if action == 'GRANT' and grantable and not line.endswith(' WITH GRANT OPTION'):
+            continue
+        if scope != '*.*':
+            pattern = pattern.replace('``', '`')
+            matches = pattern == database if partial else session.run(
+                f'SELECT {literal(database)} LIKE {literal(pattern)};') == '1'
+            if not matches:
+                continue
+        # ALL PRIVILEGES covers static rights, not dynamic ROLE_ADMIN.
+        values = (set(SCHEMA_PRIVILEGES.split(', ')) | {'CREATE USER'} if privileges == 'ALL PRIVILEGES'
+                  else {privilege.strip() for privilege in privileges.split(',')})
+        if action == 'REVOKE':
+            restrictions.update(values)
+        elif scope == '*.*':
+            global_grants.update(values)
+        else:
+            schema_grants.update(values)
+    found = (global_grants - restrictions) | schema_grants
+    missing = set(required) - found
+    if missing:
+        suffix = ' WITH GRANT OPTION' if grantable else ''
+        raise ValueError(f'{context} preflight missing privileges{suffix}: ' + ', '.join(sorted(missing)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysql", default=os.environ.get("MYSQL_BIN", "mysql"))
@@ -76,33 +120,25 @@ def main():
                         help="One initial root connection to create vsm_admin only")
     parser.add_argument("--create-developer", action="store_true",
                         help="Create vsm_developer; existing account names are refused")
-    parser.add_argument("--legacy-routine-inspection", action="store_true",
-                        help="Bootstrap admin with SHOW_ROUTINE to verify schemas owned by another definer (MySQL 8.0.20+)")
     args = parser.parse_args()
     try:
         for name in args.database:
             database_scope(name)
         if args.bootstrap_admin and args.create_developer:
             parser.error("Create the developer in a separate vsm_admin invocation")
-        if args.legacy_routine_inspection and not args.bootstrap_admin:
-            parser.error("--legacy-routine-inspection is an initial admin-bootstrap option")
         user = "root" if args.bootstrap_admin else "vsm_admin"
         env = os.environ.copy()
         env["MYSQL_PWD"] = getpass.getpass(f"{user} connection password: ")
         command = [args.mysql, "--no-defaults", "--protocol=SOCKET", f"--socket={args.socket}",
                    f"--user={user}", "--batch", "--raw", "--skip-column-names", "--skip-force"]
         # Escaped schema patterns have different semantics when partial_revokes is ON.
-        probe = subprocess.run(command, env=env, input="SELECT @@partial_revokes; SELECT VERSION();", text=True,
+        probe = subprocess.run(command, env=env, input="SELECT @@partial_revokes;", text=True,
                                capture_output=True, check=True)
-        settings = probe.stdout.splitlines()
-        partial = settings[0] == "1"
-        if args.legacy_routine_inspection and tuple(map(int, re.match(r"(\d+)\.(\d+)\.(\d+)", settings[1]).groups())) < (8, 0, 20):
-            raise ValueError("Legacy routine inspection requires MySQL 8.0.20+ SHOW_ROUTINE")
+        partial = probe.stdout.strip() == "1"
         if args.bootstrap_admin:
             if partial:
                 raise ValueError("Bootstrap requires partial_revokes=OFF; see account provisioning documentation")
-            sql = bootstrap_admin(getpass.getpass("New vsm_admin password: "), args.database,
-                                  legacy_routine_inspection=args.legacy_routine_inspection)
+            sql = bootstrap_admin(getpass.getpass("New vsm_admin password: "), args.database)
         else:
             sql = create_developer(getpass.getpass("New vsm_developer password: ")) if args.create_developer else ""
             sql += "\n" + "\n".join(grant_developer_schema(name, partial) for name in args.database)

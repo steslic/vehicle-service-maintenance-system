@@ -1,5 +1,5 @@
 -- Current-schema acceptance assertions. Read-only business checks; no actor impersonation.
--- Original 66 workflow assertions remain in legacy/v001/07_tests.sql and run in regressions.
+-- Current Python integration tests cover workflows, actor identity, permissions, and rollback.
 USE vehicle_service_maintenance;
 CREATE TEMPORARY TABLE TestResult (Description VARCHAR(255), Result VARCHAR(4));
 INSERT INTO TestResult SELECT 'AuditLog', IF((SELECT COUNT(*) FROM `AuditLog`) = 120, 'PASS', 'FAIL');

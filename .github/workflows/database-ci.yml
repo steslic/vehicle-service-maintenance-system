@@ -23,10 +23,10 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       TZ: UTC
     steps:
-      - name: Check out source and immutable historical fixtures
+      - name: Check out current source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -49,7 +49,7 @@ jobs:
           "$RUNNER_TEMP/mysql/bin/mysql" --version
           "$RUNNER_TEMP/mysql/bin/mysqld" --version
 
-      - name: Check Python syntax and pinned database contracts
+      - name: Check Python syntax and current schema contract
         shell: bash
         run: |
           git diff --check HEAD^ HEAD
@@ -61,11 +61,13 @@ jobs:
           for path in sorted(Path("scripts").glob("*.py")) + sorted(Path("tests").glob("*.py")):
               ast.parse(path.read_text(), filename=str(path))
           sys.path.insert(0, "scripts")
-          from consolidated_baseline import load_contract
+          from build import load_inputs
+          from schema_validation import load_contract
 
-          load_contract(Path("sql"), 6)
-          load_contract(Path("sql"), 7)
-          print("Python syntax, contract checksums, SQL input hashes, and v006 ancestry passed")
+          load_inputs(Path("sql"))
+          contract = load_contract(Path("sql"))
+          assert len(contract['objects']) == 276
+          print("Python syntax, current manifest, SQL input hashes, and 276-object contract passed")
           PY
 
       - name: Run full build, database, and restricted-account regression suite

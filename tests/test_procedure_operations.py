@@ -1,9 +1,7 @@
-"""Revision-007 business APIs and native entitlements on disposable MySQL only."""
+"""Current business APIs and native entitlements on disposable MySQL only."""
 
-import hashlib
 import json
 import re
-import subprocess
 import threading
 
 import mysql_test_support as support
@@ -11,10 +9,11 @@ import test_error_handling as errors
 import test_reference_identity as identity
 from operation_contract import OPERATIONS
 from database import Session
-from migrate import schema_fingerprints
+from schema_validation import load_contract, schema_fingerprints
+from current_build_support import CurrentBuildTestCase
 
 
-class ProcedureOperationTests(support.DisposableMySQLTestCase):
+class ProcedureOperationTests(CurrentBuildTestCase):
     actor = identity.ReferenceIdentityTests.actor
     remove_demo_accounts = identity.ReferenceIdentityTests.remove_demo_accounts
 
@@ -24,7 +23,7 @@ class ProcedureOperationTests(support.DisposableMySQLTestCase):
         self.result = self.build('--with-demo-accounts')
         self.assert_success(self.result)
         self.assertIn('PASS\t45', self.result.stdout)
-        self.assertIn('CONSOLIDATED REVISION 007: VERIFIED', self.result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (276 objects)', self.result.stdout)
 
     def value(self, sql):
         return self.scalar(f'USE `{self.database}`; ' + sql)
@@ -50,26 +49,23 @@ class ProcedureOperationTests(support.DisposableMySQLTestCase):
         self.invoke('sp_SetRepairStatus', repair, 'In Progress', user='tech_ben')
         return repair
 
-    def test_current_installation_registers_revision_separately_from_historical_coverage(self):
-        self.assertEqual(self.value("SELECT GROUP_CONCAT(DISTINCT status),COUNT(applied_at),COUNT(*) FROM schema_migrations;"), 'covered\t0\t6')
-        self.assertEqual(self.value("SELECT revision,status,installed_at IS NOT NULL FROM schema_revisions;"), '7\tinstalled\t1')
-        self.assertEqual(self.value("SELECT migration_version IS NULL,revision_version FROM schema_object_versions WHERE object_name='sp_createcustomer';"), '1\t7')
-        self.assertEqual(self.value("SELECT migration_version,revision_version FROM schema_object_versions WHERE object_name='fn_errorclass';"), '6\t7')
-        self.assertEqual(self.value('SELECT COUNT(*) FROM schema_object_versions;'), '276')
-        self.assertEqual(self.value("SELECT migration_version IS NULL,revision_version FROM schema_object_versions WHERE object_name='sp_tryrecordrejecteddiagnostic';"), '1\t7')
+    def test_current_installation_has_only_application_objects_and_safe_definers(self):
+        objects = schema_fingerprints(self.schema_session(), self.database)
+        self.assertEqual(objects, load_contract(self.fixture / 'sql')['objects'])
+        self.assertEqual(len(objects), 276)
+        self.assertEqual(self.value("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE';"), '38')
         self.assertEqual(self.value("SELECT SECURITY_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() AND ROUTINE_NAME='sp_TryRecordRejectedDiagnostic';"), 'DEFINER')
-        for table,column in [('ROUTINES','ROUTINE_SCHEMA'),('TRIGGERS','TRIGGER_SCHEMA')]:
-            self.assertEqual(self.value(f"SELECT GROUP_CONCAT(DISTINCT DEFINER) FROM information_schema.{table} WHERE {column}=DATABASE();"),'vsm_developer@localhost')
-        self.assertNotIn('WITH GRANT OPTION',self.scalar('SHOW GRANTS;'))
-        self.assertEqual(self.admin_scalar("SELECT COUNT(*) FROM mysql.procs_priv WHERE User='vsm_developer' AND FIND_IN_SET('Grant',Proc_priv);"),'0')
+        for table,column in [('ROUTINES','ROUTINE_SCHEMA'),('VIEWS','TABLE_SCHEMA'),('TRIGGERS','TRIGGER_SCHEMA')]:
+            self.assertEqual(self.value(f"SELECT GROUP_CONCAT(DISTINCT DEFINER) FROM information_schema.{table} WHERE {column}=DATABASE();"), 'vsm_developer@localhost')
+        self.assertNotIn('WITH GRANT OPTION', self.scalar('SHOW GRANTS;'))
+        self.assertEqual(self.admin_scalar("SELECT COUNT(*) FROM mysql.procs_priv WHERE User='vsm_developer' AND FIND_IN_SET('Grant',Proc_priv);"), '0')
         self.assertEqual(self.value("SELECT fn_ApplicationErrorID(53007),fn_ErrorClass(53007,'45000',FALSE);"), 'VSM_RECORD_NOT_FOUND\tnot_found')
-        self.assertNotIn('OPERATION migration', self.result.stdout)
         customer = int(self.invoke('sp_CreateCustomer', 'API customer', None, None))
         self.assertEqual(self.value(f'SELECT Name FROM Customer WHERE CustomerID={customer};'), 'API customer')
         self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'), '0')
 
     def test_all_native_grants_are_read_or_authorized_execute_only(self):
-        contract = json.loads((support.ROOT/'sql/consolidated/007_procedure_only.json').read_text())
+        contract = load_contract(self.fixture / 'sql')
         for user, role in [('sa_amy','role_service_advisor'),('tech_ben','role_technician'),('mgr_mike','role_manager')]:
             password = {'sa_amy':'Advisor#2026','tech_ben':'Tech#2026','mgr_mike':'Manager#2026'}[user]
             grants = self.account_sql(user,password,f"SHOW GRANTS FOR CURRENT_USER USING '{role}';").stdout
@@ -447,13 +443,14 @@ DELIMITER ;
         self.assertEqual(self.value("SELECT COUNT(*) FROM Customer WHERE Name='Committed API';"),'1')
         self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'),'0')
 
-    def test_current_noop_migration_preserves_business_revision_and_coverage(self):
-        before=self.value('SELECT COUNT(*) FROM CustomerHistory;')
-        result=self.build('--migrate')
-        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertNotIn('OPERATION migration',result.stdout)
-        self.assertEqual(self.value('SELECT COUNT(*) FROM CustomerHistory;'),before)
-        self.assertEqual(self.value('SELECT revision,status FROM schema_revisions;'),'7\tinstalled')
+    def test_read_only_validation_preserves_business_history_and_policy(self):
+        before = self.application_snapshot()
+        result = self.build('--validate-only', '--admin-user', 'unavailable_admin')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Validation succeeded:', result.stdout)
+        self.assertNotIn('OPERATION ', result.stdout)
+        self.assertNotIn('ADMINISTRATIVE ACCOUNT:', result.stdout)
+        self.assertEqual(self.application_snapshot(), before)
 
     def test_concurrent_procedure_updates_serialize_temporal_versions(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -707,7 +704,7 @@ DELIMITER ;
             self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')
 
 
-class CurrentRevisionBuildTests(support.DisposableMySQLTestCase):
+class CurrentSchemaBuildTests(CurrentBuildTestCase):
     def test_internal_audit_helper_definition_drift_is_rejected(self):
         path = self.fixture/'sql/04_procedures.sql'
         source = path.read_text()
@@ -717,33 +714,31 @@ class CurrentRevisionBuildTests(support.DisposableMySQLTestCase):
         path.write_text(source.replace(helper, tampered, 1))
         result = self.build()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Consolidated revision 007 schema mismatch', result.stderr)
+        self.assertIn('Current schema mismatch', result.stderr)
         self.assertIn('sp_tryrecordrejecteddiagnostic', result.stderr)
-        self.assertEqual(self.scalar(f"SELECT status FROM `{self.database}`.schema_revisions;"), 'failed')
-        self.assertEqual(self.scalar(f"SELECT COUNT(*) FROM `{self.database}`.schema_migrations WHERE status='covered';"), '0')
+        self.assertTrue(self.database_exists())
+        self.assert_no_developer_grant_authority()
 
     def test_default_build_never_reads_historical_sql_and_inspects_principals_as_admin(self):
-        import shutil
-        shutil.rmtree(self.fixture/'sql/legacy')
-        shutil.rmtree(self.fixture/'sql/migrations')
-        (self.fixture/'sql/09_schema_migrations.sql').unlink()
+        for name in ('legacy', 'migrations', 'consolidated', '09_schema_migrations.sql'):
+            self.assertFalse((self.fixture / 'sql' / name).exists())
         result=self.build()
         self.assert_success(result)
         self.assertIn('PASS\t45',result.stdout)
-        self.assertIn('CONSOLIDATED REVISION 007: VERIFIED',result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (276 objects)',result.stdout)
         self.assertNotIn('OPERATION migration',result.stdout)
-        self.assertIn('ADMIN inspection: revision-007 native-principal collision preflight',result.stdout)
-        self.assertEqual(self.scalar(f"SELECT COUNT(*) FROM `{self.database}`.schema_migrations WHERE status='covered' AND baseline_version=6 AND applied_at IS NULL;"),'6')
+        self.assertIn('ADMIN inspection: current native-principal collision preflight',result.stdout)
+        self.validate_current_schema()
 
-    def test_parent_and_current_contract_tampering_fail_before_creation(self):
-        for name in ['006_baseline.json','007_procedure_only.json']:
-            path=self.fixture/'sql/consolidated'/name;original=path.read_bytes()
-            path.write_bytes(original+b'\n')
-            result=self.build()
-            self.assertNotEqual(result.returncode,0)
-            self.assertIn('contract checksum mismatch',result.stderr)
-            self.assertFalse(self.database_exists())
-            path.write_bytes(original)
+    def test_invalid_current_contract_refuses_before_creation(self):
+        path = self.fixture / 'sql/schema_contract.json'
+        contract = json.loads(path.read_text())
+        contract['objects'] = {}
+        path.write_text(json.dumps(contract))
+        result = self.build()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Invalid current schema object fingerprints', result.stderr)
+        self.assertFalse(self.database_exists())
 
     def test_unapproved_old_object_and_changed_new_api_are_rejected(self):
         path=self.fixture/'sql/04_procedures.sql'
@@ -753,10 +748,10 @@ class CurrentRevisionBuildTests(support.DisposableMySQLTestCase):
         path.write_text(tampered)
         result=self.build()
         self.assertNotEqual(result.returncode,0)
-        self.assertIn('Consolidated revision 007 schema mismatch',result.stderr)
+        self.assertIn('Current schema mismatch',result.stderr)
         self.assertIn('sp_updatecustomer',result.stderr)
-        self.assertEqual(self.scalar(f"SELECT status FROM `{self.database}`.schema_revisions;"),'failed')
-        self.assertEqual(self.scalar(f"SELECT COUNT(*) FROM `{self.database}`.schema_migrations WHERE status='covered';"),'0')
+        self.assertTrue(self.database_exists())
+        self.assert_no_developer_grant_authority()
         path.write_text(source)
         other=self.database+'_old';self.grant_database(other)
         self.addCleanup(lambda:self.sql(f'DROP DATABASE IF EXISTS `{other}`;'))
@@ -776,17 +771,17 @@ class CurrentRevisionBuildTests(support.DisposableMySQLTestCase):
             self.assertEqual(self.scalar(f'SELECT ID FROM `{self.database}`.Sentinel;'),'42')
             path.write_bytes(original)
 
-    def test_current_revision_and_object_provenance_cannot_be_forged(self):
+    def test_read_only_validation_rejects_unexpected_tables_including_old_metadata_names(self):
         self.assert_success(self.build())
-        self.sql(f"UPDATE `{self.database}`.schema_revisions SET contract_checksum=REPEAT('0',64);")
-        result=self.build('--migrate')
-        self.assertNotEqual(result.returncode,0)
-        self.assertIn('revision history',result.stderr)
-        from consolidated_baseline import REVISION_SHA256
-        self.sql(f"UPDATE `{self.database}`.schema_revisions SET contract_checksum='{REVISION_SHA256}'; UPDATE `{self.database}`.schema_object_versions SET revision_version=NULL WHERE object_name='sp_createcustomer';")
-        result=self.build('--migrate')
-        self.assertNotEqual(result.returncode,0)
-        self.assertIn('object provenance',result.stderr)
+        for name in ('Unexpected', 'schema_migrations', 'schema_object_versions', 'schema_revisions'):
+            with self.subTest(table=name):
+                self.sql(f'CREATE TABLE `{self.database}`.`{name}` (ID INT PRIMARY KEY);')
+                before = self.application_snapshot()
+                result = self.build('--validate-only')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('TABLE:' + name.lower(), result.stderr)
+                self.assertEqual(self.application_snapshot(), before)
+                self.sql(f'DROP TABLE `{self.database}`.`{name}`;')
 
     def test_existing_target_roles_require_explicit_conversion_before_reset(self):
         self.sql(f'CREATE DATABASE `{self.database}`; CREATE TABLE `{self.database}`.Customer(ID INT); INSERT INTO `{self.database}`.Customer VALUES(42);')
@@ -816,35 +811,8 @@ class CurrentRevisionBuildTests(support.DisposableMySQLTestCase):
         self.assertFalse(self.database_exists())
         self.assertEqual(self.admin_scalar(f"SELECT COUNT(*) FROM mysql.procs_priv WHERE User='role_service_advisor' AND Db='{self.database}';"),'0')
 
-    def test_current_tools_preserve_historical_upgrade_and_separate_revision_scope(self):
-        self.assert_success(self.build('--target-version','1'))
-        self.sql(f"INSERT INTO `{self.database}`.Customer(CustomerID,Name) VALUES(9990,'Preserve upgrade');")
-        result=self.build('--migrate')
-        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertEqual(self.scalar(f'SELECT Name FROM `{self.database}`.Customer WHERE CustomerID=9990;'),'Preserve upgrade')
-        self.assertEqual(self.scalar(f'SELECT MAX(version) FROM `{self.database}`.schema_migrations;'),'6')
-        self.assertEqual(self.scalar("SELECT COUNT(*) FROM information_schema.TABLES "
-            f"WHERE TABLE_SCHEMA='{self.database}' AND TABLE_NAME='schema_revisions';"),'0')
 
-    def test_future_additive_migration_still_runs_once_on_current_revision(self):
-        self.assert_success(self.build())
-        self.add_migration('007_future_test.sql','CREATE TABLE FutureTest(ID INT PRIMARY KEY);\n')
-        result=self.build('--migrate')
-        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        before=self.migration_history()
-        result=self.build('--migrate')
-        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertEqual(self.migration_history(),before)
-        self.assertEqual(self.scalar(f'SELECT status FROM `{self.database}`.schema_revisions;'),'installed')
 
-    def test_all_historical_files_and_parent_contract_remain_exact(self):
-        checkpoint='71696139e84a4e9b69f4baa6f89a6a8d20505561'
-        for path in [*sorted((support.ROOT/'sql/migrations').glob('*')),support.ROOT/'sql/09_schema_migrations.sql']:
-            relative=str(path.relative_to(support.ROOT))
-            self.assertEqual(path.read_bytes(),subprocess.check_output(['git','-C',str(support.ROOT),'show',checkpoint+':'+relative]))
-        for path in (support.ROOT/'sql/legacy/v001').glob('*.sql'):
-            self.assertEqual(path.read_bytes(),subprocess.check_output(['git','-C',str(support.ROOT),'show',checkpoint+':sql/'+path.name]))
-        self.assertEqual(hashlib.sha256((support.ROOT/'sql/consolidated/006_baseline.json').read_bytes()).hexdigest(),'94d124596a808d04cf00bcf0814ff6f2fd2c127426bef1c71205c9d21cf1dee2')
 
     def test_schema_level_dml_grants_cannot_survive_as_a_procedure_only_bypass(self):
         self.admin_sql("CREATE ROLE 'role_manager';")
