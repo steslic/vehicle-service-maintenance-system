@@ -130,9 +130,9 @@ logging is best effort, with no autonomous durability guarantee. See
 `WorkflowState`, `WorkflowTransition`, and `WorkflowTransitionRole` describe the
 current lifecycle below. They are setup-administered reference metadata, with no
 application write grants or mutation API. Step 3 now reads this policy for
-appointment status changes, and Step 4A adds repair status operations as
-described below. Estimate and invoice policy remains descriptive; their current
-procedure/trigger rules are unchanged.
+appointment status changes; Steps 4A and 4B add repair and estimate status
+operations as described below. Invoice policy remains descriptive, with its
+current procedure/trigger rules unchanged.
 
 `WorkflowState` reuses the entity's `IndicatorValue` status catalog and records
 initial, terminal, and financial-lock flags. Terminal means no outgoing workflow
@@ -199,7 +199,7 @@ parent locks, editable decided estimates, and the reason-free manager override.
 The last two tests intentionally assert current behavior and must be replaced
 when W2/W4 enforcement lands. `test_workflow_metadata.py` checks the independently
 specified metadata matrix, constraint failures, restricted access, and that
-estimate and invoice metadata edits still do not change runtime behavior.
+invoice metadata edits still do not change runtime behavior.
 
 Baseline evidence: all 49 tests in `test_procedure_operations.py` passed against
 an isolated, unmodified snapshot of commit `15ecddd` on 2026-11-29, using Python
@@ -223,11 +223,10 @@ EXECUTE grant, procedure-catalog entry, or role entitlement. It derives the
 operation and person from the current connection/session's `OperationContext`,
 then verifies the person and their entitlement to the public operation with
 `sp_ResolveActor`. Step 3 initially accepted only ServiceAppointment under the
-protected `sp_SetServiceAppointmentStatus` operation; Step 4A adds the two repair
-operations listed below. It takes no caller-selected role,
+protected `sp_SetServiceAppointmentStatus` operation; Steps 4A and 4B add the repair
+and estimate operations listed below. It takes no caller-selected role,
 actor, or procedure and performs no business UPDATE, context mutation, transaction
-start, commit, or rollback. Estimate, invoice, and mismatched entity/operation
-callers are refused.
+start, commit, or rollback. Invoice and mismatched entity/operation callers are refused.
 
 It validates both states against `WorkflowState`, rejects terminal sources,
 requires the exact operation's `WorkflowTransition`, and checks the verified
@@ -278,7 +277,8 @@ local verification, not a hosted CI run.
 `sp_SetRepairStatus` and `sp_CompleteRepair` keep their existing public signatures,
 native grants, verified person/service identity, context lifetime, row-lock order,
 transaction ownership, result IDs, and failure handlers. The internal validator
-now accepts exactly three protected entity/operation pairs:
+accepted the three protected entity/operation pairs below in Step 4A; Step 4B
+adds four estimate operations:
 
 | Entity | Protected operation | Boundary |
 | --- | --- | --- |
@@ -327,9 +327,9 @@ fails closed with `VSM_REQUIRED_FIELD`. No reasoned override API is introduced.
 The manager's existing inventory-free status-completion route remains a distinct,
 manager-only metadata operation with its existing audit/history attribution and
 no fabricated parts usage. It still requires no reason: replacing it is W4 work.
-No estimate/invoice migration, W2 financial freeze, W3 lock-order change, broader
-trigger refactor, or Step 4B work is included. Policy edits still have no mirrored
-history, and public transaction owners still require clean caller connections.
+Step 4A did not include estimate/invoice migration, W2 financial freeze, W3
+lock-order changes, or broader trigger refactoring. Step 4B below adds estimates.
+Policy edits still have no mirrored history, and public transaction owners still require clean caller connections.
 
 `test_repair_workflow.py` adds focused policy revocation, operation separation,
 state/terminal/no-op, completion-entry, direct-DML, trigger revalidation, and
@@ -345,6 +345,72 @@ reused existing repair/inventory/identity/rollback coverage and six metadata tes
 All 52 installation SQL assertions passed. Verification used private disposable
 MySQL servers; no hosted CI run or persistent database deployment is implied.
 
+### Step 4B: metadata-driven estimate transitions
+
+The existing submit, approve/reject, expire, and finalize interfaces keep their
+parameters, native grants, result IDs, actor/delegation checks, protected context,
+parent-row locks, transaction ownership, rejection diagnostics, and audit/history
+writers. Each reads the current estimate status under its existing row lock and
+calls `sp_ValidateWorkflowTransition` before UPDATE. The estimate status trigger
+revalidates actual status changes in the same transaction. The helper owns no
+transaction and performs no business update.
+
+| Protected operation | Target scope | Initial roles |
+| --- | --- | --- |
+| `sp_SubmitRepairEstimate` | Pending Approval | Advisor, Manager |
+| `sp_DecideRepairEstimate` | Approved or Rejected | Manager |
+| `sp_ExpireRepairEstimate` | Expired | Advisor, Manager |
+| `sp_FinalizeRepairEstimate` | Finalized | Advisor, Manager |
+
+The helper checks both workflow states and the exact source/target/procedure edge,
+then the verified person's transition role. A row for a different operation does
+not authorize the call. Target scopes remain fixed per typed procedure, so a
+submit/expire operation cannot become an approval or finalization dispatcher.
+Invalid decision arguments still return `VSM_REQUIRED_FIELD`, including requests
+against a finalized estimate. Missing state/edge metadata fails closed with
+`VSM_INVALID_TRANSITION`; missing transition roles return `VSM_OPERATION_DENIED`.
+The helper remains private, with no application EXECUTE grant or catalog entry.
+
+The repeated hard-coded estimate edge list is replaced by metadata validation.
+Existing trigger guards remain for Draft creation, immutable identifiers,
+appointment/creator binding, approval provenance, manager-only approval/rejection,
+Finalized immutability, and line-total equality at finalization. Decision resolution
+still requires Pending Approval; Approved can proceed only to Finalized; Rejected
+and Expired cannot be reopened; finalization still requires prior approval. These
+rules cannot be relaxed by adding metadata edges or overbroad role/native grants.
+The verified manager and real UTC approval clock continue to be recorded by the
+existing provenance trigger.
+
+Estimate terminal states have their existing no-op semantics: repeated submission
+in Pending Approval, repeated matching approval/rejection, and repeated expiration
+succeed without changing approval fields or adding success audit/history events.
+These calls require valid state metadata and public procedure authorization but
+need no self-edge. Rejected/Expired workflow terminal flags deny outgoing changes
+with `VSM_INVALID_TRANSITION`; they do not forbid matching no-ops or financial
+edits. Finalized calls, including no-ops, retain `VSM_FINAL_STATE_IMMUTABLE`.
+
+W2 is still deferred: Approved/Rejected/Expired header amounts and line items
+remain editable; totals are checked at finalization, not newly at approval.
+Invoice transitions remain unmigrated. No W3 lock-order protocol, W4 repair
+override change, or broader trigger refactor is included. Estimate APIs still
+have no reason parameter; the unchanged seeded `RequiresReason=0` applies, and
+setting it to 1 fails closed. Policy administration remains unversioned and the
+public procedures continue to require clean caller connections.
+
+`test_estimate_workflow.py` covers all five edge/role revocations, operation scope,
+matching no-ops, protected decision boundaries, manager-only decisions after
+fault grants, financial-scope preservation, direct-write/helper-call defenses,
+policy and late-history rollback, missing state metadata, delegated services,
+and concurrent decisions/retries. The shared transaction probe is extended to
+all four estimate operations. Existing estimate financial, parent-lock,
+provenance, appointment, and repair tests are reused.
+
+Step 4B local verification on 2026-11-29 passed all 12 estimate policy tests, all
+26 appointment/repair tests, the corrected approval-clock regression, and the
+complete 248-test Python suite. Existing estimate financial, lock, no-op, and
+provenance tests were reused. All 52 installation SQL assertions passed. These
+are local results from private disposable MySQL servers, not a hosted CI run.
+
 Fresh builds verify all 280 object definitions, developer definers, and 55 initial
 application entitlements. Read-only validation compares current definitions and
 preserves administrator-managed live policy. SQL and JSON expectations are reviewed
@@ -357,7 +423,7 @@ python3 -B -m unittest discover -s tests -p test_procedure_operations.py -v
 ```
 
 Triggers still contain business/lifecycle validation. Thinner triggers, a generic
-workflow migration for estimates/invoices, GUI/action discovery, caller-transaction detection, durable
+workflow migration for invoices, GUI/action discovery, caller-transaction detection, durable
 rejection-audit redesign, new deletion/reversal rights, and administrative business
 APIs are separate work. Approved estimates remain editable until Finalized;
 finalized invoices cannot currently be voided. No extra direct grants should be

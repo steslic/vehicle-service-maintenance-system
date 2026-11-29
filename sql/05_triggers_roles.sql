@@ -1578,11 +1578,13 @@ BEGIN
     END IF;
 
     IF NOT (OLD.Status <=> NEW.Status) THEN
-        IF NOT (
-            (OLD.Status = 'Draft'            AND NEW.Status = 'Pending Approval') OR
-            (OLD.Status = 'Pending Approval' AND NEW.Status IN ('Approved', 'Rejected', 'Expired')) OR
-            (OLD.Status = 'Approved'         AND NEW.Status = 'Finalized')
-        ) THEN
+        CALL sp_ValidateWorkflowTransition('RepairEstimate', OLD.Status, NEW.Status, NULL);
+        -- Preserve decision provenance and approval-before-finalization even
+        -- if editable policy adds an edge that skips or reopens a decision.
+        IF OLD.Status IN ('Rejected', 'Expired')
+           OR (OLD.Status = 'Approved' AND NEW.Status <> 'Finalized')
+           OR (NEW.Status IN ('Approved', 'Rejected', 'Expired') AND OLD.Status <> 'Pending Approval')
+           OR (NEW.Status = 'Finalized' AND OLD.Status <> 'Approved') THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Invalid estimate status transition';
         END IF;
 

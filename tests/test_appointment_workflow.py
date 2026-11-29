@@ -235,7 +235,7 @@ BEGIN
 END //
 DELIMITER ;
 """)
-        for user in ('sa_amy', 'tech_ben'):
+        for user in ('sa_amy', 'tech_ben', 'mgr_mike'):
             self.admin_sql(f"GRANT EXECUTE ON PROCEDURE `{self.database}`.test_WorkflowTransactionOwner TO '{user}'@'localhost';")
         cases = [
             ('sa_amy', 'ServiceAppointment', 'Scheduled', 'Checked In', 'sp_SetServiceAppointmentStatus', 0),
@@ -248,6 +248,17 @@ DELIMITER ;
             ('tech_ben', 'Repair', 'In Progress', 'Completed', 'sp_CompleteRepair', 0),
             ('tech_ben', 'Repair', 'Completed', 'Completed', 'sp_CompleteRepair', 54005),
             ('tech_ben', 'RepairEstimate', 'Draft', 'Pending Approval', 'sp_CompleteRepair', 52006),
+            ('sa_amy', 'RepairEstimate', 'Draft', 'Pending Approval', 'sp_SubmitRepairEstimate', 0),
+            ('sa_amy', 'RepairEstimate', 'Pending Approval', 'Pending Approval', 'sp_SubmitRepairEstimate', 0),
+            ('sa_amy', 'RepairEstimate', 'Draft', 'Approved', 'sp_SubmitRepairEstimate', 54002),
+            ('mgr_mike', 'RepairEstimate', 'Pending Approval', 'Approved', 'sp_DecideRepairEstimate', 0),
+            ('mgr_mike', 'RepairEstimate', 'Approved', 'Approved', 'sp_DecideRepairEstimate', 0),
+            ('mgr_mike', 'RepairEstimate', 'Rejected', 'Rejected', 'sp_DecideRepairEstimate', 0),
+            ('sa_amy', 'RepairEstimate', 'Pending Approval', 'Expired', 'sp_ExpireRepairEstimate', 0),
+            ('sa_amy', 'RepairEstimate', 'Expired', 'Expired', 'sp_ExpireRepairEstimate', 0),
+            ('sa_amy', 'RepairEstimate', 'Approved', 'Finalized', 'sp_FinalizeRepairEstimate', 0),
+            ('sa_amy', 'RepairEstimate', 'Finalized', 'Finalized', 'sp_FinalizeRepairEstimate', 54003),
+            ('sa_amy', 'Invoice', 'Draft', 'Finalized', 'sp_FinalizeRepairEstimate', 52006),
         ]
         for user, entity, source, target, operation, error in cases:
             with self.subTest(entity=entity, source=source, target=target, operation=operation):

@@ -802,7 +802,7 @@ CREATE TABLE `VehicleHistory` (
   CONSTRAINT `vehiclehistory_chk_3` CHECK (((`HistoryValidTo` is null) or (`HistoryValidFrom` is null) or (`HistoryValidTo` > `HistoryValidFrom`)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- Appointment and repair status operations use this policy; estimate and
+-- Appointment, repair, and estimate status operations use this policy;
 -- invoice workflows remain descriptive. No application role receives writes to these tables.
 CREATE TABLE `WorkflowState` (
   `EntityType` varchar(30) NOT NULL,

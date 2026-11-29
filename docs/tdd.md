@@ -21,10 +21,12 @@ changes, called from the public status procedure and the appointment trigger.
 The helper reads workflow metadata and protected context without owning a
 transaction or updating a business row. Step 4A extends it to both repair status
 operations, replaces the redundant repair transition list with metadata checks, and retains completion, assignment,
-provenance, and terminal guards. Estimate/invoice transition metadata is still
-descriptive. See the
-[Step 3 design](procedure-operations.md#step-3-controlled-appointment-transition-validation)
-and [Step 4A design and limitations](procedure-operations.md#step-4a-metadata-driven-repair-transitions).
+provenance, and terminal guards. Step 4B adds the four typed estimate operations,
+retaining decision provenance, manager-only approval, finalization totals, and
+permitted no-ops. Invoice transition metadata is still descriptive. See the
+[Step 3 design](procedure-operations.md#step-3-controlled-appointment-transition-validation),
+[Step 4A design](procedure-operations.md#step-4a-metadata-driven-repair-transitions),
+and [Step 4B design and limitations](procedure-operations.md#step-4b-metadata-driven-estimate-transitions).
 
 ## 2. Design overview
 
@@ -863,8 +865,9 @@ python3 -B -m unittest discover -s tests -p test_acceptance_coverage.py -v
 | tests/test_workflow_metadata.py | 6 | Exact state/edge/role matrix, constraints, application write denials, unmigrated workflows, independent procedure revocation |
 | tests/test_appointment_workflow.py | 15 | Appointment policy enforcement, permissions/delegation, no-ops, direct-call/write defenses, existing guards, audit/history rollback, and helper transaction ownership |
 | tests/test_repair_workflow.py | 11 | Repair metadata policy, operation-specific completion gates, no-ops, direct-call/write defenses, late policy-fault rollback, and concurrent completion/cancellation |
+| tests/test_estimate_workflow.py | 12 | Estimate policy and typed-operation scopes, decision/provenance guards, financial/no-op preservation, direct-write defenses, rollback, delegation, and concurrent decisions |
 
-The current inventory contains 236 tests. Step 3 local verification passed all
+The current inventory contains 248 tests. Step 3 local verification passed all
 225 tests and all 52 fresh-build SQL assertions; its focused runs also passed all
 15 appointment tests and six metadata tests. No hosted CI result is implied.
 
@@ -872,6 +875,11 @@ Step 4A local verification passed the complete 236-test suite and all 52 SQL
 installation assertions, plus the 11 focused repair policy tests and all 15
 appointment tests. Existing repair, inventory, identity, and rollback tests were
 reused in the focused validation.
+
+Step 4B local verification passed the complete 248-test suite and all 52 SQL
+installation assertions. Focused verification passed all 12 estimate policy
+tests and all 26 appointment/repair tests; existing financial/provenance checks
+were reused and the approval-clock test now uses the controlled decision API.
 
 The completed Stage 7 implementation run passed its then-current 197 tests with no failures, errors, or skips. Workflow metadata coverage is added in `test_workflow_metadata.py`; see the [steps 1–2 baseline](procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12) for its behavior boundary and subsequent acceptance checkpoints. A fresh build must pass all 52 SQL assertions, current definition/definer validation, and 55 initial entitlements. --validate-only must preserve all 41 application tables and native grants, including changed live policy. Tests prove SQL failures stop execution, all destructive preflight precedes DROP, native role rights remain procedure-only, and historical source files are unnecessary.
 

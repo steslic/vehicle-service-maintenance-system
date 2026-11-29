@@ -163,7 +163,9 @@ class ReferenceIdentityTests(RegisteredActorMixin, support.DisposableMySQLTestCa
         with self.temporary_grants('sa_amy', 'Invoice', 'UPDATE'):
             self.actor("sa_amy", "UPDATE Invoice SET FinalizedByUserID = 1, FinalizationDateTime = '1900-01-01' WHERE InvoiceID = 3;", 'VSM_PROVENANCE_IMMUTABLE')
         with self.temporary_grants('mgr_mike', 'RepairEstimate', 'UPDATE'):
-            self.actor("mgr_mike", "UPDATE RepairEstimate SET Status = 'Approved', ApprovalDateTime = '1900-01-01' WHERE EstimateID = 3;")
+            self.actor("mgr_mike", "UPDATE RepairEstimate SET Status = 'Approved', ApprovalDateTime = '1900-01-01' WHERE EstimateID = 3;",
+                       'VSM_OPERATION_DENIED')
+        self.actor('mgr_mike', "SET timestamp=1; CALL sp_DecideRepairEstimate(3,'Approved',NULL);")
         self.assertEqual(self.scalar(f"SELECT ABS(TIMESTAMPDIFF(SECOND, ApprovalDateTime, UTC_TIMESTAMP())) < 10 FROM `{self.database}`.RepairEstimate WHERE EstimateID = 3;"), "1")
         total = self.value('SELECT SUM(LineTotal) FROM InvoiceLineItem WHERE InvoiceID=3;')
         self.actor('sa_amy', f'CALL sp_UpdateInvoice(3,UTC_DATE(),{total},NULL);')

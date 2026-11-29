@@ -31,9 +31,9 @@ There are **280 application objects**: 41 tables, 42 procedures, 4 functions,
 6 views, and 187 triggers. Initial policy contains 55 role/procedure entitlements.
 The 41 tables include 17 mirrored histories, a temporal event directory, protected
 contexts, reference/security policy, three workflow-policy tables,
-and the append-only operational audit log. Appointment and repair status changes use an
-internal metadata validator inside their existing public transactions. Estimate
-and invoice workflow metadata remains descriptive. See the
+and the append-only operational audit log. Appointment, repair, and estimate status changes use an
+internal metadata validator inside their existing public transactions. Invoice
+workflow metadata remains descriptive. See the
 [W1–W4 baseline and acceptance checkpoints](docs/procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12).
 The build phases are tables → indexes → foreign keys → procedures → views/reports
 → fixture/snapshots → triggers → optional accounts → SQL tests → validation.
