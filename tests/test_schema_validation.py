@@ -12,7 +12,8 @@ import tempfile
 import unittest
 
 import mysql_test_support as support
-from database import Session
+from database import Session, checksum
+from current_build_support import CurrentBuildTestCase
 from schema_validation import load_contract, normalize_sql, validate_initial_policy, validate_schema, verify_objects
 from temporal_contract import TABLES
 
@@ -30,12 +31,18 @@ class CurrentContractTests(unittest.TestCase):
         return root
 
     def test_current_expectations_match_the_independently_pinned_contract(self):
-        from consolidated_baseline import load_contract as load_historical_contract
-        pinned = load_historical_contract(support.ROOT / 'sql')
+        # Read the last migration-based source directly from Git; changed
+        # current input 01 intentionally no longer satisfies its old installer.
+        raw = subprocess.check_output(['git', '-C', str(support.ROOT), 'show',
+            '17adbb8ea44babcf64494cba503b262d11cda729:sql/consolidated/007_procedure_only.json'])
+        self.assertEqual(checksum(raw), 'c4bff6c9a2bd50333bb0f64303ea74a661e2d88ac21c106bbfb8509c8e632539')
+        pinned = json.loads(raw)
         current = load_contract(support.ROOT / 'sql')
         self.assertEqual(current['objects'], {name: record['checksum'] for name, record in pinned['objects'].items()})
-        for field in ('input_sha256', 'native_roles', 'application_entitlements'):
+        for field in ('native_roles', 'application_entitlements'):
             self.assertEqual(current[field], pinned[field])
+        self.assertEqual({name: digest for name, digest in current['input_sha256'].items() if name != '01_schema.sql'},
+                         {name: digest for name, digest in pinned['input_sha256'].items() if name != '01_schema.sql'})
         self.assertEqual(Counter(name.split(':')[0] for name in current['objects']),
                          {'TABLE': 38, 'PROCEDURE': 41, 'FUNCTION': 4, 'VIEW': 6, 'TRIGGER': 187})
         self.assertEqual(len(current['application_entitlements']), 55)
@@ -119,10 +126,7 @@ class CurrentContractTests(unittest.TestCase):
             self.assertIn('TABLE:' + table.lower() + 'history', objects)
 
 
-class CurrentSchemaValidationTests(support.DisposableMySQLTestCase):
-    # Only the existing installation creates these tables. The standalone
-    # inspector does not silently exclude them; remove this bridge at cutover.
-    historical_tables = {'schema_migrations', 'schema_object_versions', 'schema_revisions'}
+class CurrentSchemaValidationTests(CurrentBuildTestCase):
 
     def setUp(self):
         super().setUp()
@@ -140,25 +144,19 @@ class CurrentSchemaValidationTests(support.DisposableMySQLTestCase):
         session.run(f'USE `{self.database}`;')
         return session
 
-    def test_current_validation_matches_the_build_and_preserves_rows_and_bookkeeping(self):
+    def test_current_validation_matches_the_build_and_preserves_all_rows(self):
         session = self.validation_session()
-        before = self.snapshot()
-        bookkeeping = {table: session.run(f'SELECT * FROM `{table}` ORDER BY 1;')
-                       for table in self.historical_tables}
-        validate_schema(session, self.database, self.contract, excluded_tables=self.historical_tables)
+        before = self.application_snapshot()
+        self.assertEqual(len(before), 38)
+        validate_schema(session, self.database, self.contract)
         validate_initial_policy(session, self.contract)
-        self.assertEqual(self.snapshot(), before)
-        self.assertEqual({table: session.run(f'SELECT * FROM `{table}` ORDER BY 1;')
-                          for table in self.historical_tables}, bookkeeping)
-        # A future current-only build must not ignore unexpected table names.
-        with self.assertRaisesRegex(ValueError, 'TABLE:schema_migrations'):
-            validate_schema(session, self.database, self.contract)
+        self.assertEqual(self.application_snapshot(), before)
 
     def test_definition_drift_is_rejected_without_changing_expectations(self):
         session = self.validation_session()
         session.run('ALTER TABLE Customer ADD COLUMN Unexpected INT;')
         with self.assertRaisesRegex(ValueError, 'TABLE:customer'):
-            validate_schema(session, self.database, self.contract, excluded_tables=self.historical_tables)
+            validate_schema(session, self.database, self.contract)
         self.assertEqual(self.contract, load_contract(self.fixture / 'sql'))
 
     def test_initial_policy_drift_is_rejected(self):

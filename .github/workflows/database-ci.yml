@@ -23,7 +23,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       TZ: UTC
     steps:
-      - name: Check out source and immutable historical fixtures
+      - name: Check out source and independent contract evidence
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
@@ -49,7 +49,7 @@ jobs:
           "$RUNNER_TEMP/mysql/bin/mysql" --version
           "$RUNNER_TEMP/mysql/bin/mysqld" --version
 
-      - name: Check Python syntax and pinned database contracts
+      - name: Check Python syntax and current schema contract
         shell: bash
         run: |
           git diff --check HEAD^ HEAD
@@ -61,14 +61,18 @@ jobs:
           for path in sorted(Path("scripts").glob("*.py")) + sorted(Path("tests").glob("*.py")):
               ast.parse(path.read_text(), filename=str(path))
           sys.path.insert(0, "scripts")
-          from consolidated_baseline import load_contract
+          from build import load_inputs
+          from schema_validation import load_contract
 
-          load_contract(Path("sql"), 6)
-          load_contract(Path("sql"), 7)
-          print("Python syntax, contract checksums, SQL input hashes, and v006 ancestry passed")
+          load_inputs(Path("sql"))
+          contract = load_contract(Path("sql"))
+          assert len(contract['objects']) == 276
+          print("Python syntax, current manifest, SQL input hashes, and 276-object contract passed")
           PY
 
-      - name: Run full build, database, and restricted-account regression suite
+      - name: Run current build, database, and restricted-account regression suite
         # The harness creates private servers, sockets, and generated credentials.
         # It never connects to an existing database or starts the system service.
-        run: python3 -B -m unittest discover -s tests -v
+        # Archived migration execution tests remain available through full local
+        # discovery until Stage 6; they do not gate current-schema CI.
+        run: python3 -B tests/current_suite.py

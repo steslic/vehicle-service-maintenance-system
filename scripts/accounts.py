@@ -65,6 +65,54 @@ def grant_developer_schema(database, partial_revokes=False):
     return f"GRANT {SCHEMA_PRIVILEGES} ON `{scope}`.* TO {DEVELOPER};"
 
 
+def verify_build_privileges(session, database, required, *, context, grantable=False, direct_only=False):
+    """Read effective schema/global grants before any destructive build step.
+
+    Table/routine-specific grants cannot authorize their replacements after a
+    reset. Definer builds require direct owner rights; caller roles alone do not
+    prove that installed views/functions can execute. Other checks expand active
+    roles. Match database patterns using MySQL LIKE (literal names with partial
+    revokes enabled).
+    """
+    if direct_only:
+        # CURRENT_USER expands active roles on the pinned server. An explicit
+        # account shows owner rights, which definer execution actually needs.
+        user, host = session.run('SELECT CURRENT_USER();').rsplit('@', 1)
+        grants = session.run(f'SHOW GRANTS FOR {literal(user)}@{literal(host)};')
+    else:
+        roles = session.run('SELECT CURRENT_ROLE();')
+        grants = session.run('SHOW GRANTS FOR CURRENT_USER' + ('' if roles == 'NONE' else ' USING ' + roles) + ';')
+    partial = session.run('SELECT @@partial_revokes;') == '1'
+    global_grants, schema_grants, restrictions = set(), set(), set()
+    for line in grants.splitlines():
+        match = re.match(r'^(GRANT|REVOKE) (.*?) ON (\*\.\*|`((?:``|[^`])+)`\.\*) (?:TO|FROM) ', line)
+        if not match:
+            continue
+        action, privileges, scope, pattern = match.groups()
+        if action == 'GRANT' and grantable and not line.endswith(' WITH GRANT OPTION'):
+            continue
+        if scope != '*.*':
+            pattern = pattern.replace('``', '`')
+            matches = pattern == database if partial else session.run(
+                f'SELECT {literal(database)} LIKE {literal(pattern)};') == '1'
+            if not matches:
+                continue
+        # ALL PRIVILEGES covers static rights, not dynamic ROLE_ADMIN.
+        values = (set(SCHEMA_PRIVILEGES.split(', ')) | {'CREATE USER'} if privileges == 'ALL PRIVILEGES'
+                  else {privilege.strip() for privilege in privileges.split(',')})
+        if action == 'REVOKE':
+            restrictions.update(values)
+        elif scope == '*.*':
+            global_grants.update(values)
+        else:
+            schema_grants.update(values)
+    found = (global_grants - restrictions) | schema_grants
+    missing = set(required) - found
+    if missing:
+        suffix = ' WITH GRANT OPTION' if grantable else ''
+        raise ValueError(f'{context} preflight missing privileges{suffix}: ' + ', '.join(sorted(missing)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysql", default=os.environ.get("MYSQL_BIN", "mysql"))

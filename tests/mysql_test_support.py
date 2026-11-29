@@ -19,8 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import accounts
 
-LATEST_VERSION = max(int(p.name[:3]) for p in (ROOT / "sql" / "migrations").glob("[0-9][0-9][0-9]_*.sql"))
-NEXT_VERSION = LATEST_VERSION + 1
 BUSINESS_TABLES = ("customer", "vehicle", "technician", "part", "useraccount", "serviceappointment",
                    "repair", "repairestimate", "estimatelineitem", "invoice", "invoicelineitem", "partsusage", "auditlog")
 

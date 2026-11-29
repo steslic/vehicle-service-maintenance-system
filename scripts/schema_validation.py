@@ -133,6 +133,15 @@ def validate_schema(session, database, contract, *, excluded_tables=()):
     """Compare deployed definitions without writing rows or registering versions."""
     objects = schema_fingerprints(session, database, excluded_tables=excluded_tables)
     verify_objects(objects, contract['objects'], "Current")
+    # Object normalization excludes account names; check ownership separately
+    # without administrative fallback or broader routine-inspection privileges.
+    owner = session.run('SELECT CURRENT_USER();')
+    for kind, schema in (('ROUTINES', 'ROUTINE_SCHEMA'), ('VIEWS', 'TABLE_SCHEMA'),
+                         ('TRIGGERS', 'TRIGGER_SCHEMA')):
+        definers = session.run(f'SELECT DISTINCT DEFINER FROM information_schema.{kind} '
+                              f'WHERE {schema} = {literal(database)};').splitlines()
+        if definers != [owner]:
+            raise ValueError(f'Current schema definer mismatch: {kind}; expected {owner}')
 
 
 def validate_initial_policy(session, contract, context="Current schema"):

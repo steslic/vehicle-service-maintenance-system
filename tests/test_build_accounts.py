@@ -222,6 +222,22 @@ prompt.assert_called_once_with('vsm_admin connection password: ')
 class BinaryLoggingBuildTests(CurrentBuildTestCase):
     binary_logging = True
 
+    def test_validation_needs_no_function_creation_authority_with_binary_logging(self):
+        previous = self.admin_scalar('SELECT @@global.log_bin_trust_function_creators;')
+        self.addCleanup(lambda: self.admin_sql(f'SET GLOBAL log_bin_trust_function_creators={int(previous)};'))
+        self.admin_sql('SET GLOBAL log_bin_trust_function_creators=ON;')
+        self.assert_success(self.build())
+        before = self.application_snapshot()
+        self.admin_sql('SET GLOBAL log_bin_trust_function_creators=OFF;')
+        result = self.build('--validate-only', '--admin-user', 'unavailable_admin')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('ADMINISTRATIVE ACCOUNT:', result.stdout)
+        self.assertEqual(self.application_snapshot(), before)
+        refused = self.build('--dev-reset')
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('log_bin_trust_function_creators', refused.stderr)
+        self.assertEqual(self.application_snapshot(), before)
+
     def test_routine_creation_requires_admin_approved_binary_logging_setting(self):
         result = self.build()
         self.assertNotEqual(result.returncode, 0)

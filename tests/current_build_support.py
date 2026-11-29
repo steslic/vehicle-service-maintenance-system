@@ -27,24 +27,14 @@ class BuildInspectionMixin:
 
         Pin the intentional candidate input, retaining every expected deployed
         object and permission. Production SQL and historical contracts are never
-        edited. At the fresh-only cutover, remove the numbered-contract bridge.
+        edited.
         """
         self.assertNotEqual(self.fixture.resolve(), support.ROOT.resolve())
         self.assertIn(name, ('01_schema.sql', '06_sample_data.sql', '07_tests.sql', '08_demo_accounts.sql'))
         (self.fixture / 'sql' / name).write_text(sql)
-        path = self.fixture / 'sql/consolidated/007_procedure_only.json'
-        old = path.read_bytes()
-        candidate = json.loads(old)
-        candidate['input_sha256'][name] = checksum((self.fixture / 'sql' / name).read_bytes())
-        data = (json.dumps(candidate, indent=2, sort_keys=True) + '\n').encode()
-        path.write_bytes(data)
-        runner = self.fixture / 'scripts/consolidated_baseline.py'
-        source = runner.read_text()
-        self.assertEqual(source.count(checksum(old)), 1)
-        runner.write_text(source.replace(checksum(old), checksum(data)))
         current = self.fixture / 'sql/schema_contract.json'
         contract = json.loads(current.read_text())
-        contract['input_sha256'][name] = candidate['input_sha256'][name]
+        contract['input_sha256'][name] = checksum((self.fixture / 'sql' / name).read_bytes())
         current.write_text(json.dumps(contract, indent=2, sort_keys=True) + '\n')
 
     @contextmanager

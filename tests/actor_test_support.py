@@ -22,7 +22,7 @@ class RegisteredActorMixin:
         result = self.build('--with-demo-accounts')
         self.assert_success(result)
         self.assertIn('PASS\t45', result.stdout)
-        self.assertIn('CONSOLIDATED REVISION 007: VERIFIED', result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (276 objects)', result.stdout)
 
     def remove_demo_accounts(self):
         self.admin_sql("DROP USER IF EXISTS 'sa_amy'@'localhost', 'tech_ben'@'localhost', 'mgr_mike'@'localhost', "
@@ -116,8 +116,7 @@ class RegisteredActorMixin:
         """All columns/rows, including diagnostics and binary history identifiers."""
         excluded = {name.lower() for name in exclude}
         tables = self.value("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
-            "AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME NOT IN "
-            "('schema_migrations','schema_object_versions','schema_revisions') ORDER BY TABLE_NAME;")
+            "AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME;")
         result = {}
         for table in tables.splitlines():
             if table.lower() in excluded:
@@ -156,6 +155,4 @@ class RegisteredActorMixin:
         return session
 
     def validate_current_schema(self):
-        # The existing installer still creates bookkeeping until the cutover.
-        validate_schema(self.schema_session(), self.database, load_contract(self.fixture / 'sql'),
-                        excluded_tables={'schema_migrations', 'schema_object_versions', 'schema_revisions'})
+        validate_schema(self.schema_session(), self.database, load_contract(self.fixture / 'sql'))

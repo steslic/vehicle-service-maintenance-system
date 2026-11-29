@@ -1,8 +1,8 @@
-# Database versioning cleanup: stages 0 through 4
+# Database versioning cleanup: stages 0 through 5
 
-This record covers preparation, shared-helper extraction, and the identity/error
-and temporal/build/account test ports. The fresh-build cutover and historical-file removal
-belong to later stages. Review is required
+This record covers preparation, shared-helper extraction, identity/error and
+temporal/build/account test ports, and the fresh-build cutover. Historical-file
+removal belongs to a later stage. Review is required
 before each repository commit. Stages 0 and 1 were reviewed and approved before
 the Stage 1 commit; the historical tag remains a proposal.
 
@@ -402,6 +402,255 @@ definer accounts. Neither fix changed production SQL, account authority, or data
 | Python 3.9 syntax, whitespace, and exact eight-file change scope | Passed; no staged files or project commits |
 | Production SQL/scripts, historical SQL/contracts, and CI | Unchanged |
 
-Stage 5's fresh-only runner/schema cutover and Stage 6's historical removal have
-not begun. Stage 4 commit and push are authorized; later stages, merging, and
+At the Stage 4 checkpoint, Stage 5's fresh-only cutover and Stage 6's historical
+removal had not begun. Stage 4 commit and push are authorized; later stages, merging, and
 pull-request creation remain outside this authorization.
+
+## Stage 5: fresh-only build and read-only validation (reviewed)
+
+Stage 5 starts from reviewed Stage 4 commit
+`17adbb8ea44babcf64494cba503b262d11cda729` on
+`refactor/simplify-db-versioning`. The user reviewed the implementation and
+additional verification below, then authorized its commit and push with message
+`refactor(db): simplify database build and remove version bookkeeping`.
+Stage 6, merging, and tag creation require separate approval.
+
+### Current execution path
+
+`scripts/build.py` now imports only shared database helpers and current schema
+validation. The fresh-build path reads the eight authoritative SQL files and
+`sql/schema_contract.json`, validates the complete manifest and pinned inputs
+before DDL, and creates a new database. It does not import or invoke migration
+execution, numbered contracts, coverage registration, or object-version writes.
+
+The runner preserves the reviewed phases: create tables, create explicit indexes,
+add foreign keys, install routines/views, load fixtures and initial temporal
+snapshots, install triggers, optionally provision demo principals as administrator,
+and execute the 45 SQL assertions. Indexes precede foreign keys so MySQL retains
+the exact reviewed definitions rather than creating redundant implicit indexes.
+The build then validates all 276 object fingerprints, developer definers, and 55
+initial application entitlements. The optional native roles retain their existing
+procedure-only grants, verified by the unchanged authorization expectations.
+
+`sql/01_schema.sql` removes only the three bookkeeping tables:
+`schema_migrations`, `schema_object_versions`, and `schema_revisions`. The
+application-table/foreign-key section is byte-identical to Stage 4. The current
+contract changes only the input hash for file 01: all object fingerprints,
+native-role policies, initial entitlements, and other input hashes are unchanged.
+`sql/build.sql` lists only the current inputs and retains its direct-SOURCE refusal.
+
+Existing databases are refused by default. An explicit `--dev-reset` still applies
+only to a `vsm_dev_*` name. Every input, environment, and principal/admin check
+precedes reset. Phase boundaries must be complete and ordered. Authority preflight
+checks the developer's direct schema-owner rights and, with demo provisioning,
+the administrator's account/role and delegable SELECT/EXECUTE rights. A build
+advisory lock serializes cooperating creators/resets, and
+CREATE DATABASE without IF NOT EXISTS guards other concurrent creators. SQL/client
+execution remains fail-fast, with no force or reconnect. Failure/interruption
+retains the partial database and logs; normal invocation refuses to replay it.
+
+The separate administrator is used only for the existing User/Host collision
+inspection and optional demo provisioning. Developer passwords are never reused
+for that connection. No developer GRANT OPTION, global privilege, account
+provisioning, foreign-definer fallback, or temporary migration authority is added.
+
+### Commands and validation semantics
+
+Provision the two restricted accounts using the existing explicit setup utility,
+then build a new selected database:
+
+```bash
+python3 -B scripts/build.py --mysql /usr/local/mysql/bin/mysql \
+    --socket "$DEV_SOCKET" --database "$VSM_DATABASE" -u vsm_developer -p --admin-password
+```
+
+`--with-demo-accounts` remains optional. The server-wide fixture account/role names
+must be unused, including for builds without demo provisioning. Builds with demo
+accounts preserve the same 45 PASS assertions.
+
+Validate an existing database with its original developer identity:
+
+```bash
+python3 -B scripts/build.py --mysql /usr/local/mysql/bin/mysql \
+    --socket "$DEV_SOCKET" --database "$VSM_DATABASE" -u vsm_developer -p --validate-only
+```
+
+`--validate-only` uses no administrative connection/password, no build lock, and
+no SQL-file execution. After connection preflight it sets the session to read-only
+transactions and inspects all deployed definitions, signatures, trigger order,
+constraints/indexes, routine security, and definers. It compares the reviewed
+contract without rewriting it or deriving replacement expectations from the live
+database. Extra objects, including old bookkeeping table names, fail validation;
+they are never silently excluded or removed. Hidden routine definitions fail
+closed with no privileged fallback.
+
+Validation preserves all rows, temporal history, audit events, principals,
+routine grants, and live administrator-managed application policy. Exact initial
+entitlements are checked during fresh builds, not imposed on a live database.
+Validation does not run the data-changing SQL assertion suite. Creation-specific
+preflight requirements (writable server, durable-write setting, trusted function
+creators under binary logging) remain mandatory for builds and are unnecessary
+for read-only inspection. The remaining connection/version/SQL-mode checks stay
+in place. Missing databases are refused without creating them.
+
+`--validate-only` cannot combine with `--dev-reset`, `--with-demo-accounts`, or an
+admin password prompt. The removed `--migrate`, `--baseline`, `--target-version`,
+and `--build-profile` options fail argument parsing before connecting or changing
+data. Historical execution is available from its historical Git checkout rather
+than this current entry point. No existing database was converted during this
+stage. The README's opening notice records the cutover; full guide/demo
+reconciliation remains Stage 7.
+
+### Test and CI handoff
+
+- Current actor/build helpers use `CURRENT SCHEMA: VERIFIED (276 objects)`, inspect
+  every table without bookkeeping exclusions, and change fault-candidate hashes
+  only in the disposable unversioned contract. The Stage 4 numbered-contract
+  bridge has been removed.
+- Procedure tests replace revision/coverage registration with the exact current
+  inventory and preserved definer/authorization checks. The previous no-op upgrade
+  becomes CLI read-only validation with complete data preservation. Provenance-row
+  forgery becomes extra-object detection, including all three retired metadata
+  names. Wrong routine, private diagnostic-helper, index, security-input,
+  assertion-input, principal-collision, and reset guards remain covered.
+- Two migration-only tests (historical upgrade preservation and one-time future
+  migration execution) are preserved unchanged under
+  `HistoricalCurrentRevisionMigrationTests`, pinned to the Stage 4 Git checkout.
+  The other 18 isolated historical cases and the 21 v006 comparison tests remain
+  until Stage 6. No business/security test was dropped.
+- `tests/test_current_build_cli.py` adds 14 disposable integration tests covering
+  history-free installation/validation, removed flags, read-only data/security
+  preservation, no SQL/assertion execution, missing databases, invalid combinations,
+  drift and changed definers, read-only server settings, build-lock independence,
+  and malformed/missing inputs before reset. The review adds reversed phase
+  boundaries, missing CREATE/INDEX/REFERENCES/TRIGGER, and role-only builder rights
+  before reset. An additional case in the account suite checks validation with
+  binary logging enabled and function creation off.
+- Schema-contract tests compare the unchanged 276 fingerprints and permissions to
+  independent pinned Git evidence. They intentionally permit only the reviewed
+  file-01 input-hash difference. Current validation tests no longer exclude or
+  expect bookkeeping tables. The complete legacy acceptance map remains intact.
+- GitHub Actions now validates the current manifest and unversioned contract,
+  then runs `python3 -B tests/current_suite.py`. This automatically includes every
+  current test module while excluding only the two archived execution suites.
+  The loader rejects historical fixtures in current CI, and a coverage check
+  verifies that every mapped business/security target remains scheduled. Shared
+  harness import no longer reads the migration directory. The pinned MySQL/Python
+  setup and full checkout remain for independent, read-only source evidence.
+  Hosted CI execution awaits a separately approved commit/push. Full manual
+  unittest discovery still runs the 41 archived regressions until Stage 6.
+
+### Stage 5 file scope and validation
+
+Modified production/current inputs:
+`scripts/build.py`, `scripts/database.py`, `scripts/schema_validation.py`, `scripts/accounts.py`,
+`sql/01_schema.sql`, `sql/build.sql`, `sql/schema_contract.json`.
+
+Modified verification/support:
+`.github/workflows/database-ci.yml`, `tests/actor_test_support.py`,
+`tests/current_build_support.py`, `tests/test_build_accounts.py`,
+`tests/test_historical_migrations.py`, `tests/test_procedure_operations.py`,
+`tests/test_schema_validation.py`, `tests/mysql_test_support.py`.
+New: `tests/test_current_build_cli.py`, `tests/current_suite.py`,
+`tests/test_current_suite.py`, `tests/test_build_preflight.py`.
+
+Documentation: the README cutover notice and this review record. Historical SQL,
+numbered contracts, old runner modules, generators, and the existing consolidation
+suite remain unchanged. Their deletion belongs to Stage 6.
+
+Initial implementation validation, before the additional review fixes below:
+
+| Check | Result |
+| --- | --- |
+| Current safe-build suite | 19 passed in 22.771 seconds |
+| Schema-contract/validation suite | 10 passed in 6.644 seconds |
+| New current CLI suite | 11 passed in 25.680 seconds |
+| Current procedure/build-security suite | 43 passed in 61.447 seconds |
+| Account/binary-logging suite | 15 passed in 25.133 seconds |
+| Complete acceptance-map checks | 2 passed in 0.031 seconds |
+| Historical migration regressions | 20 passed in 33.756 seconds |
+| Full Python suite (`python3 -B -m unittest discover -s tests -v`) | 226 passed in 374.531 seconds |
+| All 276 object hashes, native policies, 55 entitlements, and application DDL | Unchanged |
+| Historical SQL/contracts/runners/generators | Unchanged |
+| Python 3.9 syntax, current CI preflight, and whitespace | Passed |
+| Initial implementation scope (before the additional review below) | 16 intended files; unchanged Stage 4 HEAD; nothing staged or committed |
+
+### Additional Stage 5 requirements review
+
+The user requested a second review before authorizing a commit. Comparing with
+Stage 4 HEAD `17adbb8ea44babcf64494cba503b262d11cda729` using
+`git diff --numstat HEAD -- scripts/build.py` shows **143 added lines and 182
+removed lines**, not a one-line change. The complete fresh-only implementation is
+in `load_inputs()`, `install()`, and `main()` in that file. Only shared current
+inspection/execution/account helpers are imported. No old installer delegates
+the current path. The authority check is in `scripts/accounts.py`.
+
+| Requirement | Review evidence |
+| --- | --- |
+| Fresh builds independent of historical execution | Exact eight-file manifest; current contract only; a disposable build/validation test removes all historical SQL, contracts, runners, and generators first |
+| Removed upgrade flags | `--migrate`, `--baseline`, `--target-version`, and `--build-profile` fail argument parsing with exit 2 before connecting |
+| No bookkeeping tables | New builds have exactly 38 base tables and all 276 current application objects; old metadata names fail validation as extra objects |
+| Existing-data/reset protection | Default refusal; development-only names; input hashes, complete/ordered phases, environment, credentials, principal collisions, owner/admin privileges, and build lock checked before DROP |
+| Read-only validation | Separate branch/session read-only setting; no admin, SQL execution, fixture tests, grants, policy reset, or metadata writes; complete data/history/audit/grant preservation tests |
+| Fail-fast SQL | `--skip-force`, `--skip-reconnect`; stopped mysql process propagates failure/nonzero exit; same-file/later-file/assertion-gate sentinel checks retained |
+| Demo accounts and native roles | Separate admin provisioning; unchanged SQL/role expectations; real-login tests and every API's native/application gates retained |
+| Current tests/CI independent of historical behavior | Current CI loader includes all current modules and every acceptance target, rejects archived fixtures, and excludes the 41 archived execution cases without deleting them |
+
+The review found and fixed these issues:
+
+1. **Missing authority preflight:** a new negative test revoked developer CREATE.
+   The previous Stage 5 runner dropped the private sentinel database before
+   CREATE failed with error 1044. A separate disposable check of the committed
+   Stage 4 implementation reproduced the same loss, so this gap predates Stage 5.
+   The current runner now checks the existing owner privileges before any reset;
+   regressions cover CREATE, INDEX, REFERENCES, and TRIGGER separately.
+2. **Phase ordering:** the initial Stage 5 check counted each boundary but did not
+   verify their order. Reversed boundaries now fail preflight, preserving the
+   sentinel database even when the disposable candidate's input hash is pinned.
+3. **CI handoff:** the first Stage 5 workflow still executed archived migrations
+   through full discovery, and shared harness import scanned the current migration
+   directory. Current CI is now separated from those suites, with an acceptance
+   completeness guard; the harness imports successfully without historical files.
+   This changes CI execution, not the deferred Stage 6 deletion scope. Static
+   comparisons with historical source/Git evidence remain read-only preservation
+   checks and do not execute migration behavior.
+
+The new grant checks exposed two intermediate failures during review. MySQL emits
+comma-separated dynamic privileges without necessarily adding spaces; parsing now
+handles that format. A builder with CREATE available only through an active role
+passed an effective-grant check but later failed a definer view with error 1356.
+The same view failure was independently reproduced on Stage 4. The corrected
+preflight checks the named owner's direct rights, using an explicit account in
+SHOW GRANTS because CURRENT_USER expands active roles on the pinned server. That
+configuration is now refused before reset rather than broadening permissions or
+changing production SQL. The regression verifies retention of the original data.
+Application demo roles and the supported directly provisioned builders are intact.
+
+Additional security checks cover partial global revocations, static ALL PRIVILEGES
+not implying dynamic ROLE_ADMIN, and required existing GRANT OPTION for demo
+delegation. No check grants privileges or repairs an account automatically.
+
+| Review validation | Result |
+| --- | --- |
+| Updated CLI/reset/validation regressions | 14 passed in 23.549 seconds |
+| Privilege-preflight edge cases | 3 passed |
+| CI coverage/historical-file independence guards | 2 passed in 0.070 seconds |
+| Supported account/demo/security targeted suite | 15 passed in 25.379 seconds; final CI/full runs below repeat it with the final guard |
+| Stage 4 permission-loss baseline probe | Reproduced error 1044 after DROP on a private instance; predates Stage 5 |
+| Stage 4 role-only builder baseline probe | Reproduced definer-view error 1356 on a private instance; predates Stage 5 |
+| Current CI command (193 current cases) | 193 passed in 320.057 seconds (local execution of the workflow command) |
+| Full unittest discovery (234 cases, including 41 archived cases) | 234 passed in 405.135 seconds; no failures or skips |
+
+Final syntax/CI preflight and whitespace checks pass. All 276 application object
+fingerprints, 55 initial entitlements, native role policies, and the complete
+application DDL remain unchanged. The final full suite repeats all account,
+demo-role, identity, error, rollback, audit, and temporal cases with the completed
+guard. Hosted GitHub Actions was not run during this local verification.
+
+These review fixes expand the Stage 5 change scope to 21 files. Historical SQL,
+numbered contracts, old execution modules/generators, and the archived consolidation
+suite remain unchanged. At this review checkpoint, no Stage 6 deletion, project
+commit, push, tag, merge, or pull request had occurred.
+
+The user subsequently approved the Stage 5 commit and push. Do not begin
+historical deletion or any other Stage 6 work without separate approval.

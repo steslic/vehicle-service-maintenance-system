@@ -10,7 +10,8 @@ import time
 import mysql_test_support as support
 from current_build_support import BuildInspectionMixin
 
-NEXT_VERSION = support.NEXT_VERSION
+# These tests use the immutable v006 checkout, independently of current files.
+NEXT_VERSION = 7
 
 
 class HistoricalMigrationTests(BuildInspectionMixin, support.Version006TestCase):
@@ -268,3 +269,28 @@ class HistoricalMigrationAccountTests(BuildInspectionMixin, support.Version006Te
         self.assertIn('Injected grant helper failure', result.stderr)
         self.assertEqual(self.scalar(f"SELECT status FROM `{self.database}`.schema_migrations WHERE version = 3;"), 'failed')
         self.assert_no_developer_grant_authority()
+
+class HistoricalCurrentRevisionMigrationTests(support.DisposableMySQLTestCase):
+    fixture_ref = '17adbb8ea44babcf64494cba503b262d11cda729'
+
+    def test_current_tools_preserve_historical_upgrade_and_separate_revision_scope(self):
+        self.assert_success(self.build('--target-version','1'))
+        self.sql(f"INSERT INTO `{self.database}`.Customer(CustomerID,Name) VALUES(9990,'Preserve upgrade');")
+        result=self.build('--migrate')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(self.scalar(f'SELECT Name FROM `{self.database}`.Customer WHERE CustomerID=9990;'),'Preserve upgrade')
+        self.assertEqual(self.scalar(f'SELECT MAX(version) FROM `{self.database}`.schema_migrations;'),'6')
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM information_schema.TABLES "
+            f"WHERE TABLE_SCHEMA='{self.database}' AND TABLE_NAME='schema_revisions';"),'0')
+
+
+    def test_future_additive_migration_still_runs_once_on_current_revision(self):
+        self.assert_success(self.build())
+        self.add_migration('007_future_test.sql','CREATE TABLE FutureTest(ID INT PRIMARY KEY);\n')
+        result=self.build('--migrate')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        before=self.migration_history()
+        result=self.build('--migrate')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(self.migration_history(),before)
+        self.assertEqual(self.scalar(f'SELECT status FROM `{self.database}`.schema_revisions;'),'installed')

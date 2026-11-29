@@ -1,8 +1,15 @@
 # Vehicle Service and Maintenance Management System
 
+> **Stage 5 build interface:** `scripts/build.py` builds a fresh database from
+> current SQL; `--validate-only` inspects an existing schema without changing it.
+> `--migrate`, `--baseline`, `--target-version`, and `--build-profile` are removed.
+> See the [current commands and review record](docs/db-versioning-cleanup.md#stage-5-fresh-only-build-and-read-only-validation-reviewed).
+> Versioned installation/upgrade examples elsewhere in these guides describe
+> earlier commits and await the planned documentation cleanup.
+
 A MySQL database for an auto repair shop. It tracks customers, vehicles, service appointments, repairs, parts inventory, repair estimates, and invoices. Business rules are enforced through constraints, stored procedures, triggers, and role-based privileges. Successful business and durable policy changes have protected temporal history; the separate append-only `AuditLog` retains operational events and attempted rejection diagnostics. See [audit coverage and limits](docs/temporal-audit.md).
 
-Fresh installations use consolidated **revision 007**, adding procedure-only business operations to the verified v006 foundation. Historical migrations 001–006 and the v006 contract remain immutable. See [business procedure interfaces and entitlements](docs/procedure-operations.md) for all operations, native grant changes, transaction limitations, and versioning.
+Fresh installations use one authoritative current SQL set and an unversioned 276-object schema contract. Git commits and tags retain historical source versions. Historical files remain untouched pending their planned removal. See [business procedure interfaces and entitlements](docs/procedure-operations.md) for the preserved application interfaces and authorization rules.
 
 Rutgers University, 01:198:437 Database Systems, Fall 2026.
 
@@ -10,7 +17,7 @@ Rutgers University, 01:198:437 Database Systems, Fall 2026.
 
 Application mutations use authorized stored procedures; native business table and writable-view writes are removed from optional application roles. Existing reporting SELECT access is retained. Call procedures on clean connections with autocommit enabled, `completion_type=0`, and no caller-owned transaction; A2 detection remains deferred.
 
-Normal fresh installation uses revision 007 with 45 SQL assertions and a separate pinned 276-object contract. The original v006 contract still verifies its 246-object foundation independently. The admin now performs principal-collision inspection before every current fresh build; existing fixture principals require explicit conversion and are refused before creation/reset. Historical `--migrate` upgrades still stop at migration 006 and do not convert an existing database to revision 007. See the [operation guide](docs/procedure-operations.md).
+Normal fresh installation runs 45 SQL assertions and verifies all 276 application objects and 55 initial entitlements. The administrator performs principal-collision inspection before every fresh build; existing fixture principals require explicit conversion and are refused before creation/reset. Read-only validation needs only the developer connection and preserves live data and administrator-managed policy.
 
 The professor's thin-trigger requirement remains incomplete and is separate follow-up work after this PR is merged. This branch preserves the existing business rules and validations in triggers; its scope is procedure-only application access, authorization, permissions, and related tests. See [remaining scope](docs/procedure-operations.md#remaining-scope).
 
