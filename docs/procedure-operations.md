@@ -130,8 +130,8 @@ logging is best effort, with no autonomous durability guarantee. See
 `WorkflowState`, `WorkflowTransition`, and `WorkflowTransitionRole` describe the
 current lifecycle below. They are setup-administered reference metadata, with no
 application write grants or mutation API. Step 3 now reads this policy for
-appointment status changes as described below.
-Repair, estimate, and invoice policy remains descriptive; their current
+appointment status changes, and Step 4A adds repair status operations as
+described below. Estimate and invoice policy remains descriptive; their current
 procedure/trigger rules are unchanged.
 
 `WorkflowState` reuses the entity's `IndicatorValue` status catalog and records
@@ -168,7 +168,7 @@ financial documents have `LocksFinancialContent=1`, and all existing transitions
 have `RequiresReason=0`. W2 will also lock Approved/Rejected/Expired estimates and
 validate their totals before approval. W4 will replace the reason-free manager
 status-completion route with a dedicated reasoned override. Do not treat this
-metadata and appointment increment as enforcement of either requirement.
+workflow metadata increments as enforcement of either requirement.
 
 Acceptance checkpoints for subsequent increments:
 
@@ -199,7 +199,7 @@ parent locks, editable decided estimates, and the reason-free manager override.
 The last two tests intentionally assert current behavior and must be replaced
 when W2/W4 enforcement lands. `test_workflow_metadata.py` checks the independently
 specified metadata matrix, constraint failures, restricted access, and that
-repair, estimate, and invoice metadata edits still do not change runtime behavior.
+estimate and invoice metadata edits still do not change runtime behavior.
 
 Baseline evidence: all 49 tests in `test_procedure_operations.py` passed against
 an isolated, unmodified snapshot of commit `15ecddd` on 2026-11-29, using Python
@@ -222,10 +222,12 @@ The helper is `SQL SECURITY DEFINER`, `READS SQL DATA`, and has no application
 EXECUTE grant, procedure-catalog entry, or role entitlement. It derives the
 operation and person from the current connection/session's `OperationContext`,
 then verifies the person and their entitlement to the public operation with
-`sp_ResolveActor`. It accepts only ServiceAppointment under the protected
-`sp_SetServiceAppointmentStatus` operation. It takes no caller-selected role,
+`sp_ResolveActor`. Step 3 initially accepted only ServiceAppointment under the
+protected `sp_SetServiceAppointmentStatus` operation; Step 4A adds the two repair
+operations listed below. It takes no caller-selected role,
 actor, or procedure and performs no business UPDATE, context mutation, transaction
-start, commit, or rollback. Repair, estimate, and invoice callers are refused.
+start, commit, or rollback. Estimate, invoice, and mismatched entity/operation
+callers are refused.
 
 It validates both states against `WorkflowState`, rejects terminal sources,
 requires the exact operation's `WorkflowTransition`, and checks the verified
@@ -271,6 +273,78 @@ metadata tests, the complete 225-test Python suite, and all 52 fresh-build SQL
 assertions. The suite used only private disposable MySQL servers. This records
 local verification, not a hosted CI run.
 
+### Step 4A: metadata-driven repair transitions
+
+`sp_SetRepairStatus` and `sp_CompleteRepair` keep their existing public signatures,
+native grants, verified person/service identity, context lifetime, row-lock order,
+transaction ownership, result IDs, and failure handlers. The internal validator
+now accepts exactly three protected entity/operation pairs:
+
+| Entity | Protected operation | Boundary |
+| --- | --- | --- |
+| ServiceAppointment | `sp_SetServiceAppointmentStatus` | Step 3 behavior remains unchanged |
+| Repair | `sp_SetRepairStatus` | Assigned technician or authorized manager; normal completion is excluded for technicians |
+| Repair | `sp_CompleteRepair` | In Progress → Completed only; existing parent, technician, parts, and stock checks remain mandatory |
+
+The status setter reads the current status under its existing repair-row lock,
+checks technician ownership even for no-ops, then validates the state/edge/role
+metadata before UPDATE. Normal completion retains its existing state, parent,
+assignment, and recording-role checks, then validates its own completion edge
+before any parts usage or inventory writes. It cannot fall back to the manager's
+status-setter edge. The final repair UPDATE revalidates the same policy through
+the repair status trigger, within the same transaction.
+
+The repair trigger's hard-coded transition list is replaced by the shared metadata
+validator. With the seeded policy, the same transitions are permitted/refused.
+Setup administration can explicitly add noncompletion edges and transition roles;
+those changes now control repair transitions without editing procedure bodies.
+Critical domain protections remain independent of editable policy:
+
+- Inserted repairs start Open and cannot be added to a closed appointment.
+- Repair identity, appointment binding, terminal immutability, and technician
+  ownership remain protected by existing triggers. Completed/Cancelled repairs
+  cannot be reopened even if an administrator clears the terminal flag.
+- Completion provenance still requires the normal completion context or the
+  existing manager route, verifies assigned-technician attribution, and supplies
+  the real database completion clock. The status trigger separately requires an
+  In Progress source for completion, even if policy adds Open → Completed.
+- A technician's status-setter completion request retains
+  `VSM_COMPLETION_ENTRY_REQUIRED`, including from Open/Cancelled or after an
+  overbroad transition-role grant. This check precedes metadata edge lookup.
+- `sp_CompleteRepair` alone performs normal parts validation, duplicate aggregation,
+  inventory availability checks, captured price/cost usage, and stock deductions.
+  Its existing non-In-Progress/repeated-completion error remains
+  `VSM_RELATED_STATE_CONFLICT`; the generic setter retains its existing terminal,
+  invalid-transition, indicator, and ownership identifiers.
+
+Authorized Open/In Progress no-ops still require verified identity, the public
+procedure entitlement, valid state metadata, and technician ownership; they need
+no self-edge or transition-role permission and create no new success audit or
+history event. Normal completion is never a no-op. Repair interfaces have no
+reason parameter: the seeded `RequiresReason=0` is unchanged; setting it to 1
+fails closed with `VSM_REQUIRED_FIELD`. No reasoned override API is introduced.
+
+The manager's existing inventory-free status-completion route remains a distinct,
+manager-only metadata operation with its existing audit/history attribution and
+no fabricated parts usage. It still requires no reason: replacing it is W4 work.
+No estimate/invoice migration, W2 financial freeze, W3 lock-order change, broader
+trigger refactor, or Step 4B work is included. Policy edits still have no mirrored
+history, and public transaction owners still require clean caller connections.
+
+`test_repair_workflow.py` adds focused policy revocation, operation separation,
+state/terminal/no-op, completion-entry, direct-DML, trigger revalidation, and
+concurrent status/completion checks. Existing procedure, acceptance, identity, and
+temporal tests are reused for baseline valid/invalid edges, role/assignment gates,
+normal completion, captured parts values, inventory shortages, delegated actors,
+and late rollback. The existing caller-transaction probe now covers both repair
+operations as well as appointment validation.
+
+Step 4A local verification on 2026-11-29 passed all 11 repair policy tests, all 15
+appointment tests, and the complete 236-test Python suite. The focused runs also
+reused existing repair/inventory/identity/rollback coverage and six metadata tests.
+All 52 installation SQL assertions passed. Verification used private disposable
+MySQL servers; no hosted CI run or persistent database deployment is implied.
+
 Fresh builds verify all 280 object definitions, developer definers, and 55 initial
 application entitlements. Read-only validation compares current definitions and
 preserves administrator-managed live policy. SQL and JSON expectations are reviewed
@@ -283,7 +357,7 @@ python3 -B -m unittest discover -s tests -p test_procedure_operations.py -v
 ```
 
 Triggers still contain business/lifecycle validation. Thinner triggers, a generic
-workflow migration for repairs/estimates/invoices, GUI/action discovery, caller-transaction detection, durable
+workflow migration for estimates/invoices, GUI/action discovery, caller-transaction detection, durable
 rejection-audit redesign, new deletion/reversal rights, and administrative business
 APIs are separate work. Approved estimates remain editable until Finalized;
 finalized invoices cannot currently be voided. No extra direct grants should be

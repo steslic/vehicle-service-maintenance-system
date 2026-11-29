@@ -213,16 +213,19 @@ class AppointmentWorkflowTests(RegisteredActorMixin, CurrentBuildTestCase):
         self.value('CREATE TABLE WorkflowTransactionProbe(ID INT PRIMARY KEY);')
         self.sql(f"""USE `{self.database}`;
 DELIMITER //
-CREATE PROCEDURE test_WorkflowTransactionOwner(IN p_Entity VARCHAR(30), IN p_Target VARCHAR(20))
+CREATE PROCEDURE test_WorkflowTransactionOwner(IN p_Entity VARCHAR(30), IN p_Source VARCHAR(20),
+                                             IN p_Target VARCHAR(20), IN p_Operation VARCHAR(64))
 SQL SECURITY DEFINER
 BEGIN
     DECLARE v_Error INT DEFAULT 0;
+    DECLARE v_Actor INT;
+    SELECT UserID INTO v_Actor FROM UserAccount WHERE BINARY Username=BINARY SUBSTRING_INDEX(USER(),'@',1);
     START TRANSACTION;
     INSERT INTO WorkflowTransactionProbe VALUES(1);
-    INSERT INTO OperationContext VALUES(CONNECTION_ID(),USER(),2,'sp_SetServiceAppointmentStatus',UUID());
+    INSERT INTO OperationContext VALUES(CONNECTION_ID(),USER(),v_Actor,p_Operation,UUID());
     BEGIN
         DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 v_Error=MYSQL_ERRNO;
-        CALL sp_ValidateWorkflowTransition(p_Entity,'Scheduled',p_Target,NULL);
+        CALL sp_ValidateWorkflowTransition(p_Entity,p_Source,p_Target,NULL);
     END;
     SELECT JSON_ARRAY(v_Error,(SELECT COUNT(*) FROM WorkflowTransactionProbe),
                       (SELECT COUNT(*) FROM OperationContext));
@@ -232,11 +235,23 @@ BEGIN
 END //
 DELIMITER ;
 """)
-        self.admin_sql(f"GRANT EXECUTE ON PROCEDURE `{self.database}`.test_WorkflowTransactionOwner TO 'sa_amy'@'localhost';")
-        for entity, target, error in [('ServiceAppointment', 'Checked In', 0),
-                                      ('ServiceAppointment', 'Completed', 54002), ('Repair', 'Checked In', 52006)]:
-            with self.subTest(entity=entity, target=target):
-                rows = self.actor('sa_amy', f"CALL test_WorkflowTransactionOwner('{entity}','{target}');").splitlines()
+        for user in ('sa_amy', 'tech_ben'):
+            self.admin_sql(f"GRANT EXECUTE ON PROCEDURE `{self.database}`.test_WorkflowTransactionOwner TO '{user}'@'localhost';")
+        cases = [
+            ('sa_amy', 'ServiceAppointment', 'Scheduled', 'Checked In', 'sp_SetServiceAppointmentStatus', 0),
+            ('sa_amy', 'ServiceAppointment', 'Scheduled', 'Completed', 'sp_SetServiceAppointmentStatus', 54002),
+            ('sa_amy', 'Repair', 'Open', 'In Progress', 'sp_SetServiceAppointmentStatus', 52006),
+            ('tech_ben', 'Repair', 'Open', 'In Progress', 'sp_SetRepairStatus', 0),
+            ('tech_ben', 'Repair', 'Open', 'Open', 'sp_SetRepairStatus', 0),
+            ('tech_ben', 'Repair', 'In Progress', 'Open', 'sp_SetRepairStatus', 54002),
+            ('tech_ben', 'Repair', 'In Progress', 'Completed', 'sp_SetRepairStatus', 52010),
+            ('tech_ben', 'Repair', 'In Progress', 'Completed', 'sp_CompleteRepair', 0),
+            ('tech_ben', 'Repair', 'Completed', 'Completed', 'sp_CompleteRepair', 54005),
+            ('tech_ben', 'RepairEstimate', 'Draft', 'Pending Approval', 'sp_CompleteRepair', 52006),
+        ]
+        for user, entity, source, target, operation, error in cases:
+            with self.subTest(entity=entity, source=source, target=target, operation=operation):
+                rows = self.actor(user, f"CALL test_WorkflowTransactionOwner('{entity}','{source}','{target}','{operation}');").splitlines()
                 self.assertEqual([json.loads(row) for row in rows], [[error, 1, 1], [0, 0]])
 
     def test_public_operation_still_waits_for_its_appointment_row_lock(self):

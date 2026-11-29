@@ -123,14 +123,14 @@ class WorkflowMetadataTests(RegisteredActorMixin, CurrentBuildTestCase):
                         self.actor(user, statement + ';', error='ERROR 1142')
         self.assertEqual(self.application_snapshot(), before)
 
-    def test_unmigrated_repair_estimate_and_invoice_metadata_remains_descriptive(self):
-        self.value("DELETE FROM WorkflowTransitionRole WHERE EntityType IN ('Repair','RepairEstimate','Invoice'); "
-                   "DELETE FROM WorkflowTransition WHERE EntityType IN ('Repair','RepairEstimate','Invoice');")
+    def test_unmigrated_estimate_and_invoice_metadata_remains_descriptive(self):
+        self.value("DELETE FROM WorkflowTransitionRole WHERE EntityType IN ('RepairEstimate','Invoice'); "
+                   "DELETE FROM WorkflowTransition WHERE EntityType IN ('RepairEstimate','Invoice');")
         appointment = self.book(150)
         self.invoke('sp_SetServiceAppointmentStatus', appointment, 'Checked In', None)
         self.invoke('sp_SetServiceAppointmentStatus', appointment, 'In Progress', None)
         repair = int(self.invoke('sp_CreateRepair', appointment, self.value('SELECT UTC_TIMESTAMP();'),
-                                 'Diagnostic', 'Unmigrated repair', 1))
+                                 'Diagnostic', 'Supporting repair', 1))
         self.invoke('sp_SetRepairStatus', repair, 'In Progress', user='tech_ben')
         estimate = int(self.invoke('sp_CreateRepairEstimate', appointment, self.value('SELECT UTC_DATE();'), 0))
         self.invoke('sp_SubmitRepairEstimate', estimate)

@@ -1462,10 +1462,10 @@ BEGIN
     END IF;
 
     IF NOT (OLD.Status <=> NEW.Status) THEN
-        IF NOT (
-            (OLD.Status = 'Open'        AND NEW.Status IN ('In Progress', 'Cancelled')) OR
-            (OLD.Status = 'In Progress' AND NEW.Status IN ('Completed', 'Cancelled'))
-        ) THEN
+        CALL sp_ValidateWorkflowTransition('Repair', OLD.Status, NEW.Status, NULL);
+        -- Completion has a domain prerequisite independent of editable policy.
+        -- Keep it even if an administrator adds an Open -> Completed edge.
+        IF NEW.Status = 'Completed' AND OLD.Status <> 'In Progress' THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Invalid repair status transition';
         END IF;
 

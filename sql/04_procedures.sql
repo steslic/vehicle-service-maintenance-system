@@ -290,6 +290,9 @@ validate_transition: BEGIN
     DECLARE v_ProcedureName VARCHAR(64) DEFAULT NULL;
     DECLARE v_ContextID CHAR(36) DEFAULT NULL;
     DECLARE v_RoleType VARCHAR(30);
+    DECLARE v_StatusIndicator VARCHAR(64);
+    DECLARE v_InvalidTransition VARCHAR(128);
+    DECLARE v_TerminalState VARCHAR(128);
     DECLARE v_IsTerminal TINYINT DEFAULT NULL;
     DECLARE v_RequiresReason TINYINT DEFAULT NULL;
 
@@ -298,29 +301,52 @@ validate_transition: BEGIN
     FROM OperationContext
     WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER();
 
-    -- Only the appointment status operation is migrated in Step 3. Neither
-    -- entity names, roles, actor IDs, nor operation names supplied by a caller
-    -- can select a different privileged operation.
-    IF p_EntityType IS NULL OR p_EntityType <> 'ServiceAppointment'
-       OR v_ContextUserID IS NULL OR v_ContextID IS NULL
-       OR v_ProcedureName IS NULL OR v_ProcedureName <> 'sp_SetServiceAppointmentStatus' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Workflow validation requires the protected appointment status operation';
+    -- Only the migrated entity/operation pairs are accepted. Authority comes
+    -- from protected context, never caller-selected roles or operation names.
+    IF p_EntityType IS NULL OR v_ContextUserID IS NULL OR v_ContextID IS NULL
+       OR v_ProcedureName IS NULL OR NOT (
+           (p_EntityType = 'ServiceAppointment' AND v_ProcedureName = 'sp_SetServiceAppointmentStatus')
+           OR (p_EntityType = 'Repair' AND v_ProcedureName IN ('sp_SetRepairStatus', 'sp_CompleteRepair'))
+       ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Workflow validation requires a protected operation for this entity';
     END IF;
     CALL sp_ResolveActor(v_ContextUserID, v_ProcedureName, v_ActorUserID);
     SELECT RoleType INTO v_RoleType FROM UserAccount WHERE UserID = v_ActorUserID;
 
-    -- Retain the indicator error for NULL/unknown target values, including
-    -- requests against an already-terminal appointment.
-    CALL sp_ValidateIndicator('appointment_status', p_ToStatus);
+    IF p_EntityType = 'Repair' THEN
+        SET v_StatusIndicator = 'repair_status',
+            v_InvalidTransition = 'Invalid repair status transition',
+            v_TerminalState = 'Completed or cancelled repairs cannot be modified';
+        -- Preserve the completion entry-point error before edge/role checks,
+        -- even if setup policy accidentally grants a technician this edge.
+        IF v_ProcedureName = 'sp_SetRepairStatus' AND p_ToStatus = 'Completed'
+           AND NOT (p_FromStatus <=> p_ToStatus) AND v_RoleType <> 'Manager' THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52010, MESSAGE_TEXT = 'Repair completion requires its procedure or a Manager';
+        END IF;
+        -- Normal completion is never a generic status setter or a no-op.
+        IF v_ProcedureName = 'sp_CompleteRepair'
+           AND (p_FromStatus IS NULL OR p_FromStatus <> 'In Progress'
+                OR p_ToStatus IS NULL OR p_ToStatus <> 'Completed') THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Repair must be In Progress to be completed';
+        END IF;
+    ELSE
+        SET v_StatusIndicator = 'appointment_status',
+            v_InvalidTransition = 'Invalid appointment status transition',
+            v_TerminalState = 'Completed, cancelled, or no-show appointments cannot be modified';
+    END IF;
+
+    -- Retain the indicator error for NULL/unknown status-setter targets,
+    -- including requests against an already-terminal record.
+    CALL sp_ValidateIndicator(v_StatusIndicator, p_ToStatus);
     SELECT MAX(IsTerminal) INTO v_IsTerminal FROM WorkflowState
     WHERE EntityType = p_EntityType AND Status = p_FromStatus;
     IF v_IsTerminal IS NULL OR NOT EXISTS (
         SELECT 1 FROM WorkflowState WHERE EntityType = p_EntityType AND Status = p_ToStatus
     ) THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Invalid appointment status transition';
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
     END IF;
     IF v_IsTerminal = 1 THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Completed, cancelled, or no-show appointments cannot be modified';
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = v_TerminalState;
     END IF;
 
     -- An authorized nonterminal no-op has no edge and needs no edge permission.
@@ -331,7 +357,7 @@ validate_transition: BEGIN
     WHERE EntityType = p_EntityType AND FromStatus = p_FromStatus
       AND ToStatus = p_ToStatus AND ProcedureName = v_ProcedureName;
     IF v_RequiresReason IS NULL THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Invalid appointment status transition';
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM WorkflowTransitionRole
@@ -702,6 +728,10 @@ BEGIN
     IF v_Count = 0 THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Recording user is not authorized to complete this repair';
     END IF;
+
+    -- Validate the normal-completion edge before inventory/usage writes. The
+    -- repair trigger revalidates the same operation on the final status UPDATE.
+    CALL sp_ValidateWorkflowTransition('Repair', v_RepairStatus, 'Completed', NULL);
 
     -- Audit triggers read these variables
     SET @app_user_id = p_RecordedByUserID;
@@ -2083,6 +2113,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2134,7 +2165,8 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_SetRepairStatus', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT RepairID INTO v_RecordID FROM Repair WHERE RepairID = p_RepairID FOR UPDATE;
+    SELECT RepairID, Status INTO v_RecordID, v_CurrentStatus
+    FROM Repair WHERE RepairID = p_RepairID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
@@ -2144,6 +2176,7 @@ BEGIN
                        WHERE r.RepairID = p_RepairID AND u.UserID = v_ActorUserID) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Technicians may only update their own assigned repairs';
     END IF;
+    CALL sp_ValidateWorkflowTransition('Repair', v_CurrentStatus, p_Status, NULL);
     UPDATE Repair SET Status = p_Status
     WHERE RepairID = p_RepairID;
 
