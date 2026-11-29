@@ -1,20 +1,21 @@
 # Standardized database errors
 
-Current revision 007 preserves the v006 contract and adds `VSM_RECORD_NOT_FOUND` (53007/45000, not_found) for typed operation targets. The two original business procedures are unchanged; 29 new procedure-only interfaces use the same classifiers and protected diagnostic propagation. See [interfaces, transaction boundaries, and limitations](procedure-operations.md).
+Clients use MySQL error numbers and SQLSTATE, not human-readable message matching.
+The 38 stable application identifiers and meaningful native exceptions are defined
+by [04_procedures.sql](../sql/04_procedures.sql) and
+[05_triggers_roles.sql](../sql/05_triggers_roles.sql). Current business interfaces
+are listed in [the procedure catalog](procedure-operations.md).
 
-The current error-handling definitions are in the consolidated SQL files [04_procedures.sql](../sql/04_procedures.sql) and [05_triggers_roles.sql](../sql/05_triggers_roles.sql). Clients use MySQL error numbers and SQLSTATE, not human-readable message matching. All previously valid workflows and public procedure parameters remain supported. Meaningful native MySQL errors are propagated unchanged.
+## Current sources and installation
 
-## Current definitions and installation paths
-
-| Current source | Error-handling responsibility |
-| --- | --- |
-| [sql/04_procedures.sql](../sql/04_procedures.sql) | `fn_ApplicationErrorID`, `fn_ErrorClass`, `fn_ErrorCallerAction`, public-procedure exception handlers, `sp_RecordRejectedDiagnostic`, the compatibility writer `sp_RecordRejectedAttempt`, and audit-reader cleanup |
-| [sql/05_triggers_roles.sql](../sql/05_triggers_roles.sql) | Validation, authorization, provenance, and temporal-history protections that raise stable `MYSQL_ERRNO` values using `SIGNAL` |
-| [sql/01_schema.sql](../sql/01_schema.sql) | The final `AuditLog` definition, including nullable diagnostic columns |
-
-Fresh installations use consolidated files 01–08 through `scripts/build.py` and `sql/build.sql`. They install and verify the version-006 baseline directly; migrations 001–006 are historical upgrade/compatibility resources and are not read or executed on the normal fresh path. Covered versions have status `covered`, NULL `applied_at`, and explicit baseline provenance. Per-object last-change versions are preserved. Any later pending migrations run after this baseline. See [SQL consolidation](sql-consolidation.md) for the phased build order and verification contract.
-
-Existing databases use `--migrate` to verify recorded history and apply only pending historical/later migrations. Migration [006_standardized_error_handling.sql](../sql/migrations/006_standardized_error_handling.sql) remains the immutable upgrade from version 005 to this error contract. Frozen files under `sql/legacy/v001/` support historical build reproduction; `--build-profile legacy` selects that path explicitly.
+File 04 contains classifiers, public handlers, protected diagnostic writers,
+`sp_TryRecordRejectedDiagnostic`, the compatibility writer
+`sp_RecordRejectedAttempt`, and audit-reader cleanup. File 05 raises stable
+MYSQL_ERRNO values from validation, authorization, provenance, and history guards.
+File 01 owns the audit columns. [Fresh installation](../README.md#fresh-installation)
+loads these current definitions once and runs all 45 SQL assertions.
+[Read-only validation](../README.md#read-only-schema-validation) does not run
+error-producing business tests or rewrite application data.
 
 ## Classification and caller actions
 
@@ -73,7 +74,7 @@ Fatal application errors use SQLSTATE `45000` with an explicit `MYSQL_ERRNO`. Nu
 | 53004 | `VSM_PART_NOT_FOUND` | not_found |
 | 53005 | `VSM_CUSTOMER_NOT_FOUND` | not_found |
 | 53006 | `VSM_USER_NOT_FOUND` | not_found |
-| 53007 | `VSM_RECORD_NOT_FOUND` (revision 007) | not_found |
+| 53007 | `VSM_RECORD_NOT_FOUND` | not_found |
 | 54001 | `VSM_SCHEDULE_CONFLICT` | conflict |
 | 54002 | `VSM_INVALID_TRANSITION` | conflict |
 | 54003 | `VSM_FINAL_STATE_IMMUTABLE` | conflict |
@@ -86,7 +87,7 @@ Fatal application errors use SQLSTATE `45000` with an explicit `MYSQL_ERRNO`. Nu
 | 59002 | `VSM_PARENT_INCONSISTENT` | critical |
 | 59003 | `VSM_PRINCIPAL_INCONSISTENT` | critical |
 
-`VSM_NOTICE` reserves a consistent nonfatal protocol using SQLSTATE `01000`. Neither the original migration nor consolidation introduces a new business warning or changed success behavior; a test-only procedure demonstrates a continuing warning handler. Future nonfatal notices must use a warning SQLSTATE and be treated as warnings by the client.
+`VSM_NOTICE` reserves a consistent nonfatal protocol using SQLSTATE `01000`. The current interfaces introduce no automatic business warning; a test-only procedure demonstrates a continuing warning handler. Future nonfatal notices must use a warning SQLSTATE and be treated as warnings by the client.
 
 Native classifications include:
 
@@ -103,7 +104,7 @@ Explicit warning severity takes precedence. Some native conditions, such as 1292
 
 ## Rejection diagnostics and propagation
 
-The consolidated `AuditLog` definition in [sql/01_schema.sql](../sql/01_schema.sql) includes six nullable diagnostic columns. Historical migration 006 adds these columns when upgrading a version-005 database:
+The current `AuditLog` in [01_schema.sql](../sql/01_schema.sql) includes six nullable diagnostic columns:
 
 | Column | Type | Meaning |
 | --- | --- | --- |
@@ -114,7 +115,7 @@ The consolidated `AuditLog` definition in [sql/01_schema.sql](../sql/01_schema.s
 | `ErrorMessage` | TEXT | Original MESSAGE_TEXT, without a generic replacement. |
 | `TransactionOutcome` | VARCHAR(16) | `rolled_back`, `not_started`, or `unknown` as observed by the public handler. |
 
-On that upgrade, existing rows retain NULL in every new column. Fresh installations preserve the fictional imported audit records' unknown diagnostics rather than inventing them. Historical diagnostic values are never inferred from old message strings. Existing AuditLog JSON, temporal histories, event records, and person/session attribution remain intact.
+Fresh installations preserve the fictional fixture audit records' unknown diagnostics rather than inventing them. Historical diagnostic values are never inferred from old message strings. Existing AuditLog JSON, temporal histories, event records, and person/session attribution remain intact.
 
 In [sql/04_procedures.sql](../sql/04_procedures.sql), `sp_CreateServiceAppointment` and `sp_CompleteRepair` capture stacked diagnostics before rollback or cleanup, then pass them to the internal `sp_RecordRejectedDiagnostic`. That writer retains the existing verified attribution checks and rejection payload, separately recording USER() and the verified person. The original seven-argument `sp_RecordRejectedAttempt` remains in the same file for compatibility; it does not invent diagnostic fields.
 
@@ -168,64 +169,47 @@ CALL sp_CompleteRepair(999999, 1, NULL, NULL);
 
 The caller refreshes the record selection rather than repeating the same request. A missing requested part has its own 53004 code; an existing inactive part remains a business-state conflict. Successful business responses and procedure parameters retain their existing format.
 
-## Migration and account safety
+## Installation and account safety
 
-Use the existing `scripts/build.py` entry point and `sql/build.sql` manifest. Follow [first-time setup](../README.md#build-from-the-repository) for the intended socket and schema authorization. Examples below assume those variables identify an isolated disposable server:
+Missing inputs, wrong hashes, invalid phases/environment/credentials/authority,
+and fixture-principal collisions fail before database reset. SQL errors stop the
+client; partial DDL remains for inspection because DDL can commit. Repeating a
+normal build refuses the existing database. Only explicit `--dev-reset` on a
+`vsm_dev_*` name permits deletion after preflight. See [failure handling](../README.md#existing-databases-failures-and-explicit-reset).
+
+Separate developer/admin connections preserve privilege boundaries. Application
+roles cannot execute internal writers or mutate audit/history/context tables.
+No root fallback, grant repair, or implicit replay occurs.
+
+## Extending and testing the contract
+
+Allocate new wire numbers explicitly and retain existing meanings. Update reviewed
+current SQL, the current schema contract, protocol expectations under `tests/`, and
+meaningful positive/negative tests together. Human message edits must not reclassify
+errors. Do not generate expected fingerprints from the database being checked.
 
 ```bash
-# Fresh database from consolidated 01–08; does not execute migrations 001–006.
-# Existing schemas are refused without an explicit allowed development reset.
-python3 scripts/build.py --mysql /usr/local/mysql/bin/mysql \
-    --socket "$DEV_SOCKET" --database "$VSM_DATABASE" \
-    -u vsm_developer -p --admin-user vsm_admin --admin-password
-
-# Existing verified version-005 database: stop writes and retain backups first.
-python3 scripts/build.py --mysql /usr/local/mysql/bin/mysql \
-    --socket "$DEV_SOCKET" --database "$VSM_DATABASE" --migrate \
-    -u vsm_developer -p --admin-user vsm_admin --admin-password
+python3 -B -m unittest discover -s tests -p test_error_handling.py -v
+python3 -B -m unittest discover -s tests -v
 ```
 
-**Fresh consolidated installations.** All schema/fixture/assertion work, including the procedures in file 04 and triggers in file 05, runs as the schema-scoped `vsm_developer`. Objects are created once with their final definitions and developer definer; no historical DROP/recreation or routine-grant-restoration helper runs. `schema_object_versions` records the classifiers, writers, procedures, triggers, and AuditLog with their reference last-change versions, rather than marking every object as version 6.
-
-Native role/account provisioning remains optional. With `--with-demo-accounts`, the separate `vsm_admin` connection executes file 08 to create the demo principals and their complete grants. Without that option, existing standard roles with a table grant on the exact target schema receive indicator-reader EXECUTE; a manager with a table grant on the target's AuditLog also receives SELECT on `vw_AuditTrail` and EXECUTE on `sp_ListAuditTrail`. These conditional grants create no principals, broaden no internal diagnostic-function access, and do not change trigger definers. Admin authentication occurs before creation/reset when needed; with no demo provisioning or qualifying roles, no admin connection is opened. See [account details](build-accounts.md#optional-demo-provisioning-and-existing-role-grants) for the exact qualification rules.
-
-**Historical upgrades.** Migrations 001–006 and their checksums remain unchanged. Migration 006 alters only AuditLog's shape and object definitions; it does not update or delete preexisting data or rebuild temporal snapshots. It recreates six procedures and 133 triggers while preserving signatures, security type, native grants, and relative trigger ACTION_ORDER. The procedures are `sp_ListIndicatorValues`, `sp_ValidateIndicator`, `sp_ResolveActor`, `sp_CreateServiceAppointment`, `sp_CompleteRepair`, and `sp_ListAuditTrail`. The internal temporal writer remains unchanged; its protection triggers receive stable numbers. Changed objects advance to version 6; unchanged objects retain their prior versions.
-
-That migration SQL runs as developer. During the six-procedure grant-restoration call only, the separate admin grants temporary routine-scoped EXECUTE/ALTER ROUTINE grant authority to the developer, then restores prior rights. This historical exception adds no permanent developer privileges or global/schema GRANT OPTION and does not connect as root. It does not apply to consolidated fresh installations. See [historical migration exceptions](build-accounts.md#immutable-migration-exceptions).
-
-Keep `sql/migrations/baseline.json` and `sql/09_schema_migrations.sql` unchanged as well: migration 001 binds their digests. Existing-database verification continues to reject changed applied checksums, incomplete histories, and deployed-object drift. `--migrate` never reloads sample data or executes installation SQL assertions or workflow tests.
-
-For historical upgrades, stop application writes and retain a verified pre-upgrade database backup **and native routine-grant inventory**. DDL implicitly commits. A killed connection can lose the temporary native-grant snapshot after DROP PROCEDURE removed those grants; restoring the database alone is insufficient unless original grants are restored too. A failed/interrupted migration is recorded as `failed`/`applying` and blocks replay. Inspect actual DDL and temporary authority, restore the verified database and native grants, then rerun. Never clear failure history, edit applied checksums, or force a partial migration to look successful. A failed consolidated fresh installation likewise retains incomplete baseline metadata; assertions, grants, and fingerprint verification must succeed before coverage is finalized.
-
-## Extending the contract
-
-`scripts/error_contract.py` preserves the original 37 identifiers for historical migration generation; `scripts/operation_contract.py` declares the additional current-revision identifier. Runtime SQL classifies all 38. Its legacy message map is used only by the offline generator to locate frozen version-005 SIGNAL sites. Neither database runtime classification nor caller decisions match message text. There is no mutable persistent classification catalog, so no new reference table or temporal history is needed for this protocol metadata. Migration checksums, source control, and database object versions track changes.
-
-For future procedures/triggers:
-
-- Reuse a stable identifier for an existing invariant; allocate a new unused number for a distinct invariant. Never renumber or recycle a published code.
-- Use `SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = <stable number>, MESSAGE_TEXT = <explanation>` for a fatal business error. Use a warning SQLSTATE for an intentional nonfatal notice.
-- Retain meaningful native numbers and states. Capture stacked diagnostics before cleanup and propagate with bare `RESIGNAL` rather than replacing a native error with a generic one.
-- Add any new classifier cases, grant restoration, and regression coverage through a new numbered migration. Verify that fresh installations and upgraded databases reach the same schema and error behavior. Define transaction ownership and audit durability explicitly before adopting a new rejection handler.
-- Do not regenerate an applied migration. `scripts/generate_standardized_errors.py` reads frozen legacy/migration inputs to reproduce migration 006 for review. Fresh builds use the checked-in consolidated definitions; historical upgrades use the checked-in migration. Neither path runs the generator.
-
-## Regression coverage
-
-The original 125 regressions are preserved on the immutable v006 fixture. The 45 current tests in `tests/test_procedure_operations.py` verify revision-007 interfaces, native denial, actor/delegation boundaries, rollback, native diagnostics, logger failure, and installation provenance. The refactor checks additionally cover partial audit-transaction rollback on a reused connection, an unavailable private helper, exact pre-transaction diagnostics, invoice-line rejection payloads and parent locks, a real deadlock through a current wrapper, and private-helper drift. Passing historical tests alone does not validate the new permission model.
-
-Run `python3 -B -m unittest discover -s tests -v`. The original 104 tests and 21 consolidation regressions use private disposable MySQL instances and generated credentials without prompts. The existing 84 build/account/reference/identity/temporal tests are preserved, with current-version application assertions changed to numeric codes. Historical acceptance SQL is preserved byte-for-byte under `sql/legacy/v001/`; migrations remain untouched. Fresh installs use current-schema assertions and the consolidated definitions. See [SQL consolidation](sql-consolidation.md).
-
-The 20 tests in `tests/test_error_handling.py` cover all seven classes and every allocated identifier; invalid input; forbidden actor/native access; missing records; scheduling and lifecycle conflicts; indicator/audit-query validation; temporal protections and missing-history consistency; independence from message text; native constraint preservation; secondary logger failure; failed-completion rollback; missing parts; real lock timeouts and two real deadlock scenarios; exact wire/audit diagnostics; bounded retry and unknown outcomes; successful warning continuation; upgrades preserving all 38 existing data/history/security tables (the two migration bookkeeping tables intentionally advance); and native grant/security/signature/trigger-order preservation. Existing migration tests verify checksum integrity, repeat execution, clean builds, failure states, and source/log provenance.
-
-The upgrade fixture creates pre-upgrade insert/update/delete history, including closed versions and events, and an existing rejection row. It compares every preexisting column of every table apart from the two migration bookkeeping tables before/after upgrading; binary history hashes are compared as hex. New diagnostic columns on legacy rows must remain NULL. The native grant fixture includes EXECUTE, ALTER ROUTINE, and existing recipient grant options, and verifies developer grant authority is removed.
-
-The consolidation tests independently compare all 246 tracked objects against `pre-consolidation-2026-11`, along with effective grants, developer-owned object definers, fixture/native JSON data, workflow results, and upgrade compatibility. They also cover conditional readers for existing qualified roles without demo provisioning and rejection of grants to unrelated same-named roles. The same error taxonomy and transaction limitations apply to both installation paths.
+Coverage checks all 38 identifiers, native constraint/permission errors, exact
+wire/audit diagnostics, lock timeout, deadlock, warning continuation, rollback,
+logging failures, and context cleanup under real restricted identities. Captured
+fixture diagnostics with unknown origins remain NULL.
 
 ## Remaining limitations and next work
 
-- Rejection durability is unchanged in scope. The two public business handlers attempt rejection logging, but native privilege failures, rejected direct SQL, disconnected clients, logger/storage failures, and other paths can lack a durable rejection row. Secondary failures preserve the original client error without inventing a successful audit write.
-- Public procedures still own their transaction. `START TRANSACTION` can commit an ambient caller transaction; failures before it begins can leave rejection writes inside that caller's transaction. `not_started` does not certify that transaction's outcome. Callers should invoke these procedures with no pending ambient transaction. Savepoint/ownership redesign is deferred.
-- Unknown outcomes require reconciliation; there is no general idempotency key or safe automatic retry of an uncertain non-idempotent operation. No live commit-network-loss experiment is used to claim certainty: regression tests verify the conservative decision contract, and real engine tests verify known rollback cases.
-- Trusted schema owners retain their existing DDL powers. Server-level administrative/security auditing and full rejection coverage require later work.
+Call transaction-owning procedures on clean connections with autocommit,
+`completion_type=0`, and no caller transaction. There is no caller-transaction
+detector; START TRANSACTION can commit ambient work. `not_started` is not proof
+about an ambient caller transaction. The read-only audit reader does not own or
+commit the caller's transaction.
 
-The next implementation step should establish an explicit transaction-ownership contract, then durable rejection-audit boundaries for every supported entry point using the diagnostic fields introduced here. Keep the existing identities and temporal provenance rules throughout that work.
+Rejection logging is best effort. Direct SQL/privilege failures outside handlers,
+connection loss, and logger/storage failures may have no durable rejection row.
+Unknown write outcomes require reconciliation; there is no general idempotency
+key or safe automatic retry for uncertain non-idempotent writes. Trusted schema
+owners retain DDL powers. Server-level security auditing and durable rejection
+boundaries remain separate work; none of these limits permits broad application
+grants or invented success/rollback evidence.

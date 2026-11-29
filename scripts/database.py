@@ -1,4 +1,4 @@
-"""Small shared helpers for the build and migration runner (standard library only)."""
+"""Shared helpers for database execution and validation (standard library only)."""
 
 from datetime import datetime, timezone
 import hashlib
@@ -16,6 +16,11 @@ BUILD_SQL_MODE = ("ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZER
 
 def checksum(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def literal(value):
+    # Environment preflight rejects NO_BACKSLASH_ESCAPES.
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "''") + "'"
 
 
 class RunLog:
@@ -111,7 +116,7 @@ def mysql_version(value, component):
         raise ValueError(f"{component} requires MySQL 8.0.18 or newer: {value}")
 
 
-def verify_environment(session, client_version, log):
+def verify_environment(session, client_version, log, *, read_only=False):
     mysql_version(client_version, "Client")
     identity = json.loads(session.run("SELECT JSON_ARRAY(USER(), CURRENT_USER());"))
     if identity[1].split("@", 1)[0] == "root":
@@ -141,13 +146,13 @@ def verify_environment(session, client_version, log):
         raise ValueError("Required settings: InnoDB and REPEATABLE-READ")
     if any(settings[name] != 1 for name in ("foreign_key_checks", "unique_checks", "autocommit")):
         raise ValueError("foreign_key_checks, unique_checks, and autocommit must be enabled")
-    if settings["read_only"] or settings["super_read_only"]:
-        raise ValueError("Builds and migrations require a writable server")
-    if settings["flush_at_commit"] != 1:
-        raise ValueError("Durable migration checkpoints require innodb_flush_log_at_trx_commit = 1")
+    if not read_only and (settings["read_only"] or settings["super_read_only"]):
+        raise ValueError("Fresh builds require a writable server")
+    if not read_only and settings["flush_at_commit"] != 1:
+        raise ValueError("Durable fresh builds require innodb_flush_log_at_trx_commit = 1")
     if settings["charset"] != "utf8mb4":
         raise ValueError("The connection must use utf8mb4")
-    if settings["binary_logging"] and not settings["trusted_function_creators"]:
+    if not read_only and settings["binary_logging"] and not settings["trusted_function_creators"]:
         raise ValueError("Non-root routine/trigger creation requires log_bin_trust_function_creators=ON "
                          "when binary logging is enabled; ask the server administrator (no privilege fallback)")
     # MySQL stores the creation-time SQL mode on routines and triggers. Pin it

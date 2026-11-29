@@ -1,4 +1,4 @@
-"""Machine-readable error contracts on isolated disposable MySQL servers."""
+"""Current procedure-only error contracts on isolated disposable MySQL servers."""
 
 import json
 import os
@@ -7,21 +7,13 @@ import subprocess
 import time
 
 import mysql_test_support as support
-import test_reference_identity as identity
-from error_contract import ERRORS
+from actor_test_support import ERRORS, RegisteredActorMixin
+from schema_validation import load_contract
 
 
-class ErrorHandlingTests(support.Version006TestCase):
-    actor = identity.ReferenceIdentityTests.actor
-    service = identity.ReferenceIdentityTests.service
-    book = identity.ReferenceIdentityTests.book
-    open_repair = identity.ReferenceIdentityTests.open_repair
-    remove_demo_accounts = identity.ReferenceIdentityTests.remove_demo_accounts
-
+class ErrorHandlingTests(RegisteredActorMixin, support.DisposableMySQLTestCase):
     def setUp(self):
         super().setUp()
-        self.addCleanup(self.remove_demo_accounts)
-        self.assert_success(self.build('--with-demo-accounts'))
         self.sql(f"""USE `{self.database}`;
 DELIMITER //
 CREATE PROCEDURE test_CaptureDiagnostic(IN p_SQL TEXT)
@@ -70,6 +62,7 @@ DELIMITER ;
                 f"TIMESTAMP(CURDATE() + INTERVAL 120 DAY, '08:00:00'), '{description}', {duration})")
 
     def test_every_application_identifier_is_unique_and_classified_without_message_text(self):
+        self.assertEqual(len(ERRORS), 38)
         self.assertEqual(len({code for code, _ in ERRORS.values()}), len(ERRORS))
         for identifier, (code, category) in ERRORS.items():
             with self.subTest(identifier=identifier):
@@ -90,7 +83,8 @@ DELIMITER ;
         for sql, identifier in ((self.appointment_sql(customer=99999), 'VSM_CUSTOMER_NOT_FOUND'),
                                 (self.appointment_sql(vehicle=99999), 'VSM_VEHICLE_NOT_FOUND'),
                                 (self.appointment_sql(tech=99999), 'VSM_TECHNICIAN_NOT_FOUND'),
-                                ('CALL sp_CompleteRepair(99999, 1, NULL, NULL)', 'VSM_REPAIR_NOT_FOUND')):
+                                ('CALL sp_CompleteRepair(99999, 1, NULL, NULL)', 'VSM_REPAIR_NOT_FOUND'),
+                                ("CALL sp_UpdateCustomer(99999,'Missing',NULL,NULL,NULL)", 'VSM_RECORD_NOT_FOUND')):
             with self.subTest(identifier=identifier):
                 self.assert_application(self.diagnostic(sql, 'tech_ben' if 'CompleteRepair' in sql else 'sa_amy'), identifier)
 
@@ -104,23 +98,26 @@ DELIMITER ;
     def test_scheduling_and_workflow_conflicts_use_conflict_identifiers(self):
         self.book()
         self.assert_application(self.diagnostic(self.appointment_sql()), 'VSM_SCHEDULE_CONFLICT')
-        self.assert_application(self.diagnostic("UPDATE Invoice SET TotalAmount = TotalAmount + 1 WHERE InvoiceID = 1"), 'VSM_FINAL_STATE_IMMUTABLE')
-        self.assert_application(self.diagnostic("UPDATE Invoice SET Status = 'Draft' WHERE InvoiceID = 1"), 'VSM_INVALID_TRANSITION')
+        self.assert_application(self.diagnostic("CALL sp_UpdateInvoice(1,UTC_DATE(),1,NULL)"), 'VSM_FINAL_STATE_IMMUTABLE')
+        # There is no public command to reset an invoice to Draft; retain the
+        # lower-level lifecycle defense under an accidental direct grant.
+        with self.temporary_grants('sa_amy', 'Invoice', 'UPDATE'):
+            self.assert_application(self.diagnostic("UPDATE Invoice SET Status = 'Draft' WHERE InvoiceID = 1"), 'VSM_INVALID_TRANSITION')
 
     def test_indicator_and_temporal_query_validation_have_stable_codes(self):
         self.assert_application(self.diagnostic("CALL sp_ListIndicatorValues('missing')"), 'VSM_UNKNOWN_INDICATOR')
-        self.assert_application(self.diagnostic("UPDATE Part SET ActiveStatus = 2 WHERE PartID = 1", 'mgr_mike'), 'VSM_INVALID_INDICATOR')
+        self.assert_application(self.diagnostic("CALL sp_UpdatePart(1,'Test part','Test part',1,2,1,2,NULL)", 'mgr_mike'), 'VSM_INVALID_INDICATOR')
         self.assert_application(self.diagnostic("CALL sp_ListAuditTrail(NULL, NULL, NULL, NULL, NULL, NULL, 201)", 'mgr_mike'), 'VSM_INVALID_AUDIT_QUERY')
 
     def test_temporal_history_protection_has_a_stable_forbidden_identifier(self):
-        self.admin_sql(f"GRANT SELECT, DELETE ON `{self.database}`.CustomerHistory TO 'sa_amy'@'localhost';")
-        self.assert_application(self.diagnostic('DELETE FROM CustomerHistory WHERE CustomerID = 1'), 'VSM_HISTORY_WRITE_DENIED')
+        with self.temporary_grants('sa_amy', 'CustomerHistory', 'SELECT', 'DELETE'):
+            self.assert_application(self.diagnostic('DELETE FROM CustomerHistory WHERE CustomerID = 1'), 'VSM_HISTORY_WRITE_DENIED')
 
     def test_missing_current_history_is_classified_as_critical_and_rolls_back(self):
         # Privileged DDL corruption only in this disposable test database.
         self.sql(f'TRUNCATE TABLE `{self.database}`.CustomerHistory;')
         before = self.value('SELECT Name FROM Customer WHERE CustomerID = 1;')
-        diagnostic = self.diagnostic("UPDATE Customer SET Name = 'Must roll back' WHERE CustomerID = 1")
+        diagnostic = self.diagnostic("CALL sp_UpdateCustomer(1,'Must roll back',NULL,NULL,NULL)")
         self.assert_application(diagnostic, 'VSM_HISTORY_INCONSISTENT')
         self.assertEqual(self.value('SELECT Name FROM Customer WHERE CustomerID = 1;'), before)
 
@@ -128,15 +125,26 @@ DELIMITER ;
         self.sql(f"USE `{self.database}`; DROP TRIGGER trg_Customer_Provenance_bi; "
                  "CREATE TRIGGER trg_Customer_Provenance_bi BEFORE INSERT ON Customer FOR EACH ROW "
                  "SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Localized or revised explanation';")
-        diagnostic = self.diagnostic("INSERT INTO Customer (Name) VALUES ('Anything')")
+        diagnostic = self.diagnostic("CALL sp_CreateCustomer('Anything',NULL,NULL,NULL)")
         self.assert_application(diagnostic, 'VSM_REQUIRED_FIELD')
         self.assertEqual(diagnostic['message'], 'Localized or revised explanation')
 
     def test_native_constraint_errors_are_not_replaced(self):
-        diagnostic = self.diagnostic("INSERT INTO Customer (CustomerID, Name) VALUES (1, 'Duplicate')")
+        with self.temporary_grants('sa_amy', 'Customer', 'INSERT'):
+            diagnostic = self.diagnostic("INSERT INTO Customer (CustomerID, Name) VALUES (1, 'Duplicate')")
         self.assertEqual((diagnostic['number'], diagnostic['state']), (1062, '23000'))
         self.assertIn('Duplicate', diagnostic['message'])
         self.assertEqual(self.value("SELECT fn_ApplicationErrorID(1062) IS NULL, fn_ErrorClass(1062, '23000', FALSE);"), '1\tconflict')
+        # Also propagate a real UNIQUE failure through a current public
+        # procedure's rollback/rejection handler, with normal native rights.
+        vin = self.value('SELECT VIN FROM Vehicle WHERE VehicleID=1;')
+        diagnostic = self.diagnostic(f"CALL sp_CreateVehicle(1,'{vin}','Make','Model',2026,NULL)")
+        self.assertEqual((diagnostic['number'], diagnostic['state']), (1062, '23000'))
+        audit = self.rejection()
+        for field in ('number', 'state', 'message'):
+            self.assertEqual(audit[field], diagnostic[field])
+        self.assertIsNone(audit['identifier'])
+        self.assertEqual((audit['class'], audit['outcome']), ('conflict', 'rolled_back'))
 
     def test_secondary_logger_failure_does_not_replace_original_exception(self):
         self.sql(f"USE `{self.database}`;\nDELIMITER //\nDROP PROCEDURE sp_RecordRejectedDiagnostic //\n"
@@ -151,13 +159,12 @@ DELIMITER ;
     def test_failed_completion_preserves_all_business_and_temporal_records(self):
         appointment = self.book()
         repair = self.open_repair(appointment)
-        self.actor('tech_ben', f"UPDATE vw_MyRepairs SET Status = 'In Progress' WHERE RepairID = {repair};")
-        before = self.snapshot()
+        self.invoke('sp_SetRepairStatus', repair, 'In Progress', user='tech_ben')
+        before = self.application_snapshot()
         history = self.value('SELECT COUNT(*) FROM TemporalEvent;')
         diagnostic = self.diagnostic(f"CALL sp_CompleteRepair({repair}, 1, NULL, '[{{\"partId\":1,\"qty\":999999}}]')", 'tech_ben')
         self.assert_application(diagnostic, 'VSM_INSUFFICIENT_STOCK')
-        after = self.snapshot()
-        self.assertEqual([row for row in before if row[0].lower() != 'auditlog'], [row for row in after if row[0].lower() != 'auditlog'])
+        self.assert_only_rejection_added(before)
         self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalEvent;'), history)
         self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')
         self.assertEqual(self.rejection()['outcome'], 'rolled_back')
@@ -165,7 +172,7 @@ DELIMITER ;
     def test_missing_part_is_not_found_rather_than_insufficient_stock(self):
         appointment = self.book()
         repair = self.open_repair(appointment)
-        self.actor('tech_ben', f"UPDATE vw_MyRepairs SET Status = 'In Progress' WHERE RepairID = {repair};")
+        self.invoke('sp_SetRepairStatus', repair, 'In Progress', user='tech_ben')
         self.assert_application(self.diagnostic(f"CALL sp_CompleteRepair({repair}, 1, NULL, '[{{\"partId\":99999,\"qty\":1}}]')", 'tech_ben'), 'VSM_PART_NOT_FOUND')
 
     def process(self, user='vsm_developer', password=None):
@@ -234,9 +241,9 @@ DELIMITER ;
         # The marker follows repair/appointment locks and precedes all part reads.
         appointment = self.book()
         repair = self.open_repair(appointment)
-        self.actor('tech_ben', f"UPDATE vw_MyRepairs SET Status = 'In Progress' WHERE RepairID = {repair};")
-        migration = (self.fixture / 'sql/04_procedures.sql').read_text()
-        procedure = re.search(r'CREATE PROCEDURE sp_CompleteRepair\([\s\S]*?\nEND //', migration)[0]
+        self.invoke('sp_SetRepairStatus', repair, 'In Progress', user='tech_ben')
+        source = (self.fixture / 'sql/04_procedures.sql').read_text()
+        procedure = re.search(r'CREATE PROCEDURE sp_CompleteRepair\([\s\S]*?\nEND //', source)[0]
         marker = '    -- Reject any non-array JSON, including {}'
         self.assertEqual(procedure.count(marker), 1)
         procedure = procedure.replace(marker, "    SELECT 'repair_locked';\n" + marker)
@@ -309,60 +316,71 @@ DELIMITER ;
         self.assertEqual(self.value("SELECT fn_ErrorCallerAction(55001, '01000', TRUE, 'completed', 1);"), 'accept_with_warning')
         self.assertEqual(self.value("SELECT fn_ErrorClass(1292, '22007', TRUE), fn_ErrorClass(1292, '22007', FALSE);"), 'warning\tvalidation')
 
-    def test_upgrade_preserves_every_existing_data_history_and_audit_value(self):
-        old = self.database + '_old'
-        self.addCleanup(lambda: self.sql(f'DROP DATABASE IF EXISTS `{old}`;'))
-        self.assert_success(self.build('--target-version', '5', database=old))
-        self.sql(f"USE `{old}`; INSERT INTO Customer (CustomerID, Name) VALUES (9990, 'Existing temporal record'); "
-                 "UPDATE Customer SET Phone = 'Existing version' WHERE CustomerID = 9990; "
-                 "DELETE FROM Customer WHERE CustomerID = 9990; "
-                 "CALL sp_RecordRejectedAttempt(NULL, 'sp_CreateServiceAppointment', 'ServiceAppointment', NULL, "
-                 "'Legacy rejection without structured diagnostics', JSON_OBJECT(), NULL);")
-        def snapshot():
-            rows = self.scalar("SELECT TABLE_NAME FROM information_schema.TABLES "
-                f"WHERE TABLE_SCHEMA = '{old}' AND TABLE_TYPE = 'BASE TABLE' "
-                "AND TABLE_NAME NOT IN ('schema_migrations', 'schema_object_versions') ORDER BY TABLE_NAME;")
-            result = []
-            for table in rows.splitlines():
-                columns = self.scalar("SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS "
-                    f"WHERE TABLE_SCHEMA = '{old}' AND TABLE_NAME = '{table}' AND COLUMN_NAME NOT IN "
-                    "('ApplicationErrorID', 'ErrorClass', 'ErrorSQLSTATE', 'ErrorNumber', 'ErrorMessage', 'TransactionOutcome') ORDER BY ORDINAL_POSITION;").splitlines()
-                # History key hashes contain arbitrary bytes; compare their hex
-                # representation without asking subprocess to decode binary UTF-8.
-                projection = ', '.join(
-                    f'HEX(`{name}`)' if kind in ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob', 'bit')
-                    else f'`{name}`' for name, kind in (column.split('\t') for column in columns))
-                result.append((table, self.scalar(f'SELECT {projection} FROM `{old}`.`{table}` ORDER BY {projection};')))
-            return result
-        before = snapshot()
-        result = self.build('--migrate', database=old)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(before, snapshot())
-        self.assertEqual(self.scalar(f'SELECT COUNT(*) FROM `{old}`.AuditLog WHERE ErrorNumber IS NOT NULL OR ErrorSQLSTATE IS NOT NULL OR ErrorClass IS NOT NULL;'), '0')
+    def test_failed_operation_preserves_every_existing_data_history_and_audit_value(self):
+        customer = int(self.invoke('sp_CreateCustomer', 'Existing temporal record', None, None))
+        self.invoke('sp_UpdateCustomer', customer, 'Existing temporal record', 'Existing version', None)
+        with self.temporary_grants('sa_amy', 'Customer', 'DELETE'):
+            self.actor('sa_amy', f'DELETE FROM Customer WHERE CustomerID={customer};')
+        self.diagnostic(self.appointment_sql(duration=0))
+        self.assertEqual(self.value(f'SELECT COUNT(*) FROM CustomerHistory WHERE CustomerID={customer};'), '2')
+        self.assertEqual(self.value(f'SELECT COUNT(*) FROM CustomerHistory WHERE CustomerID={customer} AND HistoryIsCurrent=1;'), '0')
+        self.assertNotEqual(self.value("SELECT COUNT(*) FROM AuditLog WHERE ErrorNumber IS NULL;"), '0')
+        before = self.application_snapshot()
+        self.assertEqual(len(before), 38)
+        diagnostic = self.diagnostic(self.appointment_sql(duration=0))
+        self.assert_application(diagnostic, 'VSM_INVALID_APPOINTMENT')
+        self.assert_only_rejection_added(before)
+        audit = self.rejection()
+        for field in ('number', 'state', 'message'):
+            self.assertEqual(audit[field], diagnostic[field])
 
-    def test_recreation_retains_trigger_order_security_signatures_and_grants(self):
-        old = self.database + '_old'
-        self.addCleanup(lambda: self.sql(f'DROP DATABASE IF EXISTS `{old}`;'))
-        self.assert_success(self.build('--target-version', '5', database=old))
+    def test_current_definitions_trigger_order_security_signatures_and_grants_match_contract(self):
+        # Remove the test-only invoker helper before checking the complete
+        # application inventory. Production definitions are never rewritten.
+        self.sql(f'USE `{self.database}`; DROP PROCEDURE test_CaptureDiagnostic;')
         self.admin_sql("CREATE USER 'error_grant_receiver'@'localhost' ACCOUNT LOCK;")
         self.addCleanup(lambda: self.admin_sql("DROP USER 'error_grant_receiver'@'localhost';"))
         for routine in ('sp_ListIndicatorValues', 'sp_ValidateIndicator', 'sp_ResolveActor',
                         'sp_CreateServiceAppointment', 'sp_CompleteRepair', 'sp_ListAuditTrail'):
-            self.admin_sql(f"GRANT EXECUTE, ALTER ROUTINE ON PROCEDURE `{old}`.`{routine}` "
+            self.admin_sql(f"GRANT EXECUTE, ALTER ROUTINE ON PROCEDURE `{self.database}`.`{routine}` "
                            "TO 'error_grant_receiver'@'localhost' WITH GRANT OPTION;")
-        grant_query = ("SELECT User, Host, Routine_name, Proc_priv FROM mysql.procs_priv "
-                       f"WHERE Db = '{old}' AND User <> 'vsm_developer' ORDER BY User, Host, Routine_name;")
-        grants_before = self.admin_scalar(grant_query)
-        query = ("SELECT TRIGGER_NAME, ACTION_ORDER, DEFINER FROM information_schema.TRIGGERS "
-                 f"WHERE TRIGGER_SCHEMA = '{old}' ORDER BY TRIGGER_NAME;")
-        before = self.scalar(query)
-        signatures = ("SELECT SPECIFIC_NAME, ORDINAL_POSITION, PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER FROM information_schema.PARAMETERS "
-                      f"WHERE SPECIFIC_SCHEMA = '{old}' ORDER BY SPECIFIC_NAME, ORDINAL_POSITION;")
-        original_signatures = self.scalar(signatures)
-        self.assertEqual(self.build('--migrate', database=old).returncode, 0)
-        self.assertEqual(self.scalar(query), before)
-        self.assertEqual(self.admin_scalar(grant_query), grants_before)
-        actual = self.scalar(signatures).splitlines()
-        self.assertTrue(all(row in actual for row in original_signatures.splitlines()))
-        self.assertEqual(self.admin_scalar("SELECT COUNT(*) FROM mysql.procs_priv WHERE User = 'vsm_developer' AND FIND_IN_SET('Grant', Proc_priv);"), '0')
-        self.assertEqual(self.value("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND SECURITY_TYPE <> 'DEFINER';"), '1')  # test-only invoker diagnostic helper
+        grants = ("SELECT User, Host, Routine_name, Proc_priv FROM mysql.procs_priv "
+                  f"WHERE Db='{self.database}' AND User <> 'vsm_developer' ORDER BY User, Host, Routine_name;")
+        signatures = ("SELECT SPECIFIC_NAME, ORDINAL_POSITION, PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER "
+                      "FROM information_schema.PARAMETERS "
+                      f"WHERE SPECIFIC_SCHEMA='{self.database}' ORDER BY SPECIFIC_NAME, ORDINAL_POSITION;")
+        triggers = ("SELECT TRIGGER_NAME, ACTION_ORDER, DEFINER FROM information_schema.TRIGGERS "
+                    f"WHERE TRIGGER_SCHEMA='{self.database}' ORDER BY TRIGGER_NAME;")
+        before = (self.admin_scalar(grants), self.scalar(signatures), self.scalar(triggers))
+        # The independent fingerprints cover all definitions, signatures,
+        # SECURITY TYPE, creation modes, and relative trigger ACTION_ORDER.
+        self.validate_current_schema()
+        self.assertEqual((self.admin_scalar(grants), self.scalar(signatures), self.scalar(triggers)), before)
+        self.assertEqual(self.value("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() "
+                                    "AND SECURITY_TYPE <> 'DEFINER';"), '0')
+        for table, column in [('ROUTINES', 'ROUTINE_SCHEMA'), ('VIEWS', 'TABLE_SCHEMA'), ('TRIGGERS', 'TRIGGER_SCHEMA')]:
+            self.assertEqual(self.value(f"SELECT GROUP_CONCAT(DISTINCT DEFINER) FROM information_schema.{table} "
+                                        f"WHERE {column}=DATABASE();"), 'vsm_developer@localhost')
+        self.assertEqual(self.admin_scalar("SELECT COUNT(*) FROM mysql.procs_priv WHERE User='vsm_developer' "
+                                           "AND FIND_IN_SET('Grant', Proc_priv);"), '0')
+        self.assertNotIn('WITH GRANT OPTION', self.scalar('SHOW GRANTS;'))
+        expected = load_contract(self.fixture / 'sql')['native_roles']
+        for user, password, role in [('sa_amy', 'Advisor#2026', 'role_service_advisor'),
+                                      ('tech_ben', 'Tech#2026', 'role_technician'),
+                                      ('mgr_mike', 'Manager#2026', 'role_manager')]:
+            actual = {'tables': {}, 'procedures': []}
+            expanded = self.account_sql(user, password, f"SHOW GRANTS FOR CURRENT_USER USING '{role}';").stdout
+            for line in expanded.splitlines():
+                match = re.match(r'GRANT (.*?) ON (.*?) TO ', line)
+                if not match or match[1] == 'USAGE':
+                    continue
+                privilege, obj = match.groups()
+                name = obj.split('.')[-1].strip('`').lower()
+                if obj.startswith('PROCEDURE '):
+                    self.assertEqual(privilege, 'EXECUTE', line)
+                    actual['procedures'].append(name)
+                else:
+                    self.assertEqual(privilege, 'SELECT', line)
+                    actual['tables'][name] = 'Select'
+            actual['procedures'].sort()
+            self.assertEqual(actual, expected[role])
