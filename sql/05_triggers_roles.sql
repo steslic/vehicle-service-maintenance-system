@@ -1302,63 +1302,26 @@ FOR EACH ROW
 FOLLOWS trg_ServiceAppointment_Status_Validate_bu
 BEGIN
     DECLARE v_Count INT DEFAULT 0;
-    DECLARE v_EndDateTime DATETIME; -- when the new appointment ends 
 
-    -- appointment is active and the caller is changing the date/time, duration, or technician
     IF NEW.Status IN ('Scheduled', 'Checked In', 'In Progress')
        AND (NOT (OLD.AppointmentDateTime <=> NEW.AppointmentDateTime)
             OR NOT (OLD.EstimatedDuration <=> NEW.EstimatedDuration)
-            OR NOT (OLD.TechnicianID      <=> NEW.TechnicianID)) THEN
-
+            OR NOT (OLD.TechnicianID <=> NEW.TechnicianID)) THEN
+        -- Current overlap reads run in the typed procedure before UPDATE.
+        -- A trigger cannot lock its own mutating table; direct SQL must not
+        -- bypass the resource-before-appointment protocol with an old snapshot.
+        IF NOT EXISTS (SELECT 1 FROM OperationContext
+                       WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER()
+                         AND ProcedureName='sp_UpdateServiceAppointment') THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Scheduling changes require the controlled appointment update procedure';
+        END IF;
         IF NEW.EstimatedDuration > 1440 THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51001, MESSAGE_TEXT = 'Invalid appointment information';
         END IF;
-
-        -- Lock the technician and vehicle rows, as the booking procedure
-        -- does, so a reschedule and a booking cannot both take one slot
-        SELECT COUNT(*) INTO v_Count
-        FROM Technician
-        WHERE TechnicianID = NEW.TechnicianID AND ActiveStatus = 1
-        FOR UPDATE;
-
+        SELECT COUNT(*) INTO v_Count FROM Technician
+        WHERE TechnicianID = NEW.TechnicianID AND ActiveStatus = 1 FOR UPDATE;
         IF v_Count = 0 THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Technician does not exist or is inactive';
-        END IF;
-
-        SELECT COUNT(*) INTO v_Count
-        FROM Vehicle
-        WHERE VehicleID = NEW.VehicleID
-        FOR UPDATE;
-
-        SET v_EndDateTime = DATE_ADD(NEW.AppointmentDateTime,
-                                     INTERVAL NEW.EstimatedDuration MINUTE);
-
-        -- Another active appointment for the same vehicle that overlaps
-        SELECT COUNT(*) INTO v_Count
-        FROM ServiceAppointment
-        WHERE VehicleID = NEW.VehicleID
-          AND AppointmentID <> NEW.AppointmentID
-          AND Status IN ('Scheduled', 'Checked In', 'In Progress')
-          AND AppointmentDateTime < v_EndDateTime
-          AND DATE_ADD(AppointmentDateTime, INTERVAL EstimatedDuration MINUTE)
-              > NEW.AppointmentDateTime;
-
-        IF v_Count > 0 THEN
-            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54001, MESSAGE_TEXT = 'Vehicle already has a conflicting appointment';
-        END IF;
-
-        -- Another active appointment for the same technician that overlaps
-        SELECT COUNT(*) INTO v_Count
-        FROM ServiceAppointment
-        WHERE TechnicianID = NEW.TechnicianID
-          AND AppointmentID <> NEW.AppointmentID
-          AND Status IN ('Scheduled', 'Checked In', 'In Progress')
-          AND AppointmentDateTime < v_EndDateTime
-          AND DATE_ADD(AppointmentDateTime, INTERVAL EstimatedDuration MINUTE)
-              > NEW.AppointmentDateTime;
-
-        IF v_Count > 0 THEN
-            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54001, MESSAGE_TEXT = 'Technician already has a conflicting appointment';
         END IF;
     END IF;
 END //
@@ -1992,6 +1955,11 @@ BEGIN
     END IF;
     IF NEW.CancellationDate IS NOT NULL OR NEW.CancellationReason IS NOT NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51008, MESSAGE_TEXT = 'Cancellation information belongs to cancellation';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM OperationContext
+                   WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER()
+                     AND ProcedureName='sp_CreateServiceAppointment') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Booking requires the controlled appointment creation procedure';
     END IF;
     SET NEW.CreationTimestamp = UTC_TIMESTAMP();
 END //

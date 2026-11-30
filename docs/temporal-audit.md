@@ -122,6 +122,18 @@ attribution while recording the status change. Matching decision/header no-ops
 before Finalized add no success history; permitted nonfinancial date corrections
 still produce a normal attributed version. See [Approved Estimate Protection](procedure-operations.md#approved-estimate-protection).
 
+## Scheduling concurrency
+
+Booking and rescheduling retain their verified actor and protected call context.
+Rescheduling now takes vehicle and ordered technician locks before appointment
+rows, validates overlap with current reads, and writes its business row, success
+audit, event, and history version in one transaction. No-ops add no success event;
+late validation/history failures roll everything back, with the existing separate
+best-effort public rejection record. Native resource-lock timeout diagnostics
+retain appointment/person attribution. Raw booking and schedule changes now fail
+without protected procedure context, including accidental direct-write grants;
+they produce no synthetic success history. See [scheduling concurrency](procedure-operations.md#scheduling-concurrency).
+
 ## Operational log and remaining limits
 
 AuditLog preserves successful operational events and attempted public-procedure

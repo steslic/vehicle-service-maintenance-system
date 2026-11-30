@@ -168,7 +168,7 @@ estimates and validates their totals before approval. All existing transitions
 still have `RequiresReason=0`. W4's dedicated manager override with a required
 reason remains deferred.
 
-Acceptance checkpoints (W1 and Approved Estimate Protection implemented; W3 and W4 deferred):
+Acceptance checkpoints (W1 and Approved Estimate Protection implemented; scheduling concurrency implemented within W3; remaining W3 and W4 deferred):
 
 - **W1:** use a controlled, actor-verified, transaction-aware transition procedure;
   changing an allowed edge or role in metadata changes authorization. Preserve
@@ -508,6 +508,68 @@ eight Approved Estimate Protection tests, existing financial/clock/parent-lock r
 metadata checks, shared transaction ownership, and an invoice regression. Python
 syntax, pinned inputs, unchanged native grants/entitlements, object inventory,
 and whitespace checks passed. The complete Python suite was not run, as requested.
+
+### Scheduling concurrency
+
+Booking retains its existing vehicle → technician → appointment locking order.
+`sp_UpdateServiceAppointment` now uses that same order, locking both the old and
+requested technicians in ascending ID order before the appointment. Resource locks
+are held through validation, audit/history, and commit or rollback. There is no
+global scheduling mutex; appointments using separate resources can proceed.
+
+The update procedure first probes vehicle/technician identity without locking the
+appointment, acquires resource locks, then rereads the appointment with
+`FOR UPDATE`. A concurrent reassignment that invalidates that probe returns the
+existing `VSM_SCHEDULE_CONFLICT` (54001); refresh state and resubmit the complete
+operation. Date, duration, and status are read again under the appointment lock.
+No procedure signature, actor/native/delegation permission, or transaction owner
+changes. Caller connections still require autocommit with no pending transaction.
+
+Vehicle and technician overlap checks now run in the update procedure with
+current locking reads, excluding the appointment itself. They see bookings and
+slot releases committed while the caller was waiting, even if the initial probe
+established an older repeatable-read snapshot. Existing half-open time intervals
+allow back-to-back bookings. Active-technician, duration, terminal, provenance,
+workflow, no-op, and temporal/audit rules remain enforced.
+
+The scheduling trigger requires protected `sp_UpdateServiceAppointment` context
+for actual date, duration, or technician changes. The insertion trigger requires
+protected `sp_CreateServiceAppointment` context. Direct SQL under an accidental
+write grant and forged session variables therefore cannot bypass resource locks
+or current overlap checks. This intentionally replaces the former fault-test
+behavior that allowed raw rescheduling and recorded a NULL procedure context.
+Description-only updates and same-value no-ops retain their previous behavior.
+Only the overlap checks move out of the scheduling trigger: a trigger cannot take
+a locking read of its own mutating appointment table. Other business triggers
+remain in place, including the scheduling trigger's active-technician check.
+
+Status operations retain their appointment lock and existing workflow/repair
+closure guards. Current scheduling reads coordinate with those writes, including
+cancellation and No Show slot release. This increment does not redesign repair,
+closure, or financial-document lock ordering, and does not implement W4 or broader
+trigger thinning. Native lock timeouts/deadlocks still propagate unchanged;
+confirmed rollback is required before retry. Stale-assignment conflicts do not
+have a new automatic retry mechanism. Trusted owners can still alter routines or
+guards, and deployment to an existing database remains separately reviewed work.
+
+`test_scheduling_concurrency.py` adds 12 focused regressions: booking/reschedule
+and reschedule/reschedule competition, opposite technician moves, duration and
+adjacent-slot boundaries, current reads
+after competing bookings/moves/cancellations, stale-assignment retries, resource
+ordering, timeout attribution, fault grants, no-ops, late-history rollback, and
+independent resources. Deterministic pause points exist only in disposable test
+procedure definitions; production routines contain no test hooks or sleeps.
+The existing acceptance test now expects raw rescheduling to be denied.
+The schema contract records three changed definitions; the 280-object inventory,
+native grants, 55 entitlements, and 52 installation assertions are unchanged.
+
+Local verification on 2026-11-29 passed 30 distinct focused Python tests,
+including all 12 scheduling tests and existing appointment/workflow, native entry,
+financial-protection, acceptance, and timeout checks. The final 14-test run passed
+in 44.445 seconds, with the additional duration-boundary test verified separately.
+All 52 installation SQL assertions, Python syntax,
+input/definition contracts, unchanged grant checks, and whitespace checks passed.
+The complete Python suite was not run, as requested.
 
 Fresh builds verify all 280 object definitions, developer definers, and 55 initial
 application entitlements. Read-only validation compares current definitions and

@@ -264,3 +264,7 @@ or finalization. Approval validates the total first; Approved estimates can stil
 finalize with their financial content preserved. Finalized invoices cannot be
 voided through a current public API. See [estimate protection](docs/procedure-operations.md#approved-estimate-protection).
 Application DML grants must not bypass the procedure interfaces.
+[Scheduling concurrency](docs/procedure-operations.md#scheduling-concurrency) uses
+vehicle and ordered technician locks before appointment rows, with current
+locking overlap checks. Booking and schedule changes require protected procedure
+context even under accidental direct-write grants.

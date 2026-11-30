@@ -1831,6 +1831,17 @@ BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
     DECLARE v_LockID INT;
+    DECLARE v_VehicleID INT DEFAULT NULL;
+    DECLARE v_ObservedTechnicianID INT;
+    DECLARE v_CurrentVehicleID INT;
+    DECLARE v_CurrentTechnicianID INT;
+    DECLARE v_FirstTechnicianID INT;
+    DECLARE v_SecondTechnicianID INT;
+    DECLARE v_CurrentStatus VARCHAR(20);
+    DECLARE v_CurrentDateTime DATETIME;
+    DECLARE v_CurrentDuration INT;
+    DECLARE v_Count INT DEFAULT 0;
+    DECLARE v_EndDateTime DATETIME;
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -1882,14 +1893,74 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_UpdateServiceAppointment', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    -- Keep the appointment, vehicle, and technician lock order.
-    SELECT AppointmentID, VehicleID INTO v_RecordID, v_LockID
+    -- Probe immutable vehicle identity without taking an appointment lock.
+    -- Booking and rescheduling acquire vehicle, technicians in ascending ID
+    -- order (both assignments for a move), then appointment rows.
+    SELECT VehicleID, TechnicianID INTO v_VehicleID, v_ObservedTechnicianID
+    FROM ServiceAppointment WHERE AppointmentID = p_AppointmentID;
+    IF v_VehicleID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    SET v_RecordID = p_AppointmentID;
+    SELECT VehicleID INTO v_LockID FROM Vehicle WHERE VehicleID = v_VehicleID FOR UPDATE;
+    SET v_FirstTechnicianID = LEAST(v_ObservedTechnicianID, COALESCE(p_TechnicianID, v_ObservedTechnicianID));
+    SET v_SecondTechnicianID = GREATEST(v_ObservedTechnicianID, COALESCE(p_TechnicianID, v_ObservedTechnicianID));
+    SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = v_FirstTechnicianID FOR UPDATE;
+    IF v_SecondTechnicianID <> v_FirstTechnicianID THEN
+        SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = v_SecondTechnicianID FOR UPDATE;
+    END IF;
+
+    -- Re-read under lock: a concurrent reassignment may invalidate the probe.
+    SET v_RecordID = NULL;
+    SELECT AppointmentID, VehicleID, TechnicianID, Status, AppointmentDateTime, EstimatedDuration
+    INTO v_RecordID, v_CurrentVehicleID, v_CurrentTechnicianID, v_CurrentStatus, v_CurrentDateTime, v_CurrentDuration
     FROM ServiceAppointment WHERE AppointmentID = p_AppointmentID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
-    SELECT VehicleID INTO v_LockID FROM Vehicle WHERE VehicleID = v_LockID FOR UPDATE;
-    SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = p_TechnicianID FOR UPDATE;
+    IF v_CurrentVehicleID <> v_VehicleID OR v_CurrentTechnicianID <> v_ObservedTechnicianID THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54001, MESSAGE_TEXT = 'Appointment assignment changed concurrently; refresh and retry';
+    END IF;
+
+    -- Preserve validation precedence and no-op/closed-record behavior. The
+    -- triggers retain provenance, terminal-state, and field constraints.
+    IF TRIM(p_ServiceRequestDescription) = '' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'ServiceAppointment.ServiceRequestDescription cannot be blank';
+    END IF;
+    IF p_EstimatedDuration > 1440 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51001, MESSAGE_TEXT = 'Invalid appointment information';
+    END IF;
+    IF v_CurrentStatus IN ('Scheduled', 'Checked In', 'In Progress')
+       AND (NOT (v_CurrentDateTime <=> p_AppointmentDateTime)
+            OR NOT (v_CurrentDuration <=> p_EstimatedDuration)
+            OR NOT (v_CurrentTechnicianID <=> p_TechnicianID)) THEN
+        SELECT COUNT(*) INTO v_Count FROM Technician
+        WHERE TechnicianID = p_TechnicianID AND ActiveStatus = 1 FOR UPDATE;
+        IF v_Count = 0 THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Technician does not exist or is inactive';
+        END IF;
+        SET v_EndDateTime = DATE_ADD(p_AppointmentDateTime, INTERVAL p_EstimatedDuration MINUTE);
+        -- Current locking reads see commits made while resource locks were
+        -- awaited; the earlier identity probe may have established an old snapshot.
+        SELECT COUNT(*) INTO v_Count FROM ServiceAppointment
+        WHERE VehicleID = v_VehicleID AND AppointmentID <> p_AppointmentID
+          AND Status IN ('Scheduled', 'Checked In', 'In Progress')
+          AND AppointmentDateTime < v_EndDateTime
+          AND DATE_ADD(AppointmentDateTime, INTERVAL EstimatedDuration MINUTE) > p_AppointmentDateTime
+        FOR UPDATE;
+        IF v_Count > 0 THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54001, MESSAGE_TEXT = 'Vehicle already has a conflicting appointment';
+        END IF;
+        SELECT COUNT(*) INTO v_Count FROM ServiceAppointment
+        WHERE TechnicianID = p_TechnicianID AND AppointmentID <> p_AppointmentID
+          AND Status IN ('Scheduled', 'Checked In', 'In Progress')
+          AND AppointmentDateTime < v_EndDateTime
+          AND DATE_ADD(AppointmentDateTime, INTERVAL EstimatedDuration MINUTE) > p_AppointmentDateTime
+        FOR UPDATE;
+        IF v_Count > 0 THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54001, MESSAGE_TEXT = 'Technician already has a conflicting appointment';
+        END IF;
+    END IF;
     UPDATE ServiceAppointment SET TechnicianID = p_TechnicianID, AppointmentDateTime = p_AppointmentDateTime,
         ServiceRequestDescription = p_ServiceRequestDescription, EstimatedDuration = p_EstimatedDuration
     WHERE AppointmentID = p_AppointmentID;
