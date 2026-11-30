@@ -34,8 +34,11 @@ Approved Estimate Protection locks decided estimate amounts and lines, checks to
 preserves approved finalization, transaction ownership, and audit/history.
 [Scheduling concurrency](procedure-operations.md#scheduling-concurrency) aligns
 booking/rescheduling resource order, uses current overlap reads, and requires
-protected procedure context for booking and schedule changes. Repair, closure,
-and financial lock-order redesign remain separate W3 increments.
+protected procedure context for booking and schedule changes.
+[Repair and financial concurrency](procedure-operations.md#repair-and-financial-concurrency)
+adds parent-before-repair/line coordination, ordered stock locks with current
+price capture, current closure/total checks, and current invoice-parent validation.
+The reason-required manager repair override remains deferred.
 
 ## 2. Design overview
 
@@ -745,7 +748,7 @@ The earlier bulk-load timing (70,000 inserts/updates in about 2.5 seconds) descr
 
 **Atomic operations.** sp_CreateServiceAppointment, sp_CompleteRepair, and the typed business mutations own their business transactions. Successful source changes and their temporal/generic audit evidence commit together; failures roll back the owned work. Handlers capture original stacked diagnostics before cleanup, distinguish rolled_back/not_started/unknown outcomes, attempt a best-effort rejection record, and RESIGNAL the original error. Rejection or cleanup failure cannot replace it. Calls require clean connections with autocommit enabled, completion_type=0, and no caller-owned transaction. No ambient-transaction detector exists; START TRANSACTION can implicitly commit caller work if that contract is violated. sp_ListAuditTrail is a reader and leaves the caller's transaction open.
 
-**Duplicate submissions and conflicting updates.** Booking locks the vehicle and technician before current overlap reads. Rescheduling locks the vehicle, old/new technicians in ascending ID order, then the appointment before current locking overlap checks. A stale assignment probe is rejected with VSM_SCHEDULE_CONFLICT; conflicting bookings and reschedules cannot both claim one slot. Triggers require protected procedure context for schedule changes and booking, preventing direct-SQL bypass. `sp_CompleteRepair` locks the repair and every requested part before checking inventory, so two completions cannot spend the same stock. `UNIQUE(AppointmentID)` on RepairEstimate and Invoice prevents a second estimate or invoice for one appointment.
+**Duplicate submissions and conflicting updates.** Booking locks the vehicle and technician before current overlap reads. Rescheduling locks the vehicle, old/new technicians in ascending ID order, then the appointment before current locking overlap checks. A stale assignment probe is rejected with VSM_SCHEDULE_CONFLICT; conflicting bookings and reschedules cannot both claim one slot. Triggers require protected procedure context for schedule changes and booking, preventing direct-SQL bypass. `sp_CompleteRepair` locks vehicle, technician, appointment, repair, then requested Part rows in ascending PartID order; stock checks and captured prices use those current rows. Closure reads current unfinished repairs under its appointment lock. Financial line changes lock the header before the line; approval/finalization sum current locked lines. Financial creation first locks the appointment, and invoice creation checks its current Completed state. `UNIQUE(AppointmentID)` on RepairEstimate and Invoice prevents a second estimate or invoice for one appointment.
 
 **Invalid state transitions.** Validation triggers allow only the FRD status transitions for appointments, repairs, estimates, and invoices; anything else is rejected before the row changes (T-06, T-19, T-24).
 
@@ -878,8 +881,9 @@ python3 -B -m unittest discover -s tests -p test_acceptance_coverage.py -v
 | tests/test_invoice_workflow.py | 8 | Invoice policy, finalization roles/provenance/totals, direct-write defenses, immutability, rollback, delegation, and concurrent finalization/line changes |
 | tests/test_estimate_protection.py | 8 | Decided financial immutability, SQL/old-snapshot defenses, metadata flags, approval totals, preserved finalization/no-ops, legacy inconsistency rollback, and approval/edit races |
 | tests/test_scheduling_concurrency.py | 12 | Resource-before-appointment order, competing bookings/reschedules, opposite technician moves, stale reads/assignment retries, slot release, SQL defenses, no-ops, native timeouts, and atomic audit/history rollback |
+| tests/test_repair_financial_concurrency.py | 16 | Parent-before-repair/line locks, current closure/total/assignment reads, ordered shared-stock contention and prices, stale line deletion, native duplicate errors, protected SQL paths, and completed invoice-parent validation |
 
-The current inventory contains 276 tests. Step 3 local verification passed all
+The current inventory contains 292 tests. Step 3 local verification passed all
 225 tests and all 52 fresh-build SQL assertions; its focused runs also passed all
 15 appointment tests and six metadata tests. No hosted CI result is implied.
 
@@ -910,6 +914,13 @@ focused tests, including all 12 new scheduling regressions and existing native
 entry, appointment/workflow, acceptance, timeout, and financial-protection checks.
 All 52 installation assertions and syntax/input/definition/unchanged-grant checks
 passed. The full 276-test suite was not run. See [scheduling concurrency](procedure-operations.md#scheduling-concurrency).
+
+Repair/financial concurrency local verification on 2026-11-30 passed 47 focused
+tests: all 16 new concurrency tests plus 31 existing repair/invoice workflow,
+financial protection, closure/scheduling, native-error, and rollback regressions.
+All 52 installation SQL assertions, syntax/input/fingerprint checks, unchanged
+grants/entitlements, and whitespace checks passed. The full 292-test suite was
+not run. See [repair and financial concurrency](procedure-operations.md#repair-and-financial-concurrency).
 
 The completed Stage 7 implementation run passed its then-current 197 tests with no failures, errors, or skips. Workflow metadata coverage is added in `test_workflow_metadata.py`; see the [steps 1–2 baseline](procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12) for its behavior boundary and subsequent acceptance checkpoints. A fresh build must pass all 52 SQL assertions, current definition/definer validation, and 55 initial entitlements. --validate-only must preserve all 41 application tables and native grants, including changed live policy. Tests prove SQL failures stop execution, all destructive preflight precedes DROP, native role rights remain procedure-only, and historical source files are unnecessary.
 

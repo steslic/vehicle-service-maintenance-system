@@ -268,3 +268,7 @@ Application DML grants must not bypass the procedure interfaces.
 vehicle and ordered technician locks before appointment rows, with current
 locking overlap checks. Booking and schedule changes require protected procedure
 context even under accidental direct-write grants.
+[Repair and financial concurrency](docs/procedure-operations.md#repair-and-financial-concurrency)
+coordinates appointment/repair locks, stock in PartID order, and financial headers
+before lines. Closure and total checks use current locking reads; invoice creation
+requires a currently completed appointment.

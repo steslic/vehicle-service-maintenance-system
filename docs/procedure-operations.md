@@ -168,7 +168,7 @@ estimates and validates their totals before approval. All existing transitions
 still have `RequiresReason=0`. W4's dedicated manager override with a required
 reason remains deferred.
 
-Acceptance checkpoints (W1 and Approved Estimate Protection implemented; scheduling concurrency implemented within W3; remaining W3 and W4 deferred):
+Acceptance checkpoints (W1, Approved Estimate Protection, and W3 scheduling/repair/financial concurrency implemented; W4 deferred):
 
 - **W1:** use a controlled, actor-verified, transaction-aware transition procedure;
   changing an allowed edge or role in metadata changes authorization. Preserve
@@ -570,6 +570,81 @@ in 44.445 seconds, with the additional duration-boundary test verified separatel
 All 52 installation SQL assertions, Python syntax,
 input/definition contracts, unchanged grant checks, and whitespace checks passed.
 The complete Python suite was not run, as requested.
+
+### Repair and financial concurrency
+
+Repair completion and status changes probe immutable repair/appointment identity,
+then acquire vehicle → assigned technician → appointment → repair locks. They
+reread parent assignment and repair status under those locks. A stale assignment
+probe fails with the existing `VSM_RELATED_STATE_CONFLICT` (54005); refresh and
+resubmit using the current technician. Technician authorization, including no-op
+requests, uses the locked appointment assignment. This matches scheduling's
+resource-before-appointment order and covers the technician FK written by both
+normal completion and the existing manager status-completion route. Repair detail
+updates lock the appointment before the repair and acquire no later scheduling
+resources. Repair creation retains its appointment lock.
+
+Appointment closure checks unfinished repairs with a current locking read while
+holding the appointment. A prior repeatable-read snapshot cannot hide a newly
+created repair or incorrectly retain one that has since completed. The repair
+creation trigger also locks and reads current parent state. Raw repair insertion
+requires protected `sp_CreateRepair` context, so direct SQL cannot skip parent
+coordination. The normal completion API, state/role policy, and existing manager
+override remain distinct; the reason-required W4 override is not implemented.
+
+`sp_CompleteRepair` still validates and combines JSON entries before use. It now
+locks individual Part rows explicitly in ascending PartID order, independent of
+input order and join plans. All requested parts are checked before usage or stock
+writes, retaining missing-part → inactive-part → insufficient-stock error
+precedence. Prices and costs are captured from those same current locked rows in
+the private temporary table, then used for PartsUsage; snapshot reads cannot
+restore old prices. Usage, deductions, completion, audit, and history remain one
+transaction. The usage insertion trigger requires protected completion context.
+Native deadlock/timeout diagnostics and rollback/rejection handling are retained.
+
+Financial creation locks the appointment before inserting the estimate or invoice;
+concurrent duplicate creation retains the native unique-key error. Invoice creation
+now enforces the documented completed-appointment prerequisite against the current
+locked parent. This was previously assumed by callers/fixtures rather than enforced
+by the database. Premature creation returns `VSM_RELATED_STATE_CONFLICT` (54005);
+missing parents retain native FK protection. Existing data is not rewritten.
+
+Estimate line APIs already lock their header first. Invoice line update/delete now
+use an unlocked lookup only to discover the parent, lock the invoice, enforce its
+state, then lock and recheck the line's existence/binding. A line deleted while the
+caller waits returns `VSM_RECORD_NOT_FOUND` rather than a successful empty write.
+Initial missing-parent and finalized-parent precedence and rejection audit IDs
+remain unchanged. Invoice line triggers now lock the current parent for insert,
+update, and delete, matching Approved Estimate Protection's existing defenses.
+Header-first public calls avoid the former line/header lock inversion; accidental
+raw DML can still encounter a native deadlock and is not an application interface.
+
+Estimate approval/finalization and invoice finalization now sum current locked
+line rows under the header lock. Metadata and financial immutability guards remain
+in place, including Approved → Finalized, matching permitted no-ops, and decision
+provenance. No new public APIs, entitlements, grants, objects, or independent
+transactions are added; the contract reviews seven changed procedures and eleven
+changed triggers, with the same 280-object inventory and 52 SQL assertions.
+
+The 16 new tests in `test_repair_financial_concurrency.py` cover real competing
+locks and controlled old snapshots, closure/creation/completion/reassignment,
+stock input order and last-unit contention, captured prices, line disappearance,
+finalization/edit/delete races, duplicate documents, direct SQL defenses, and
+invoice parent completion. Pause points are injected only into private disposable
+test routines. Existing repair/invoice workflow, financial protection, native
+error, and rollback tests are reused. There is no global scheduling or financial
+mutex, no automatic replay or caller-transaction detector, and no guarantee against
+all native engine deadlocks. Existing databases require separately reviewed
+deployment and data validation; source installation remains fresh-only.
+
+Repair/financial local verification on 2026-11-30 passed 47 focused Python tests:
+16 new concurrency cases in 38.584 seconds and 31 existing regressions in
+132.041 seconds. This includes all repair/invoice workflow tests, protected
+financial edits, scheduling/closure compatibility, parent-error/audit precedence,
+late rollback, and exact native deadlock diagnostics. All 52 installation SQL
+assertions passed on a private disposable MySQL server. Python syntax, ordered
+inputs, current fingerprints, unchanged grant/entitlement inventories, and
+whitespace checks passed. The complete 292-test suite was not run, as requested.
 
 Fresh builds verify all 280 object definitions, developer definers, and 55 initial
 application entitlements. Read-only validation compares current definitions and

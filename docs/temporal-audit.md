@@ -134,6 +134,19 @@ retain appointment/person attribution. Raw booking and schedule changes now fail
 without protected procedure context, including accidental direct-write grants;
 they produce no synthetic success history. See [scheduling concurrency](procedure-operations.md#scheduling-concurrency).
 
+## Repair and financial concurrency
+
+Completion takes scheduling resources before the appointment and repair, then
+stock by ascending PartID. Current locked stock rows supply both validation and
+captured usage prices. Closure and approval/finalization use current locking
+reads of repairs/lines; older snapshots cannot manufacture a successful close or
+financial seal. Invoice line update/delete lock the header before the line and
+recheck existence, preserving parent-error/audit-ID precedence. Usage, deductions,
+state changes, success audits, temporal events, and versions remain atomic.
+Existing rejection handlers preserve native diagnostics and do not invent success
+history on failure. Direct repair/usage creation requires protected procedures.
+See [repair and financial concurrency](procedure-operations.md#repair-and-financial-concurrency).
+
 ## Operational log and remaining limits
 
 AuditLog preserves successful operational events and attempted public-procedure

@@ -1249,6 +1249,7 @@ BEFORE UPDATE ON ServiceAppointment
 FOR EACH ROW
 FOLLOWS trg_ServiceAppointment_Indicator_bu
 BEGIN
+    DECLARE v_OpenRepairs INT DEFAULT 0;
     -- Record IDs never change 
     IF NOT (OLD.AppointmentID <=> NEW.AppointmentID) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'Record IDs cannot be changed';
@@ -1282,11 +1283,14 @@ BEGIN
 
         -- An appointment cannot be closed while it still has unfinished work:
         -- every repair must be Completed or Cancelled first
-        IF NEW.Status IN ('Completed', 'Cancelled', 'No Show')
-           AND EXISTS (SELECT 1 FROM Repair
-                       WHERE AppointmentID = OLD.AppointmentID
-                         AND Status IN ('Open', 'In Progress')) THEN
-            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Appointment has open repairs: complete or cancel them first';
+        IF NEW.Status IN ('Completed', 'Cancelled', 'No Show') THEN
+            -- Parent appointment is locked before repair rows everywhere.
+            -- Read current repairs even after waiting on another transaction.
+            SELECT COUNT(*) INTO v_OpenRepairs FROM Repair
+            WHERE AppointmentID=OLD.AppointmentID AND Status IN ('Open','In Progress') FOR UPDATE;
+            IF v_OpenRepairs > 0 THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Appointment has open repairs: complete or cancel them first';
+            END IF;
         END IF;
 
         -- Record the cancellation date if the caller did not supply one
@@ -1361,10 +1365,14 @@ BEGIN
     -- Repairs cannot be added to a closed appointment
     SELECT Status INTO v_ApptStatus
     FROM ServiceAppointment
-    WHERE AppointmentID = NEW.AppointmentID;
+    WHERE AppointmentID = NEW.AppointmentID FOR UPDATE;
 
     IF v_ApptStatus IN ('Completed', 'Cancelled', 'No Show') THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Repairs cannot be added to a completed, cancelled, or no-show appointment';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM OperationContext WHERE ConnectionID=CONNECTION_ID()
+                   AND SessionAccount=USER() AND ProcedureName='sp_CreateRepair') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52006, MESSAGE_TEXT='Repair creation requires its controlled procedure';
     END IF;
 END //
 
@@ -1381,7 +1389,7 @@ BEGIN
            AND NOT EXISTS (SELECT 1 FROM UserAccount WHERE UserID = v_UserID AND RoleType = 'Manager') THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52010, MESSAGE_TEXT = 'Repair completion requires its procedure or a Manager';
         END IF;
-        SELECT TechnicianID INTO v_AssignedTech FROM ServiceAppointment WHERE AppointmentID = OLD.AppointmentID;
+        SELECT TechnicianID INTO v_AssignedTech FROM ServiceAppointment WHERE AppointmentID = OLD.AppointmentID FOR UPDATE;
         IF NEW.CompletedByTechnicianID IS NOT NULL AND NOT (NEW.CompletedByTechnicianID <=> v_AssignedTech) THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Completing technician must be assigned to the appointment';
         END IF;
@@ -1443,7 +1451,7 @@ BEGIN
             SELECT TechnicianID
             INTO v_ApptTechID
             FROM ServiceAppointment
-            WHERE AppointmentID = NEW.AppointmentID;
+            WHERE AppointmentID = NEW.AppointmentID FOR UPDATE;
 
             IF v_UserTechID IS NULL OR NOT (v_UserTechID <=> v_ApptTechID) THEN
                 SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Technicians may only update their own assigned repairs';
@@ -1512,6 +1520,7 @@ FOR EACH ROW
 FOLLOWS trg_RepairEstimate_Indicator_bu
 BEGIN
     DECLARE v_Role VARCHAR(30) DEFAULT NULL;
+    DECLARE v_LineTotal DECIMAL(65,2);
 
     -- The approval record is set only by the Manager's decision below:
     -- it cannot be written or rewritten by any other update
@@ -1583,11 +1592,12 @@ BEGIN
         END IF;
 
         -- Validate before approval seals the amount, and again at finalization.
-        IF NEW.Status IN ('Approved', 'Finalized')
-           AND NEW.TotalAmount <> (SELECT COALESCE(SUM(LineTotal), 0)
-                                   FROM EstimateLineItem
-                                   WHERE EstimateID = NEW.EstimateID) THEN
-            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54007, MESSAGE_TEXT = 'Estimate total must equal the sum of its line items';
+        IF NEW.Status IN ('Approved', 'Finalized') THEN
+            SELECT COALESCE(SUM(LineTotal),0) INTO v_LineTotal FROM EstimateLineItem
+            WHERE EstimateID=NEW.EstimateID FOR UPDATE;
+            IF NEW.TotalAmount <> v_LineTotal THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54007, MESSAGE_TEXT = 'Estimate total must equal the sum of its line items';
+            END IF;
         END IF;
     END IF;
 END //
@@ -1631,8 +1641,14 @@ BEFORE INSERT ON Invoice
 FOR EACH ROW
 FOLLOWS trg_Invoice_Indicator_bi
 BEGIN
+    DECLARE v_AppointmentStatus VARCHAR(20) DEFAULT NULL;
     IF NEW.Status <> 'Draft' THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'New invoices must start in Draft status';
+    END IF;
+    SELECT Status INTO v_AppointmentStatus FROM ServiceAppointment
+    WHERE AppointmentID=NEW.AppointmentID FOR UPDATE;
+    IF v_AppointmentStatus IS NOT NULL AND v_AppointmentStatus <> 'Completed' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=54005, MESSAGE_TEXT='Invoices require a completed appointment';
     END IF;
 END //
 
@@ -1680,6 +1696,7 @@ FOR EACH ROW
 FOLLOWS trg_Invoice_TransitionGuard_bu
 BEGIN
     DECLARE v_Role VARCHAR(30) DEFAULT NULL;
+    DECLARE v_LineTotal DECIMAL(65,2);
 
     -- Record IDs never change (a changed ID would also escape the audit trail)
     IF NOT (OLD.InvoiceID <=> NEW.InvoiceID) THEN
@@ -1718,9 +1735,9 @@ BEGIN
         SET NEW.FinalizationDateTime = COALESCE(NEW.FinalizationDateTime, NOW());
 
         -- A finalized invoice's total must equal the sum of its line items
-        IF NEW.TotalAmount <> (SELECT COALESCE(SUM(LineTotal), 0)
-                               FROM InvoiceLineItem
-                               WHERE InvoiceID = NEW.InvoiceID) THEN
+        SELECT COALESCE(SUM(LineTotal),0) INTO v_LineTotal FROM InvoiceLineItem
+        WHERE InvoiceID=NEW.InvoiceID FOR UPDATE;
+        IF NEW.TotalAmount <> v_LineTotal THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54007, MESSAGE_TEXT = 'Invoice total must equal the sum of its line items';
         END IF;
     END IF;
@@ -1750,7 +1767,9 @@ BEFORE INSERT ON InvoiceLineItem
 FOR EACH ROW
 FOLLOWS trg_InvoiceLineItem_Provenance_bi
 BEGIN
-    IF (SELECT Status FROM Invoice WHERE InvoiceID = NEW.InvoiceID) = 'Finalized' THEN
+    DECLARE v_ParentStatus VARCHAR(20) DEFAULT NULL;
+    SELECT Status INTO v_ParentStatus FROM Invoice WHERE InvoiceID=NEW.InvoiceID FOR UPDATE;
+    IF v_ParentStatus = 'Finalized'  THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cannot add line items to a finalized invoice';
     END IF;
 END //
@@ -1769,6 +1788,7 @@ BEFORE UPDATE ON InvoiceLineItem
 FOR EACH ROW
 FOLLOWS trg_InvoiceLineItem_Provenance_bu
 BEGIN
+    DECLARE v_ParentStatus VARCHAR(20) DEFAULT NULL;
     -- Record IDs never change (a changed ID would also escape the audit trail)
     IF NOT (OLD.InvoiceLineItemID <=> NEW.InvoiceLineItemID) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'Record IDs cannot be changed';
@@ -1779,8 +1799,8 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'A line item cannot be moved to another invoice';
     END IF;
 
-    IF (SELECT Status FROM Invoice WHERE InvoiceID = OLD.InvoiceID) = 'Finalized'
-       OR (SELECT Status FROM Invoice WHERE InvoiceID = NEW.InvoiceID) = 'Finalized' THEN
+    SELECT Status INTO v_ParentStatus FROM Invoice WHERE InvoiceID=OLD.InvoiceID FOR UPDATE;
+    IF v_ParentStatus = 'Finalized'  THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cannot modify line items of a finalized invoice';
     END IF;
 END //
@@ -1790,7 +1810,9 @@ BEFORE DELETE ON InvoiceLineItem
 FOR EACH ROW
 
 BEGIN
-    IF (SELECT Status FROM Invoice WHERE InvoiceID = OLD.InvoiceID) = 'Finalized' THEN
+    DECLARE v_ParentStatus VARCHAR(20) DEFAULT NULL;
+    SELECT Status INTO v_ParentStatus FROM Invoice WHERE InvoiceID=OLD.InvoiceID FOR UPDATE;
+    IF v_ParentStatus = 'Finalized'  THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cannot delete line items of a finalized invoice';
     END IF;
 END //
@@ -2084,6 +2106,10 @@ BEGIN
     CALL sp_ActorForWrite(v_UserID);
     IF NOT (NEW.RecordedByUserID <=> v_UserID) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52002, MESSAGE_TEXT = 'Recording user must match the responsible actor';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM OperationContext WHERE ConnectionID=CONNECTION_ID()
+                   AND SessionAccount=USER() AND ProcedureName='sp_CompleteRepair') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52006, MESSAGE_TEXT='Parts usage requires controlled repair completion';
     END IF;
     SET NEW.RecordedDateTime = UTC_TIMESTAMP();
 END //
