@@ -25,7 +25,7 @@ class BuildAccountTests(CurrentBuildTestCase):
         self.assert_success(result)
         self.assertIn("DATABASE SESSION: vsm_developer@localhost", result.stdout)
         self.assertIn("ADMINISTRATIVE ACCOUNT: vsm_admin@localhost", result.stdout)
-        self.assertIn("PASS\t45", result.stdout)
+        self.assertIn("PASS\t52", result.stdout)
         self.assertNotIn("root@", result.stdout)
         for table in ("ROUTINES", "VIEWS", "TRIGGERS"):
             schema_column = {"ROUTINES": "ROUTINE_SCHEMA", "VIEWS": "TABLE_SCHEMA", "TRIGGERS": "TRIGGER_SCHEMA"}[table]
@@ -63,7 +63,7 @@ class BuildAccountTests(CurrentBuildTestCase):
         result = subprocess.run(self.build_command('--user', 'other_builder'), env=env,
                                 text=True, capture_output=True, timeout=60)
         self.assert_success(result)
-        self.assertIn('PASS\t45', result.stdout)
+        self.assertIn('PASS\t52', result.stdout)
         for table, column in [('ROUTINES','ROUTINE_SCHEMA'),('VIEWS','TABLE_SCHEMA'),('TRIGGERS','TRIGGER_SCHEMA')]:
             self.assertEqual(self.scalar(f"SELECT GROUP_CONCAT(DISTINCT DEFINER) FROM information_schema.{table} "
                                          f"WHERE {column}='{self.database}';"), 'other_builder@localhost')

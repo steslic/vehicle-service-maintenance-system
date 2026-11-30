@@ -274,6 +274,162 @@ BEGIN
     END IF;
 END //
 
+-- Internal validation only: the public operation owns its row lock, mutation,
+-- context lifetime, and transaction. No application EXECUTE grant is issued.
+CREATE PROCEDURE sp_ValidateWorkflowTransition(
+    IN p_EntityType VARCHAR(30),
+    IN p_FromStatus VARCHAR(20),
+    IN p_ToStatus VARCHAR(20),
+    IN p_Reason VARCHAR(500)
+)
+READS SQL DATA
+SQL SECURITY DEFINER
+validate_transition: BEGIN
+    DECLARE v_ContextUserID INT DEFAULT NULL;
+    DECLARE v_ActorUserID INT;
+    DECLARE v_ProcedureName VARCHAR(64) DEFAULT NULL;
+    DECLARE v_ContextID CHAR(36) DEFAULT NULL;
+    DECLARE v_RoleType VARCHAR(30);
+    DECLARE v_ContextReason VARCHAR(500) DEFAULT NULL;
+    DECLARE v_StatusIndicator VARCHAR(64);
+    DECLARE v_InvalidTransition VARCHAR(128);
+    DECLARE v_TerminalState VARCHAR(128);
+    DECLARE v_IsTerminal TINYINT DEFAULT NULL;
+    DECLARE v_RequiresReason TINYINT DEFAULT NULL;
+
+    SELECT MAX(UserID), MAX(ProcedureName), MAX(ContextID), MAX(Reason)
+    INTO v_ContextUserID, v_ProcedureName, v_ContextID, v_ContextReason
+    FROM OperationContext
+    WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER();
+
+    -- Only the migrated entity/operation pairs are accepted. Authority comes
+    -- from protected context, never caller-selected roles or operation names.
+    IF p_EntityType IS NULL OR v_ContextUserID IS NULL OR v_ContextID IS NULL
+       OR v_ProcedureName IS NULL OR NOT (
+           (p_EntityType = 'ServiceAppointment' AND v_ProcedureName = 'sp_SetServiceAppointmentStatus')
+           OR (p_EntityType = 'Repair' AND v_ProcedureName IN ('sp_SetRepairStatus', 'sp_CompleteRepair', 'sp_OverrideRepairCompletion'))
+           OR (p_EntityType = 'RepairEstimate' AND v_ProcedureName IN (
+               'sp_SubmitRepairEstimate', 'sp_DecideRepairEstimate',
+               'sp_ExpireRepairEstimate', 'sp_FinalizeRepairEstimate'))
+           OR (p_EntityType = 'Invoice' AND v_ProcedureName = 'sp_FinalizeInvoice')
+       ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Workflow validation requires a protected operation for this entity';
+    END IF;
+    CALL sp_ResolveActor(v_ContextUserID, v_ProcedureName, v_ActorUserID);
+    SELECT RoleType INTO v_RoleType FROM UserAccount WHERE UserID = v_ActorUserID;
+
+    IF p_EntityType = 'Repair' THEN
+        SET v_StatusIndicator = 'repair_status',
+            v_InvalidTransition = 'Invalid repair status transition',
+            v_TerminalState = 'Completed or cancelled repairs cannot be modified';
+        -- Preserve the completion entry-point error before edge/role checks,
+        -- even if setup policy accidentally grants a technician this edge.
+        IF v_ProcedureName = 'sp_SetRepairStatus' AND p_ToStatus = 'Completed'
+           AND NOT (p_FromStatus <=> p_ToStatus) THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52010, MESSAGE_TEXT = 'Repair completion requires a dedicated completion procedure';
+        END IF;
+        -- Override authority and reason cannot be weakened by metadata edits.
+        IF v_ProcedureName = 'sp_OverrideRepairCompletion' THEN
+            IF v_RoleType <> 'Manager' THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Repair completion override requires a Manager';
+            END IF;
+            IF v_ContextReason IS NULL OR NOT REGEXP_LIKE(v_ContextReason, '[^[:space:]]') THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Repair completion override requires a reason';
+            END IF;
+            IF NOT (CAST(p_Reason AS BINARY) <=> CAST(v_ContextReason AS BINARY)) THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Override reason must match protected operation context';
+            END IF;
+            IF p_ToStatus IS NULL OR p_ToStatus <> 'Completed' THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Repair override can only complete a repair';
+            END IF;
+        END IF;
+        -- Normal completion is never a generic status setter or a no-op.
+        IF v_ProcedureName = 'sp_CompleteRepair'
+           AND (p_FromStatus IS NULL OR p_FromStatus <> 'In Progress'
+                OR p_ToStatus IS NULL OR p_ToStatus <> 'Completed') THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Repair must be In Progress to be completed';
+        END IF;
+    ELSEIF p_EntityType = 'RepairEstimate' THEN
+        SET v_StatusIndicator = 'estimate_status',
+            v_InvalidTransition = 'Invalid estimate status transition',
+            v_TerminalState = 'Finalized estimates cannot be modified';
+        -- Each existing typed API retains its target scope. Policy cannot turn
+        -- submission/expiration into a decision or finalization operation.
+        IF v_ProcedureName = 'sp_DecideRepairEstimate'
+           AND (p_ToStatus IS NULL OR p_ToStatus NOT IN ('Approved', 'Rejected')) THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Decision must be Approved or Rejected';
+        END IF;
+        IF p_ToStatus IS NULL OR NOT (
+            (v_ProcedureName = 'sp_SubmitRepairEstimate' AND p_ToStatus = 'Pending Approval')
+            OR (v_ProcedureName = 'sp_DecideRepairEstimate' AND p_ToStatus IN ('Approved', 'Rejected'))
+            OR (v_ProcedureName = 'sp_ExpireRepairEstimate' AND p_ToStatus = 'Expired')
+            OR (v_ProcedureName = 'sp_FinalizeRepairEstimate' AND p_ToStatus = 'Finalized')
+        ) THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
+        END IF;
+    ELSEIF p_EntityType = 'Invoice' THEN
+        SET v_StatusIndicator = 'invoice_status',
+            v_InvalidTransition = 'Invalid invoice status transition',
+            v_TerminalState = 'Finalized invoices cannot be modified';
+        IF p_ToStatus IS NULL OR p_ToStatus <> 'Finalized' THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
+        END IF;
+    ELSE
+        SET v_StatusIndicator = 'appointment_status',
+            v_InvalidTransition = 'Invalid appointment status transition',
+            v_TerminalState = 'Completed, cancelled, or no-show appointments cannot be modified';
+    END IF;
+
+    -- Retain the indicator error for NULL/unknown status-setter targets,
+    -- including requests against an already-terminal record.
+    CALL sp_ValidateIndicator(v_StatusIndicator, p_ToStatus);
+    SELECT MAX(IsTerminal) INTO v_IsTerminal FROM WorkflowState
+    WHERE EntityType = p_EntityType AND Status = p_FromStatus;
+    IF v_IsTerminal IS NULL OR NOT EXISTS (
+        SELECT 1 FROM WorkflowState WHERE EntityType = p_EntityType AND Status = p_ToStatus
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
+    END IF;
+    IF p_EntityType = 'RepairEstimate' THEN
+        -- Rejected/Expired are workflow-terminal, but their permitted repeated
+        -- decision/expiration calls remain no-ops. Financial immutability is W2.
+        IF p_FromStatus = 'Finalized' THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = v_TerminalState;
+        END IF;
+        IF p_FromStatus <=> p_ToStatus THEN LEAVE validate_transition; END IF;
+        IF v_IsTerminal = 1 THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
+        END IF;
+    ELSEIF v_IsTerminal = 1 OR (p_EntityType = 'Invoice' AND p_FromStatus = 'Finalized') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = v_TerminalState;
+    END IF;
+
+    IF v_ProcedureName = 'sp_OverrideRepairCompletion' AND p_FromStatus <> 'In Progress' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Repair must be In Progress to be overridden';
+    END IF;
+
+    -- An authorized nonterminal no-op has no edge and needs no edge permission.
+    -- The public UPDATE still runs, preserving reason-only edits and auditing.
+    IF p_FromStatus <=> p_ToStatus THEN LEAVE validate_transition; END IF;
+
+    SELECT MAX(RequiresReason) INTO v_RequiresReason FROM WorkflowTransition
+    WHERE EntityType = p_EntityType AND FromStatus = p_FromStatus
+      AND ToStatus = p_ToStatus AND ProcedureName = v_ProcedureName;
+    IF v_RequiresReason IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM WorkflowTransitionRole
+        WHERE EntityType = p_EntityType AND FromStatus = p_FromStatus
+          AND ToStatus = p_ToStatus AND ProcedureName = v_ProcedureName AND RoleType = v_RoleType
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Responsible person is not entitled to this workflow transition';
+    END IF;
+    IF v_RequiresReason = 1 AND (p_Reason IS NULL OR TRIM(p_Reason) = '') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Workflow transition requires a reason';
+    END IF;
+END //
+
 CREATE PROCEDURE sp_CreateServiceAppointment(
     IN p_CustomerID INT,
     IN p_VehicleID INT,
@@ -504,6 +660,9 @@ BEGIN
     DECLARE v_PartCount INT DEFAULT 0;
     DECLARE v_AppointmentID INT DEFAULT NULL;
     DECLARE v_RepairStatus VARCHAR(20);
+    DECLARE v_VehicleID INT;
+    DECLARE v_ObservedTechnicianID INT;
+    DECLARE v_LockID INT;
     DECLARE v_AppointmentStatus VARCHAR(20);
     DECLARE v_AssignedTechnicianID INT;
     DECLARE v_ErrorMessage TEXT DEFAULT NULL;
@@ -583,31 +742,31 @@ BEGIN
 
     SET @context_id = v_CallContext;
 
-    -- Lock the repair and check that it exists
-    SELECT AppointmentID, Status
-    INTO v_AppointmentID, v_RepairStatus
-    FROM Repair
-    WHERE RepairID = p_RepairID
-    FOR UPDATE;
-
+    -- Discover immutable parent identity without locking the child first.
+    SELECT AppointmentID INTO v_AppointmentID FROM Repair WHERE RepairID = p_RepairID;
     IF v_AppointmentID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53001, MESSAGE_TEXT = 'Repair does not exist';
     END IF;
-
-    -- FRD: only an In Progress repair can be completed
-    IF v_RepairStatus <> 'In Progress' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Repair must be In Progress to be completed';
-    END IF;
-
-    -- Lock the appointment and check its status and assigned technician
-    SELECT Status, TechnicianID
-    INTO v_AppointmentStatus, v_AssignedTechnicianID
-    FROM ServiceAppointment
-    WHERE AppointmentID = v_AppointmentID
-    FOR UPDATE;
-
+    -- Scheduling resources precede appointment and repair locks. The probe
+    -- is not authoritative: reassignment is checked again under the parent lock.
+    SELECT VehicleID, TechnicianID INTO v_VehicleID, v_ObservedTechnicianID
+    FROM ServiceAppointment WHERE AppointmentID = v_AppointmentID;
+    SELECT VehicleID INTO v_LockID FROM Vehicle WHERE VehicleID = v_VehicleID FOR UPDATE;
+    SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = v_ObservedTechnicianID FOR UPDATE;
+    SELECT Status, TechnicianID INTO v_AppointmentStatus, v_AssignedTechnicianID
+    FROM ServiceAppointment WHERE AppointmentID = v_AppointmentID FOR UPDATE;
     IF v_AppointmentStatus IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 59002, MESSAGE_TEXT = 'Appointment for this repair does not exist';
+    END IF;
+    IF v_AssignedTechnicianID <> v_ObservedTechnicianID THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Appointment assignment changed concurrently; refresh and retry';
+    END IF;
+    SELECT Status INTO v_RepairStatus FROM Repair WHERE RepairID = p_RepairID FOR UPDATE;
+    IF v_RepairStatus IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53001, MESSAGE_TEXT = 'Repair does not exist';
+    END IF;
+    IF v_RepairStatus <> 'In Progress' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Repair must be In Progress to be completed';
     END IF;
 
     -- Work can only be completed while the vehicle is in the shop: the
@@ -631,6 +790,10 @@ BEGIN
     IF v_Count = 0 THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Recording user is not authorized to complete this repair';
     END IF;
+
+    -- Validate the normal-completion edge before inventory/usage writes. The
+    -- repair trigger revalidates the same operation on the final status UPDATE.
+    CALL sp_ValidateWorkflowTransition('Repair', v_RepairStatus, 'Completed', NULL);
 
     -- Audit triggers read these variables
     SET @app_user_id = p_RecordedByUserID;
@@ -663,7 +826,9 @@ BEGIN
         -- All entries are valid; combine duplicate PartIDs into one row
         DROP TEMPORARY TABLE IF EXISTS tmp_RepairParts;
         CREATE TEMPORARY TABLE tmp_RepairParts AS
-        SELECT jt.PartID, SUM(jt.Qty) AS Qty
+        SELECT jt.PartID, SUM(jt.Qty) AS Qty,
+               CAST(NULL AS DECIMAL(10,2)) AS CapturedPrice,
+               CAST(NULL AS DECIMAL(10,2)) AS CapturedCost
         FROM JSON_TABLE(p_Parts, '$[*]' COLUMNS (
                  PartID INT PATH '$.partId',
                  Qty    INT PATH '$.qty')) AS jt
@@ -671,33 +836,50 @@ BEGIN
 
         SELECT COUNT(*) INTO v_PartCount FROM tmp_RepairParts;
 
-        IF EXISTS (SELECT 1 FROM tmp_RepairParts t LEFT JOIN Part p ON p.PartID = t.PartID WHERE p.PartID IS NULL) THEN
-            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53004, MESSAGE_TEXT = 'Part does not exist';
-        END IF;
-        -- Lock every requested part; all must exist and be active
-        SELECT COUNT(*)
-        INTO v_Count
-        FROM Part p
-        JOIN tmp_RepairParts t ON t.PartID = p.PartID
-        WHERE p.ActiveStatus = 1
-        FOR UPDATE OF p;
-
-        IF v_Count <> v_PartCount THEN
-            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'A part does not exist or is inactive';
-        END IF;
-
-        -- Check inventory for every part before changing anything
-        -- (locking read so it sees the latest committed quantities)
-        SELECT COUNT(*)
-        INTO v_Count
-        FROM Part p
-        JOIN tmp_RepairParts t ON t.PartID = p.PartID
-        WHERE p.QuantityOnHand < t.Qty
-        FOR UPDATE OF p;
-
-        IF v_Count > 0 THEN
-            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54004, MESSAGE_TEXT = 'Insufficient parts inventory';
-        END IF;
+        -- Explicit PK-ordered locking avoids optimizer-dependent join lock order.
+        -- Capture prices from the same current rows used to validate stock.
+        BEGIN
+            DECLARE v_Done BOOLEAN DEFAULT FALSE;
+            DECLARE v_PartID INT;
+            DECLARE v_Qty DECIMAL(65,0);
+            DECLARE v_Active INT;
+            DECLARE v_Stock INT;
+            DECLARE v_Price, v_Cost DECIMAL(10,2);
+            DECLARE v_Missing, v_Inactive, v_Short INT DEFAULT 0;
+            DECLARE c_Parts CURSOR FOR SELECT PartID, Qty FROM tmp_RepairParts ORDER BY PartID;
+            DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_Done = TRUE;
+            OPEN c_Parts;
+            part_locks: LOOP
+                FETCH c_Parts INTO v_PartID, v_Qty;
+                IF v_Done THEN LEAVE part_locks; END IF;
+                SET v_Active = NULL;
+                BEGIN
+                    DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN END;
+                    SELECT ActiveStatus, QuantityOnHand, UnitSellingPrice, UnitCost
+                    INTO v_Active, v_Stock, v_Price, v_Cost
+                    FROM Part WHERE PartID = v_PartID FOR UPDATE;
+                END;
+                IF v_Active IS NULL THEN
+                    SET v_Missing = v_Missing + 1;
+                ELSE
+                    SET v_Inactive = v_Inactive + (v_Active <> 1);
+                    SET v_Short = v_Short + (v_Stock < v_Qty);
+                    UPDATE tmp_RepairParts SET CapturedPrice=v_Price, CapturedCost=v_Cost
+                    WHERE PartID=v_PartID;
+                END IF;
+            END LOOP;
+            CLOSE c_Parts;
+            -- Preserve missing/inactive/insufficient error precedence for a batch.
+            IF v_Missing > 0 THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53004, MESSAGE_TEXT = 'Part does not exist';
+            END IF;
+            IF v_Inactive > 0 THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'A part does not exist or is inactive';
+            END IF;
+            IF v_Short > 0 THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54004, MESSAGE_TEXT = 'Insufficient parts inventory';
+            END IF;
+        END;
 
         -- Record all parts, capturing the current price and cost
         INSERT INTO PartsUsage (
@@ -709,10 +891,9 @@ BEGIN
             UnitCostAtTimeOfUse,
             RecordedDateTime
         )
-        SELECT p_RepairID, p.PartID, p_RecordedByUserID, t.Qty,
-               p.UnitSellingPrice, p.UnitCost, NOW()
-        FROM Part p
-        JOIN tmp_RepairParts t ON t.PartID = p.PartID;
+        SELECT p_RepairID, t.PartID, p_RecordedByUserID, t.Qty,
+               t.CapturedPrice, t.CapturedCost, NOW()
+        FROM tmp_RepairParts t ORDER BY t.PartID;
 
         -- Reduce inventory for all parts
         UPDATE Part p
@@ -1691,6 +1872,17 @@ BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
     DECLARE v_LockID INT;
+    DECLARE v_VehicleID INT DEFAULT NULL;
+    DECLARE v_ObservedTechnicianID INT;
+    DECLARE v_CurrentVehicleID INT;
+    DECLARE v_CurrentTechnicianID INT;
+    DECLARE v_FirstTechnicianID INT;
+    DECLARE v_SecondTechnicianID INT;
+    DECLARE v_CurrentStatus VARCHAR(20);
+    DECLARE v_CurrentDateTime DATETIME;
+    DECLARE v_CurrentDuration INT;
+    DECLARE v_Count INT DEFAULT 0;
+    DECLARE v_EndDateTime DATETIME;
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -1742,14 +1934,74 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_UpdateServiceAppointment', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    -- Keep the appointment, vehicle, and technician lock order.
-    SELECT AppointmentID, VehicleID INTO v_RecordID, v_LockID
+    -- Probe immutable vehicle identity without taking an appointment lock.
+    -- Booking and rescheduling acquire vehicle, technicians in ascending ID
+    -- order (both assignments for a move), then appointment rows.
+    SELECT VehicleID, TechnicianID INTO v_VehicleID, v_ObservedTechnicianID
+    FROM ServiceAppointment WHERE AppointmentID = p_AppointmentID;
+    IF v_VehicleID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    SET v_RecordID = p_AppointmentID;
+    SELECT VehicleID INTO v_LockID FROM Vehicle WHERE VehicleID = v_VehicleID FOR UPDATE;
+    SET v_FirstTechnicianID = LEAST(v_ObservedTechnicianID, COALESCE(p_TechnicianID, v_ObservedTechnicianID));
+    SET v_SecondTechnicianID = GREATEST(v_ObservedTechnicianID, COALESCE(p_TechnicianID, v_ObservedTechnicianID));
+    SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = v_FirstTechnicianID FOR UPDATE;
+    IF v_SecondTechnicianID <> v_FirstTechnicianID THEN
+        SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = v_SecondTechnicianID FOR UPDATE;
+    END IF;
+
+    -- Re-read under lock: a concurrent reassignment may invalidate the probe.
+    SET v_RecordID = NULL;
+    SELECT AppointmentID, VehicleID, TechnicianID, Status, AppointmentDateTime, EstimatedDuration
+    INTO v_RecordID, v_CurrentVehicleID, v_CurrentTechnicianID, v_CurrentStatus, v_CurrentDateTime, v_CurrentDuration
     FROM ServiceAppointment WHERE AppointmentID = p_AppointmentID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
-    SELECT VehicleID INTO v_LockID FROM Vehicle WHERE VehicleID = v_LockID FOR UPDATE;
-    SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = p_TechnicianID FOR UPDATE;
+    IF v_CurrentVehicleID <> v_VehicleID OR v_CurrentTechnicianID <> v_ObservedTechnicianID THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54001, MESSAGE_TEXT = 'Appointment assignment changed concurrently; refresh and retry';
+    END IF;
+
+    -- Preserve validation precedence and no-op/closed-record behavior. The
+    -- triggers retain provenance, terminal-state, and field constraints.
+    IF TRIM(p_ServiceRequestDescription) = '' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'ServiceAppointment.ServiceRequestDescription cannot be blank';
+    END IF;
+    IF p_EstimatedDuration > 1440 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51001, MESSAGE_TEXT = 'Invalid appointment information';
+    END IF;
+    IF v_CurrentStatus IN ('Scheduled', 'Checked In', 'In Progress')
+       AND (NOT (v_CurrentDateTime <=> p_AppointmentDateTime)
+            OR NOT (v_CurrentDuration <=> p_EstimatedDuration)
+            OR NOT (v_CurrentTechnicianID <=> p_TechnicianID)) THEN
+        SELECT COUNT(*) INTO v_Count FROM Technician
+        WHERE TechnicianID = p_TechnicianID AND ActiveStatus = 1 FOR UPDATE;
+        IF v_Count = 0 THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Technician does not exist or is inactive';
+        END IF;
+        SET v_EndDateTime = DATE_ADD(p_AppointmentDateTime, INTERVAL p_EstimatedDuration MINUTE);
+        -- Current locking reads see commits made while resource locks were
+        -- awaited; the earlier identity probe may have established an old snapshot.
+        SELECT COUNT(*) INTO v_Count FROM ServiceAppointment
+        WHERE VehicleID = v_VehicleID AND AppointmentID <> p_AppointmentID
+          AND Status IN ('Scheduled', 'Checked In', 'In Progress')
+          AND AppointmentDateTime < v_EndDateTime
+          AND DATE_ADD(AppointmentDateTime, INTERVAL EstimatedDuration MINUTE) > p_AppointmentDateTime
+        FOR UPDATE;
+        IF v_Count > 0 THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54001, MESSAGE_TEXT = 'Vehicle already has a conflicting appointment';
+        END IF;
+        SELECT COUNT(*) INTO v_Count FROM ServiceAppointment
+        WHERE TechnicianID = p_TechnicianID AND AppointmentID <> p_AppointmentID
+          AND Status IN ('Scheduled', 'Checked In', 'In Progress')
+          AND AppointmentDateTime < v_EndDateTime
+          AND DATE_ADD(AppointmentDateTime, INTERVAL EstimatedDuration MINUTE) > p_AppointmentDateTime
+        FOR UPDATE;
+        IF v_Count > 0 THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54001, MESSAGE_TEXT = 'Technician already has a conflicting appointment';
+        END IF;
+    END IF;
     UPDATE ServiceAppointment SET TechnicianID = p_TechnicianID, AppointmentDateTime = p_AppointmentDateTime,
         ServiceRequestDescription = p_ServiceRequestDescription, EstimatedDuration = p_EstimatedDuration
     WHERE AppointmentID = p_AppointmentID;
@@ -1772,6 +2024,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -1823,10 +2076,12 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_SetServiceAppointmentStatus', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT AppointmentID INTO v_RecordID FROM ServiceAppointment WHERE AppointmentID = p_AppointmentID FOR UPDATE;
+    SELECT AppointmentID, Status INTO v_RecordID, v_CurrentStatus
+    FROM ServiceAppointment WHERE AppointmentID = p_AppointmentID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
+    CALL sp_ValidateWorkflowTransition('ServiceAppointment', v_CurrentStatus, p_Status, p_CancellationReason);
     UPDATE ServiceAppointment SET Status = p_Status, CancellationReason = p_CancellationReason
     WHERE AppointmentID = p_AppointmentID;
 
@@ -1930,6 +2185,8 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_AppointmentID INT DEFAULT NULL;
+    DECLARE v_LockID INT;
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -1981,6 +2238,12 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_UpdateRepair', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
+    SELECT AppointmentID INTO v_AppointmentID FROM Repair WHERE RepairID = p_RepairID;
+    IF v_AppointmentID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    SELECT AppointmentID INTO v_LockID FROM ServiceAppointment
+    WHERE AppointmentID = v_AppointmentID FOR UPDATE;
     SELECT RepairID INTO v_RecordID FROM Repair WHERE RepairID = p_RepairID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
@@ -2009,6 +2272,12 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_AppointmentID INT DEFAULT NULL;
+    DECLARE v_LockID INT;
+    DECLARE v_CurrentStatus VARCHAR(20);
+    DECLARE v_VehicleID INT;
+    DECLARE v_ObservedTechnicianID INT;
+    DECLARE v_AssignedTechnicianID INT;
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2060,17 +2329,142 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_SetRepairStatus', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT RepairID INTO v_RecordID FROM Repair WHERE RepairID = p_RepairID FOR UPDATE;
+    SELECT AppointmentID INTO v_AppointmentID FROM Repair WHERE RepairID = p_RepairID;
+    IF v_AppointmentID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    -- Scheduling resources precede appointment and repair locks. The probe
+    -- is not authoritative: reassignment is checked again under the parent lock.
+    SELECT VehicleID, TechnicianID INTO v_VehicleID, v_ObservedTechnicianID
+    FROM ServiceAppointment WHERE AppointmentID = v_AppointmentID;
+    SELECT VehicleID INTO v_LockID FROM Vehicle WHERE VehicleID = v_VehicleID FOR UPDATE;
+    SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = v_ObservedTechnicianID FOR UPDATE;
+    SELECT TechnicianID INTO v_AssignedTechnicianID FROM ServiceAppointment
+    WHERE AppointmentID = v_AppointmentID FOR UPDATE;
+    IF v_AssignedTechnicianID <> v_ObservedTechnicianID THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Appointment assignment changed concurrently; refresh and retry';
+    END IF;
+    SELECT RepairID, Status INTO v_RecordID, v_CurrentStatus
+    FROM Repair WHERE RepairID = p_RepairID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
     IF EXISTS (SELECT 1 FROM UserAccount WHERE UserID = v_ActorUserID AND RoleType = 'Technician')
-       AND NOT EXISTS (SELECT 1 FROM Repair r JOIN ServiceAppointment a ON a.AppointmentID = r.AppointmentID
-                       JOIN UserAccount u ON u.TechnicianID = a.TechnicianID
-                       WHERE r.RepairID = p_RepairID AND u.UserID = v_ActorUserID) THEN
+       AND NOT EXISTS (SELECT 1 FROM UserAccount u
+                       WHERE u.UserID = v_ActorUserID AND u.TechnicianID = v_AssignedTechnicianID) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Technicians may only update their own assigned repairs';
     END IF;
+    CALL sp_ValidateWorkflowTransition('Repair', v_CurrentStatus, p_Status, NULL);
     UPDATE Repair SET Status = p_Status
+    WHERE RepairID = p_RepairID;
+
+    DELETE FROM OperationContext WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER() AND ContextID = v_CallContext;
+    SET v_CommitAttempted = TRUE;
+    COMMIT AND NO CHAIN NO RELEASE;
+    SET v_TransactionStarted = FALSE;
+    SET @app_user_id = NULL, @adj_reason = NULL, @context_id = NULL;
+    SELECT v_RecordID AS RepairID;
+END //
+
+CREATE PROCEDURE sp_OverrideRepairCompletion(
+    IN p_RepairID INT,
+    IN p_Reason VARCHAR(500),
+    IN p_ActorUserID INT
+)
+SQL SECURITY DEFINER
+BEGIN
+    DECLARE v_ActorUserID INT;
+    DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_AppointmentID INT DEFAULT NULL;
+    DECLARE v_LockID INT;
+    DECLARE v_CurrentStatus VARCHAR(20);
+    DECLARE v_AppointmentStatus VARCHAR(20);
+    DECLARE v_VehicleID INT;
+    DECLARE v_ObservedTechnicianID INT;
+    DECLARE v_AssignedTechnicianID INT;
+    DECLARE v_CallContext CHAR(36);
+    DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
+    DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
+    DECLARE v_RollbackSucceeded BOOLEAN DEFAULT TRUE;
+    DECLARE v_ErrorState, v_ConditionState CHAR(5);
+    DECLARE v_ErrorNumber, v_ConditionNumber INT;
+    DECLARE v_ErrorMessage, v_ConditionMessage TEXT;
+    DECLARE v_ConditionCount INT;
+    DECLARE v_ConditionIndex INT DEFAULT 1;
+    DECLARE v_Outcome VARCHAR(16) DEFAULT 'unknown';
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        GET STACKED DIAGNOSTICS v_ConditionCount = NUMBER;
+        GET STACKED DIAGNOSTICS CONDITION 1
+            v_ErrorState = RETURNED_SQLSTATE, v_ErrorNumber = MYSQL_ERRNO, v_ErrorMessage = MESSAGE_TEXT;
+        WHILE v_ConditionIndex <= v_ConditionCount DO
+            GET STACKED DIAGNOSTICS CONDITION v_ConditionIndex
+                v_ConditionState = RETURNED_SQLSTATE, v_ConditionNumber = MYSQL_ERRNO,
+                v_ConditionMessage = MESSAGE_TEXT;
+            IF LEFT(v_ConditionState, 2) NOT IN ('00', '01', '02') AND v_ConditionNumber NOT IN (1196, 1751, 1752) THEN
+                SET v_ErrorState = v_ConditionState, v_ErrorNumber = v_ConditionNumber, v_ErrorMessage = v_ConditionMessage;
+            END IF;
+            SET v_ConditionIndex = v_ConditionIndex + 1;
+        END WHILE;
+        IF v_TransactionStarted THEN
+            BEGIN
+                DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET v_RollbackSucceeded = FALSE;
+                ROLLBACK AND NO CHAIN NO RELEASE;
+            END;
+            IF v_RollbackSucceeded AND NOT v_CommitAttempted THEN SET v_Outcome = 'rolled_back'; END IF;
+        ELSEIF NOT v_CommitAttempted THEN SET v_Outcome = 'not_started'; END IF;
+        IF v_RollbackSucceeded THEN
+            BEGIN
+                DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END;
+                CALL sp_TryRecordRejectedDiagnostic(p_ActorUserID, 'sp_OverrideRepairCompletion', 'Repair', v_RecordID,
+                    v_ErrorMessage, JSON_OBJECT('RecordID', v_RecordID, 'Reason', p_Reason), v_CallContext, v_ErrorState, v_ErrorNumber, v_Outcome);
+            END;
+        END IF;
+        SET @app_user_id = NULL, @adj_reason = NULL, @context_id = NULL;
+        RESIGNAL;
+    END;
+
+    SET v_CallContext = UUID();
+    CALL sp_ResolveActor(p_ActorUserID, 'sp_OverrideRepairCompletion', v_ActorUserID);
+    IF NOT EXISTS (SELECT 1 FROM UserAccount WHERE UserID=v_ActorUserID AND RoleType='Manager') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52006, MESSAGE_TEXT='Repair completion override requires a Manager';
+    END IF;
+    IF p_Reason IS NULL OR NOT REGEXP_LIKE(p_Reason, '[^[:space:]]') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=51004, MESSAGE_TEXT='Repair completion override requires a reason';
+    END IF;
+    SET p_Reason=TRIM(p_Reason);
+    START TRANSACTION;
+    SET v_TransactionStarted = TRUE;
+    INSERT INTO OperationContext (ConnectionID, SessionAccount, UserID, ProcedureName, ContextID, Reason)
+    VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_OverrideRepairCompletion', v_CallContext, p_Reason);
+    SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
+
+    SELECT AppointmentID INTO v_AppointmentID FROM Repair WHERE RepairID = p_RepairID;
+    IF v_AppointmentID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    -- Scheduling resources precede appointment and repair locks. The probe
+    -- is not authoritative: reassignment is checked again under the parent lock.
+    SELECT VehicleID, TechnicianID INTO v_VehicleID, v_ObservedTechnicianID
+    FROM ServiceAppointment WHERE AppointmentID = v_AppointmentID;
+    SELECT VehicleID INTO v_LockID FROM Vehicle WHERE VehicleID = v_VehicleID FOR UPDATE;
+    SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = v_ObservedTechnicianID FOR UPDATE;
+    SELECT TechnicianID, Status INTO v_AssignedTechnicianID, v_AppointmentStatus FROM ServiceAppointment
+    WHERE AppointmentID = v_AppointmentID FOR UPDATE;
+    IF v_AssignedTechnicianID <> v_ObservedTechnicianID THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Appointment assignment changed concurrently; refresh and retry';
+    END IF;
+    SELECT RepairID, Status INTO v_RecordID, v_CurrentStatus
+    FROM Repair WHERE RepairID = p_RepairID FOR UPDATE;
+    IF v_RecordID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    CALL sp_ValidateWorkflowTransition('Repair', v_CurrentStatus, 'Completed', p_Reason);
+    IF v_AppointmentStatus IS NULL OR v_AppointmentStatus <> 'In Progress' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=54005, MESSAGE_TEXT='Appointment must be In Progress to override a repair';
+    END IF;
+    UPDATE Repair SET Status = 'Completed'
     WHERE RepairID = p_RepairID;
 
     DELETE FROM OperationContext WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER() AND ContextID = v_CallContext;
@@ -2091,6 +2485,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_LockID INT;
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2142,6 +2537,9 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_CreateRepairEstimate', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
+    -- Parent lifecycle and concurrent document creation share this lock.
+    SELECT AppointmentID INTO v_LockID FROM ServiceAppointment
+    WHERE AppointmentID = p_AppointmentID FOR UPDATE;
     INSERT INTO RepairEstimate (AppointmentID, CreatedByUserID, EstimateDate, Status, TotalAmount)
     VALUES (p_AppointmentID, v_ActorUserID, p_EstimateDate, 'Draft', p_TotalAmount);
     SET v_RecordID = LAST_INSERT_ID();
@@ -2238,6 +2636,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2289,10 +2688,12 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_FinalizeRepairEstimate', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT EstimateID INTO v_RecordID FROM RepairEstimate WHERE EstimateID = p_EstimateID FOR UPDATE;
+    SELECT EstimateID, Status INTO v_RecordID, v_CurrentStatus
+    FROM RepairEstimate WHERE EstimateID = p_EstimateID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
+    CALL sp_ValidateWorkflowTransition('RepairEstimate', v_CurrentStatus, 'Finalized', NULL);
     UPDATE RepairEstimate SET Status = 'Finalized'
     WHERE EstimateID = p_EstimateID;
 
@@ -2314,6 +2715,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_LockID INT;
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2365,6 +2767,9 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_CreateInvoice', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
+    -- Parent lifecycle and concurrent document creation share this lock.
+    SELECT AppointmentID INTO v_LockID FROM ServiceAppointment
+    WHERE AppointmentID = p_AppointmentID FOR UPDATE;
     INSERT INTO Invoice (AppointmentID, CreatedByUserID, InvoiceDate, Status, TotalAmount)
     VALUES (p_AppointmentID, v_ActorUserID, p_InvoiceDate, 'Draft', p_TotalAmount);
     SET v_RecordID = LAST_INSERT_ID();
@@ -2461,6 +2866,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2512,10 +2918,12 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_FinalizeInvoice', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT InvoiceID INTO v_RecordID FROM Invoice WHERE InvoiceID = p_InvoiceID FOR UPDATE;
+    SELECT InvoiceID, Status INTO v_RecordID, v_CurrentStatus
+    FROM Invoice WHERE InvoiceID = p_InvoiceID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
+    CALL sp_ValidateWorkflowTransition('Invoice', v_CurrentStatus, 'Finalized', NULL);
     UPDATE Invoice SET Status = 'Finalized'
     WHERE InvoiceID = p_InvoiceID;
 
@@ -2535,6 +2943,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2586,10 +2995,12 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_SubmitRepairEstimate', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT EstimateID INTO v_RecordID FROM RepairEstimate WHERE EstimateID = p_EstimateID FOR UPDATE;
+    SELECT EstimateID, Status INTO v_RecordID, v_CurrentStatus
+    FROM RepairEstimate WHERE EstimateID = p_EstimateID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
+    CALL sp_ValidateWorkflowTransition('RepairEstimate', v_CurrentStatus, 'Pending Approval', NULL);
     UPDATE RepairEstimate SET Status = 'Pending Approval'
     WHERE EstimateID = p_EstimateID;
 
@@ -2609,6 +3020,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2660,10 +3072,12 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_ExpireRepairEstimate', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT EstimateID INTO v_RecordID FROM RepairEstimate WHERE EstimateID = p_EstimateID FOR UPDATE;
+    SELECT EstimateID, Status INTO v_RecordID, v_CurrentStatus
+    FROM RepairEstimate WHERE EstimateID = p_EstimateID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
+    CALL sp_ValidateWorkflowTransition('RepairEstimate', v_CurrentStatus, 'Expired', NULL);
     UPDATE RepairEstimate SET Status = 'Expired'
     WHERE EstimateID = p_EstimateID;
 
@@ -2684,6 +3098,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2735,13 +3150,15 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_DecideRepairEstimate', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT EstimateID INTO v_RecordID FROM RepairEstimate WHERE EstimateID = p_EstimateID FOR UPDATE;
+    SELECT EstimateID, Status INTO v_RecordID, v_CurrentStatus
+    FROM RepairEstimate WHERE EstimateID = p_EstimateID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
     IF p_Decision IS NULL OR p_Decision NOT IN ('Approved', 'Rejected') THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Decision must be Approved or Rejected';
     END IF;
+    CALL sp_ValidateWorkflowTransition('RepairEstimate', v_CurrentStatus, p_Decision, NULL);
     UPDATE RepairEstimate SET Status = p_Decision
     WHERE EstimateID = p_EstimateID;
 
@@ -2821,8 +3238,10 @@ BEGIN
     IF v_ParentStatus IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested parent record does not exist';
     END IF;
-    IF v_ParentStatus = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Finalized line items cannot be modified';
+    IF v_ParentStatus IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+       OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                    WHERE EntityType='RepairEstimate' AND Status=v_ParentStatus), 1)=1 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Financially locked estimate line items cannot be modified';
     END IF;
     INSERT INTO EstimateLineItem (EstimateID, LineNumber, Description, Quantity, UnitPrice, LineTotal)
     VALUES (p_EstimateID, p_LineNumber, p_Description, p_Quantity, p_UnitPrice, p_Quantity*p_UnitPrice);
@@ -2904,8 +3323,10 @@ BEGIN
     IF v_ParentStatus IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested parent record does not exist';
     END IF;
-    IF v_ParentStatus = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Finalized line items cannot be modified';
+    IF v_ParentStatus IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+       OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                    WHERE EntityType='RepairEstimate' AND Status=v_ParentStatus), 1)=1 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Financially locked estimate line items cannot be modified';
     END IF;
     SELECT LineNumber INTO v_RecordID FROM EstimateLineItem WHERE EstimateID = p_EstimateID AND LineNumber = p_LineNumber FOR UPDATE;
     IF v_RecordID IS NULL THEN
@@ -2991,8 +3412,10 @@ BEGIN
     IF v_ParentStatus IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested parent record does not exist';
     END IF;
-    IF v_ParentStatus = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Finalized line items cannot be modified';
+    IF v_ParentStatus IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+       OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                    WHERE EntityType='RepairEstimate' AND Status=v_ParentStatus), 1)=1 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Financially locked estimate line items cannot be modified';
     END IF;
     SELECT LineNumber INTO v_RecordID FROM EstimateLineItem WHERE EstimateID = p_EstimateID AND LineNumber = p_LineNumber FOR UPDATE;
     IF v_RecordID IS NULL THEN
@@ -3101,6 +3524,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentInvoiceID INT;
     DECLARE v_InvoiceID INT;
     DECLARE v_ParentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
@@ -3154,7 +3578,7 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_UpdateInvoiceLineItem', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT InvoiceID INTO v_InvoiceID FROM InvoiceLineItem WHERE InvoiceLineItemID = p_InvoiceLineItemID FOR UPDATE;
+    SELECT InvoiceID INTO v_InvoiceID FROM InvoiceLineItem WHERE InvoiceLineItemID = p_InvoiceLineItemID;
     SELECT InvoiceID, Status INTO v_InvoiceID, v_ParentStatus FROM Invoice WHERE InvoiceID = v_InvoiceID FOR UPDATE;
     IF v_ParentStatus IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested parent record does not exist';
@@ -3162,8 +3586,16 @@ BEGIN
     IF v_ParentStatus = 'Finalized' THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Finalized line items cannot be modified';
     END IF;
-    -- The first locking read already holds this line; set its audit ID only after parent checks.
-    SET v_RecordID = p_InvoiceLineItemID;
+    -- The initial lookup only discovers the immutable parent. Lock the line
+    -- after the header, and recheck existence/binding against current data.
+    SELECT InvoiceLineItemID, InvoiceID INTO v_RecordID, v_CurrentInvoiceID
+    FROM InvoiceLineItem WHERE InvoiceLineItemID = p_InvoiceLineItemID FOR UPDATE;
+    IF v_RecordID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    IF v_CurrentInvoiceID <> v_InvoiceID THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'A line item cannot be moved to another invoice';
+    END IF;
     UPDATE InvoiceLineItem
     SET Description = p_Description,
         Quantity = p_Quantity,
@@ -3187,6 +3619,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentInvoiceID INT;
     DECLARE v_InvoiceID INT;
     DECLARE v_ParentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
@@ -3240,7 +3673,7 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_DeleteInvoiceLineItem', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT InvoiceID INTO v_InvoiceID FROM InvoiceLineItem WHERE InvoiceLineItemID = p_InvoiceLineItemID FOR UPDATE;
+    SELECT InvoiceID INTO v_InvoiceID FROM InvoiceLineItem WHERE InvoiceLineItemID = p_InvoiceLineItemID;
     SELECT InvoiceID, Status INTO v_InvoiceID, v_ParentStatus FROM Invoice WHERE InvoiceID = v_InvoiceID FOR UPDATE;
     IF v_ParentStatus IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested parent record does not exist';
@@ -3248,8 +3681,16 @@ BEGIN
     IF v_ParentStatus = 'Finalized' THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Finalized line items cannot be modified';
     END IF;
-    -- The first locking read already holds this line; set its audit ID only after parent checks.
-    SET v_RecordID = p_InvoiceLineItemID;
+    -- The initial lookup only discovers the immutable parent. Lock the line
+    -- after the header, and recheck existence/binding against current data.
+    SELECT InvoiceLineItemID, InvoiceID INTO v_RecordID, v_CurrentInvoiceID
+    FROM InvoiceLineItem WHERE InvoiceLineItemID = p_InvoiceLineItemID FOR UPDATE;
+    IF v_RecordID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    IF v_CurrentInvoiceID <> v_InvoiceID THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'A line item cannot be moved to another invoice';
+    END IF;
     DELETE FROM InvoiceLineItem WHERE InvoiceLineItemID = p_InvoiceLineItemID;
 
     DELETE FROM OperationContext WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER() AND ContextID = v_CallContext;

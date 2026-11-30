@@ -198,9 +198,9 @@ class CurrentAcceptanceTests(RegisteredActorMixin, support.DisposableMySQLTestCa
             f"WHERE Action='Reschedule' AND AffectedRecordID={appointment} ORDER BY AuditLogID DESC LIMIT 1;"), '2\tsa_amy@localhost\t1')
         boundary = int(self.value('SELECT MAX(AuditLogID) FROM AuditLog;'))
         with self.temporary_grants('sa_amy', 'ServiceAppointment', 'UPDATE'):
-            self.actor('sa_amy', f'UPDATE ServiceAppointment SET AppointmentDateTime=AppointmentDateTime+INTERVAL 1 DAY WHERE AppointmentID={appointment};')
-        self.assertEqual(self.value(f'SELECT COUNT(*),SUM(ContextID IS NULL) FROM AuditLog WHERE AuditLogID>{boundary} '
-                                   "AND Action='Reschedule';"), '1\t1')
+            self.actor('sa_amy', f'UPDATE ServiceAppointment SET AppointmentDateTime=AppointmentDateTime+INTERVAL 1 DAY WHERE AppointmentID={appointment};', 'VSM_OPERATION_DENIED')
+        self.assertEqual(self.value(f'SELECT COUNT(*) FROM AuditLog WHERE AuditLogID>{boundary} '
+                                   "AND Action='Reschedule';"), '0')
 
     def test_invoice_noops_and_draft_line_edits_keep_the_audit_contract(self):
         before = self.application_snapshot()

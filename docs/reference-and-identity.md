@@ -108,6 +108,12 @@ actors. Parent/key/provenance fields cannot be reassigned. New repairs start Ope
 Draft estimates/invoices cannot prefill decision fields. Event timestamps come
 from the actual database UTC clock, including protection from caller timestamp
 and time-zone overrides. Parts usage captures sale/cost prices at completion.
+Manager override is a separate `sp_OverrideRepairCompletion` operation with native
+manager EXECUTE, manager procedure/transition permissions, and independent manager
+checks. Services need exact delegation to the responsible manager for that operation.
+Its nonblank reason is stored in protected OperationContext and correlated across
+audit/event/history; session variables cannot provide it. Generic status completion
+is denied for all roles. See [Manager Repair Override](procedure-operations.md#w4-manager-repair-override).
 
 New audit/history rows record the session separately from the responsible person.
 Unverified rejection attempts can retain a NULL person, with the claimed identity

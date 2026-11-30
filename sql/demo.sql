@@ -152,7 +152,7 @@ FROM RepairHistory WHERE RepairID=@repair;
 SELECT 'DEMO_CHECK', 'no operation context leaked', COUNT(*)=0 FROM OperationContext;
 SELECT 'DEMO_CHECK', 'no temporal write context leaked', COUNT(*)=0 FROM TemporalWriteContext;
 SELECT 'DEMO_CHECK', 'no schema objects were added',
-    (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE')=38
+    (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE')=41
     AND (SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE())=6
-    AND (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE())=45
+    AND (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE())=47
     AND (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE())=187;

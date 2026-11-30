@@ -38,7 +38,7 @@ uses real application accounts for mutations.
 
 No script changes schema, grants, or data. The automated demonstration tests execute
 all four files inside a read-only session, compare every application row afterward,
-and revalidate all 276 definitions. The full test suite also checks the production
+and revalidate all 281 definitions. The full test suite also checks the production
 bounded temporal reader, its filters, and indexed pagination over generated events.
 
 ## Interpreting measurements

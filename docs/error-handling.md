@@ -13,7 +13,7 @@ File 04 contains classifiers, public handlers, protected diagnostic writers,
 `sp_RecordRejectedAttempt`, and audit-reader cleanup. File 05 raises stable
 MYSQL_ERRNO values from validation, authorization, provenance, and history guards.
 File 01 owns the audit columns. [Fresh installation](../README.md#fresh-installation)
-loads these current definitions once and runs all 45 SQL assertions.
+loads these current definitions once and runs all 52 SQL assertions.
 [Read-only validation](../README.md#read-only-schema-validation) does not run
 error-producing business tests or rewrite application data.
 

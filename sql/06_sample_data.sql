@@ -348,6 +348,7 @@ INSERT INTO IndicatorValue(IndicatorName,ValueCode,Description,DisplayOrder) VAL
 ('procedure_name','sp_SubmitRepairEstimate','sp_SubmitRepairEstimate',30),
 ('procedure_name','sp_ExpireRepairEstimate','sp_ExpireRepairEstimate',31),
 ('procedure_name','sp_DecideRepairEstimate','sp_DecideRepairEstimate',32),
+('procedure_name','sp_OverrideRepairCompletion','sp_OverrideRepairCompletion',39),
 ('procedure_name','sp_CreateEstimateLineItem','sp_CreateEstimateLineItem',33),
 ('procedure_name','sp_UpdateEstimateLineItem','sp_UpdateEstimateLineItem',34),
 ('procedure_name','sp_DeleteEstimateLineItem','sp_DeleteEstimateLineItem',35),
@@ -378,6 +379,7 @@ INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES
 ('Manager','sp_UpdateRepair'),
 ('Technician','sp_SetRepairStatus'),
 ('Manager','sp_SetRepairStatus'),
+('Manager','sp_OverrideRepairCompletion'),
 ('Service Advisor','sp_CreateRepairEstimate'),
 ('Manager','sp_CreateRepairEstimate'),
 ('Service Advisor','sp_UpdateRepairEstimate'),
@@ -407,6 +409,54 @@ INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES
 ('Manager','sp_UpdateInvoiceLineItem'),
 ('Service Advisor','sp_DeleteInvoiceLineItem'),
 ('Manager','sp_DeleteInvoiceLineItem');
+
+-- Step 4C enforces this policy for all four business workflows.
+-- W2 seals estimate finances at approval/rejection/expiration. The current
+-- dedicated manager repair-completion override requires a recorded reason.
+INSERT INTO WorkflowState (EntityType,Status,IsInitial,IsTerminal,LocksFinancialContent) VALUES
+('ServiceAppointment','Scheduled',1,0,0),
+('ServiceAppointment','Checked In',0,0,0),
+('ServiceAppointment','In Progress',0,0,0),
+('ServiceAppointment','Completed',0,1,0),
+('ServiceAppointment','Cancelled',0,1,0),
+('ServiceAppointment','No Show',0,1,0),
+('Repair','Open',1,0,0),
+('Repair','In Progress',0,0,0),
+('Repair','Completed',0,1,0),
+('Repair','Cancelled',0,1,0),
+('RepairEstimate','Draft',1,0,0),
+('RepairEstimate','Pending Approval',0,0,0),
+('RepairEstimate','Approved',0,0,1),
+('RepairEstimate','Rejected',0,1,1),
+('RepairEstimate','Expired',0,1,1),
+('RepairEstimate','Finalized',0,1,1),
+('Invoice','Draft',1,0,0),
+('Invoice','Finalized',0,1,1);
+
+-- ProcedureName is the operation key: normal and supervisor completion have
+-- separate permission rows even though they share the same source/destination.
+INSERT INTO WorkflowTransition (EntityType,FromStatus,ToStatus,ProcedureName,RequiresReason) VALUES
+('ServiceAppointment','Scheduled','Checked In','sp_SetServiceAppointmentStatus',0),
+('ServiceAppointment','Scheduled','Cancelled','sp_SetServiceAppointmentStatus',0),
+('ServiceAppointment','Scheduled','No Show','sp_SetServiceAppointmentStatus',0),
+('ServiceAppointment','Checked In','In Progress','sp_SetServiceAppointmentStatus',0),
+('ServiceAppointment','In Progress','Completed','sp_SetServiceAppointmentStatus',0),
+('Repair','Open','In Progress','sp_SetRepairStatus',0),
+('Repair','Open','Cancelled','sp_SetRepairStatus',0),
+('Repair','In Progress','Cancelled','sp_SetRepairStatus',0),
+('Repair','In Progress','Completed','sp_OverrideRepairCompletion',1),
+('Repair','In Progress','Completed','sp_CompleteRepair',0),
+('RepairEstimate','Draft','Pending Approval','sp_SubmitRepairEstimate',0),
+('RepairEstimate','Pending Approval','Approved','sp_DecideRepairEstimate',0),
+('RepairEstimate','Pending Approval','Rejected','sp_DecideRepairEstimate',0),
+('RepairEstimate','Pending Approval','Expired','sp_ExpireRepairEstimate',0),
+('RepairEstimate','Approved','Finalized','sp_FinalizeRepairEstimate',0),
+('Invoice','Draft','Finalized','sp_FinalizeInvoice',0);
+
+INSERT INTO WorkflowTransitionRole (EntityType,FromStatus,ToStatus,ProcedureName,RoleType)
+SELECT t.EntityType,t.FromStatus,t.ToStatus,t.ProcedureName,p.RoleType
+FROM WorkflowTransition t
+JOIN RoleProcedurePermission p ON p.ProcedureName=t.ProcedureName;
 
 SET timestamp = 0;
 

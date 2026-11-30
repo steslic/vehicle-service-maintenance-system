@@ -5,8 +5,8 @@
 This ER diagram represents the database design for the Vehicle Service and Maintenance Management System.
 
 The [editable diagram](vehicle-service-erd.drawio) focuses on core business
-relationships. The complete current 38-table schema, including reference/security
-metadata, protected contexts, and mirrored histories, is authoritative in
+relationships. The complete current 41-table schema, including reference/security
+metadata, metadata-driven workflow policy, protected contexts, and mirrored histories, is authoritative in
 [01_schema.sql](../sql/01_schema.sql). See [the technical design](tdd.md) and
 [temporal model](temporal-audit.md) for those supporting structures.
 

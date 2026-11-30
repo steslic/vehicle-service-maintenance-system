@@ -18,8 +18,11 @@ Every ordinary source column retains its SQL type and collation in a correspondi
 | Reference/security policy | IndicatorValue, UserRolePolicy, DatabasePrincipal, RoleProcedurePermission, PrincipalDelegation |
 
 These 17 histories plus `TemporalEvent` and `TemporalWriteContext` are 19 of the
-38 current tables. Three source triggers per entity, three protection triggers per
-history, and three event protections give 105 temporal triggers within the total
+41 current tables. The three workflow-policy tables introduced in steps 1–2
+have no mirrored histories. Steps 3 and 4A–4C read them for appointment, repair,
+estimate, and invoice status transitions.
+Three source triggers per entity, three protection triggers per history, and
+three event protections give 105 temporal triggers within the total
 187. `OperationContext` carries procedure authority; `TemporalWriteContext`
 authorizes trigger maintenance. Neither is a business-history source. AuditLog
 is not recursively versioned, and native MySQL accounts/grants are outside this
@@ -107,6 +110,60 @@ Ordering is deterministic `EventID DESC`, using an exclusive cursor rather than 
 Each history table has six indexes: HistoryID PK, unique start/end event links, unique current and record/version keys, and validity bounds. The event directory has its EventID PK plus `(EntityType, RecordHash, EventID)`, `(EntityType, EventID)`, `(ResponsibleUserID, EventID)`, and `(EventTimestamp, EventID)` indexes. The protected context has a connection/entity PK. This is **108 temporal persistent indexes** (17 × 6 + 5 + 1), a subset of the complete schema's indexes. Their current primary-key definitions are in file 01 and secondary-key definitions in file 02. The record hash indexes long composite JSON keys, while equality also compares the complete identifier to avoid treating a hash match as identity.
 
 Storage grows with every real change: one closed old version, one new mirrored row, and one small event-directory row for an update. Extra indexes and trigger work add write overhead. The regression suite checks indexed pagination over 300 generated events and concurrent writers; this is functional/index evidence, not a production-scale benchmark or retention policy. Use the paginated procedure for application reads; broad ad hoc scans of the full UNION view can be expensive.
+
+## Estimate financial protection
+
+Approved Estimate Protection seals estimate amounts and line items in Approved, Rejected, Expired, and
+Finalized states. Rejected edits roll back business rows, success audit, and
+history together; public procedures attempt their existing separate rejection
+record. Raw SQL denials add no synthetic success event. Approval validates totals
+before writing its version; approved finalization preserves finances and approval
+attribution while recording the status change. Matching decision/header no-ops
+before Finalized add no success history; permitted nonfinancial date corrections
+still produce a normal attributed version. See [Approved Estimate Protection](procedure-operations.md#approved-estimate-protection).
+
+## Scheduling concurrency
+
+Booking and rescheduling retain their verified actor and protected call context.
+Rescheduling now takes vehicle and ordered technician locks before appointment
+rows, validates overlap with current reads, and writes its business row, success
+audit, event, and history version in one transaction. No-ops add no success event;
+late validation/history failures roll everything back, with the existing separate
+best-effort public rejection record. Native resource-lock timeout diagnostics
+retain appointment/person attribution. Raw booking and schedule changes now fail
+without protected procedure context, including accidental direct-write grants;
+they produce no synthetic success history. See [scheduling concurrency](procedure-operations.md#scheduling-concurrency).
+
+## Repair and financial concurrency
+
+Completion takes scheduling resources before the appointment and repair, then
+stock by ascending PartID. Current locked stock rows supply both validation and
+captured usage prices. Closure and approval/finalization use current locking
+reads of repairs/lines; older snapshots cannot manufacture a successful close or
+financial seal. Invoice line update/delete lock the header before the line and
+recheck existence, preserving parent-error/audit-ID precedence. Usage, deductions,
+state changes, success audits, temporal events, and versions remain atomic.
+Existing rejection handlers preserve native diagnostics and do not invent success
+history on failure. Direct repair/usage creation requires protected procedures.
+See [repair and financial concurrency](procedure-operations.md#repair-and-financial-concurrency).
+
+## Manager Repair Override
+
+W4 uses `sp_OverrideRepairCompletion` to record a verified manager's mandatory
+reason in protected OperationContext, without stock or usage changes. Generic
+repair status completion is denied for every role. The existing Complete audit
+record adds Reason and CompletionMode=`Manager Override`; the same reason appears
+in TemporalEvent.Reason, the new RepairHistory.HistoryReason, and the old version's
+HistoryCloseReason. Manager/session/context identity correlates all three forms
+of evidence, while CompletedByTechnicianID retains the actual appointment assignment.
+
+The reason comes from protected procedure context, not caller session variables.
+The new procedure validates both current In Progress states under the existing
+resource/parent/repair locks. Success commits state, audit, and history together;
+late failures roll back all of them and clear the transient reason. Ordinary
+repair changes still have NULL reasons and no override marker, including subsequent
+normal completion on the same session. Historical unreasoned completions are not
+rewritten. See [Manager Repair Override](procedure-operations.md#w4-manager-repair-override).
 
 ## Operational log and remaining limits
 

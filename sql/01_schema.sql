@@ -285,6 +285,7 @@ CREATE TABLE `OperationContext` (
   `UserID` int NOT NULL,
   `ProcedureName` varchar(64) NOT NULL,
   `ContextID` char(36) NOT NULL,
+  `Reason` varchar(500) DEFAULT NULL,
   PRIMARY KEY (`ConnectionID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -802,6 +803,49 @@ CREATE TABLE `VehicleHistory` (
   CONSTRAINT `vehiclehistory_chk_3` CHECK (((`HistoryValidTo` is null) or (`HistoryValidFrom` is null) or (`HistoryValidTo` > `HistoryValidFrom`)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Appointment, repair, estimate, and invoice status operations use this policy. No application role receives writes to these tables.
+CREATE TABLE `WorkflowState` (
+  `EntityType` varchar(30) NOT NULL,
+  `Status` varchar(20) NOT NULL,
+  `IsInitial` tinyint(1) NOT NULL DEFAULT '0',
+  `IsTerminal` tinyint(1) NOT NULL DEFAULT '0',
+  `LocksFinancialContent` tinyint(1) NOT NULL DEFAULT '0',
+  `StatusIndicator` varchar(64) GENERATED ALWAYS AS
+    (CASE `EntityType`
+      WHEN 'ServiceAppointment' THEN 'appointment_status'
+      WHEN 'Repair' THEN 'repair_status'
+      WHEN 'RepairEstimate' THEN 'estimate_status'
+      WHEN 'Invoice' THEN 'invoice_status'
+    END) STORED,
+  `InitialEntity` varchar(30) GENERATED ALWAYS AS (IF(`IsInitial` = 1, `EntityType`, NULL)) STORED,
+  PRIMARY KEY (`EntityType`,`Status`),
+  CONSTRAINT `chk_WorkflowState_Entity` CHECK (`EntityType` IN ('ServiceAppointment','Repair','RepairEstimate','Invoice')),
+  CONSTRAINT `chk_WorkflowState_Flags` CHECK (`IsInitial` IN (0,1) AND `IsTerminal` IN (0,1) AND `LocksFinancialContent` IN (0,1)),
+  CONSTRAINT `chk_WorkflowState_Initial` CHECK (NOT (`IsInitial` = 1 AND `IsTerminal` = 1)),
+  CONSTRAINT `chk_WorkflowState_Financial` CHECK (`LocksFinancialContent` = 0 OR `EntityType` IN ('RepairEstimate','Invoice'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `WorkflowTransition` (
+  `EntityType` varchar(30) NOT NULL,
+  `FromStatus` varchar(20) NOT NULL,
+  `ToStatus` varchar(20) NOT NULL,
+  `ProcedureName` varchar(64) NOT NULL,
+  `RequiresReason` tinyint(1) NOT NULL DEFAULT '0',
+  `ProcedureIndicator` varchar(64) GENERATED ALWAYS AS (_utf8mb4'procedure_name') STORED,
+  PRIMARY KEY (`EntityType`,`FromStatus`,`ToStatus`,`ProcedureName`),
+  CONSTRAINT `chk_WorkflowTransition_Edge` CHECK (`FromStatus` <> `ToStatus`),
+  CONSTRAINT `chk_WorkflowTransition_Reason` CHECK (`RequiresReason` IN (0,1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `WorkflowTransitionRole` (
+  `EntityType` varchar(30) NOT NULL,
+  `FromStatus` varchar(20) NOT NULL,
+  `ToStatus` varchar(20) NOT NULL,
+  `ProcedureName` varchar(64) NOT NULL,
+  `RoleType` varchar(30) NOT NULL,
+  PRIMARY KEY (`EntityType`,`FromStatus`,`ToStatus`,`ProcedureName`,`RoleType`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- BEGIN FOREIGN KEYS
 ALTER TABLE `AuditLog` ADD CONSTRAINT `auditlog_ibfk_1` FOREIGN KEY (`UserID`) REFERENCES `UserAccount` (`UserID`);
 ALTER TABLE `AuditLog` ADD CONSTRAINT `fk_AuditLog_ActionIndicator` FOREIGN KEY (`ActionIndicator`, `Action`) REFERENCES `IndicatorValue` (`IndicatorName`, `ValueCode`);
@@ -843,3 +887,10 @@ ALTER TABLE `UserAccount` ADD CONSTRAINT `fk_UserAccount_RolePolicy` FOREIGN KEY
 ALTER TABLE `UserAccount` ADD CONSTRAINT `useraccount_ibfk_1` FOREIGN KEY (`TechnicianID`) REFERENCES `Technician` (`TechnicianID`);
 ALTER TABLE `UserRolePolicy` ADD CONSTRAINT `userrolepolicy_ibfk_1` FOREIGN KEY (`RoleIndicator`, `RoleType`) REFERENCES `IndicatorValue` (`IndicatorName`, `ValueCode`);
 ALTER TABLE `Vehicle` ADD CONSTRAINT `vehicle_ibfk_1` FOREIGN KEY (`CustomerID`) REFERENCES `Customer` (`CustomerID`);
+
+ALTER TABLE `WorkflowState` ADD CONSTRAINT `fk_WorkflowState_Status` FOREIGN KEY (`StatusIndicator`, `Status`) REFERENCES `IndicatorValue` (`IndicatorName`, `ValueCode`);
+ALTER TABLE `WorkflowTransition` ADD CONSTRAINT `fk_WorkflowTransition_FromState` FOREIGN KEY (`EntityType`, `FromStatus`) REFERENCES `WorkflowState` (`EntityType`, `Status`);
+ALTER TABLE `WorkflowTransition` ADD CONSTRAINT `fk_WorkflowTransition_ToState` FOREIGN KEY (`EntityType`, `ToStatus`) REFERENCES `WorkflowState` (`EntityType`, `Status`);
+ALTER TABLE `WorkflowTransition` ADD CONSTRAINT `fk_WorkflowTransition_Procedure` FOREIGN KEY (`ProcedureIndicator`, `ProcedureName`) REFERENCES `IndicatorValue` (`IndicatorName`, `ValueCode`);
+ALTER TABLE `WorkflowTransitionRole` ADD CONSTRAINT `fk_WorkflowTransitionRole_Transition` FOREIGN KEY (`EntityType`, `FromStatus`, `ToStatus`, `ProcedureName`) REFERENCES `WorkflowTransition` (`EntityType`, `FromStatus`, `ToStatus`, `ProcedureName`);
+ALTER TABLE `WorkflowTransitionRole` ADD CONSTRAINT `fk_WorkflowTransitionRole_Role` FOREIGN KEY (`RoleType`) REFERENCES `UserRolePolicy` (`RoleType`);

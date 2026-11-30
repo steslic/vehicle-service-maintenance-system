@@ -291,7 +291,7 @@ class TemporalHistoryTests(RegisteredActorMixin, support.DisposableMySQLTestCase
         line = int(self.invoke('sp_CreateInvoiceLineItem', 3, 'Deleted temporal line', 1, 12).split('\t')[-1])
         self.invoke('sp_DeleteInvoiceLineItem', line)
         before = self.application_snapshot()
-        self.assertEqual(len(before), 38)
+        self.assertEqual(len(before), 41)
         self.validate_current_schema()
         self.assertEqual(self.application_snapshot(), before)
         refused = self.build()

@@ -52,8 +52,10 @@ class ReferenceIdentityTests(RegisteredActorMixin, support.DisposableMySQLTestCa
 
     def test_new_status_membership_does_not_create_a_workflow_edge(self):
         self.sql(f"INSERT INTO `{self.database}`.IndicatorValue VALUES ('invoice_status', 'Paid', 'Paid', 3);")
+        self.assertEqual(self.value("SELECT (SELECT COUNT(*) FROM WorkflowState WHERE EntityType='Invoice' AND Status='Paid'),"
+                                    "(SELECT COUNT(*) FROM WorkflowTransition WHERE EntityType='Invoice' AND ToStatus='Paid');"), '0\t0')
         with self.temporary_grants('sa_amy', 'Invoice', 'UPDATE'):
-            self.actor("sa_amy", "UPDATE Invoice SET Status = 'Paid' WHERE InvoiceID = 3;", 'VSM_INVALID_TRANSITION')
+            self.actor("sa_amy", "UPDATE Invoice SET Status = 'Paid' WHERE InvoiceID = 3;", 'VSM_OPERATION_DENIED')
         self.assertEqual(self.scalar(f"SELECT Status FROM `{self.database}`.Invoice WHERE InvoiceID = 3;"), "Draft")
 
     def test_named_user_is_derived_and_system_person_are_recorded(self):
@@ -163,18 +165,21 @@ class ReferenceIdentityTests(RegisteredActorMixin, support.DisposableMySQLTestCa
         with self.temporary_grants('sa_amy', 'Invoice', 'UPDATE'):
             self.actor("sa_amy", "UPDATE Invoice SET FinalizedByUserID = 1, FinalizationDateTime = '1900-01-01' WHERE InvoiceID = 3;", 'VSM_PROVENANCE_IMMUTABLE')
         with self.temporary_grants('mgr_mike', 'RepairEstimate', 'UPDATE'):
-            self.actor("mgr_mike", "UPDATE RepairEstimate SET Status = 'Approved', ApprovalDateTime = '1900-01-01' WHERE EstimateID = 3;")
+            self.actor("mgr_mike", "UPDATE RepairEstimate SET Status = 'Approved', ApprovalDateTime = '1900-01-01' WHERE EstimateID = 3;",
+                       'VSM_OPERATION_DENIED')
+        self.actor('mgr_mike', "SET timestamp=1; CALL sp_DecideRepairEstimate(3,'Approved',NULL);")
         self.assertEqual(self.scalar(f"SELECT ABS(TIMESTAMPDIFF(SECOND, ApprovalDateTime, UTC_TIMESTAMP())) < 10 FROM `{self.database}`.RepairEstimate WHERE EstimateID = 3;"), "1")
         total = self.value('SELECT SUM(LineTotal) FROM InvoiceLineItem WHERE InvoiceID=3;')
         self.actor('sa_amy', f'CALL sp_UpdateInvoice(3,UTC_DATE(),{total},NULL);')
         with self.temporary_grants('sa_amy', 'Invoice', 'UPDATE'):
-            self.actor("sa_amy", "UPDATE Invoice SET Status = 'Finalized', FinalizationDateTime = '1900-01-01' WHERE InvoiceID = 3;")
+            self.actor("sa_amy", "UPDATE Invoice SET Status = 'Finalized', FinalizationDateTime = '1900-01-01' WHERE InvoiceID = 3;", 'VSM_OPERATION_DENIED')
+        self.actor('sa_amy', 'SET timestamp=1; CALL sp_FinalizeInvoice(3,NULL);')
         self.assertEqual(self.scalar(f"SELECT ABS(TIMESTAMPDIFF(SECOND, FinalizationDateTime, UTC_TIMESTAMP())) < 10 FROM `{self.database}`.Invoice WHERE InvoiceID = 3;"), "1")
 
     def test_existing_database_refusal_preserves_business_audit_and_identity_rows(self):
         self.book()
         before = self.application_snapshot()
-        self.assertEqual(len(before), 38)
+        self.assertEqual(len(before), 41)
         result = self.build()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Refusing existing database', result.stderr)
@@ -228,9 +233,9 @@ class ReferenceIdentityTests(RegisteredActorMixin, support.DisposableMySQLTestCa
         repair = self.open_repair(appointment)
         self.invoke('sp_SetRepairStatus', repair, 'In Progress', user='tech_ben')
         with self.temporary_grants('mgr_mike', 'Repair', 'UPDATE'):
-            self.actor("mgr_mike", f"UPDATE Repair SET Status = 'Completed', CompletedByTechnicianID = 2 WHERE RepairID = {repair};", 'VSM_OPERATION_DENIED')
+            self.actor("mgr_mike", f"UPDATE Repair SET Status = 'Completed', CompletedByTechnicianID = 2 WHERE RepairID = {repair};", 'VSM_COMPLETION_ENTRY_REQUIRED')
         self.actor('mgr_mike', "SET timestamp=946684800; SET time_zone='+12:00'; "
-                   f"CALL sp_SetRepairStatus({repair},'Completed',NULL);")
+                   f"CALL sp_OverrideRepairCompletion({repair},'Supervisor verified completion',NULL);")
         self.assertEqual(self.scalar(f"SELECT CompletedByTechnicianID = 1 AND ABS(TIMESTAMPDIFF(SECOND, CompletionDateTime, UTC_TIMESTAMP())) < 10 "
                                      f"FROM `{self.database}`.Repair WHERE RepairID = {repair};"), "1")
         self.assertEqual(self.scalar(f"SELECT CONCAT(UserID, ':', SessionAccount) FROM `{self.database}`.AuditLog "
