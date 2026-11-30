@@ -593,7 +593,10 @@ updates lock the appointment before the repair and acquire no later scheduling
 resources. Repair creation retains its appointment lock.
 
 Appointment closure checks unfinished repairs with a current locking read while
-holding the appointment. A repair is unfinished unless its `WorkflowState` row
+holding the appointment. Repair rows receive exclusive locks; workflow-state rows
+receive shared locks so unrelated closures do not contend for exclusive policy
+locks or acquire those locks in opposing orders.
+A repair is unfinished unless its `WorkflowState` row
 for `EntityType='Repair'` has `IsTerminal=1`; missing state metadata blocks closure
 with the existing `VSM_RELATED_STATE_CONFLICT` error. Ordinary states such as
 `Waiting for Parts` can therefore be added through indicator, state, transition,

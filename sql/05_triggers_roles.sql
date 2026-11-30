@@ -1302,10 +1302,12 @@ BEGIN
         IF NEW.Status IN ('Completed', 'Cancelled', 'No Show') THEN
             -- Parent appointment is locked before repair rows everywhere.
             -- Read current repairs even after waiting on another transaction.
+            -- Share policy locks so unrelated closures cannot deadlock on states.
             -- Missing state metadata also counts as unfinished work.
             SELECT COUNT(*) INTO v_OpenRepairs FROM Repair r
             LEFT JOIN WorkflowState s ON s.EntityType='Repair' AND s.Status=r.Status
-            WHERE r.AppointmentID=OLD.AppointmentID AND COALESCE(s.IsTerminal,0)=0 FOR UPDATE;
+            WHERE r.AppointmentID=OLD.AppointmentID AND COALESCE(s.IsTerminal,0)=0
+            FOR UPDATE OF r FOR SHARE OF s;
             IF v_OpenRepairs > 0 THEN
                 SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Appointment has open repairs: complete or cancel them first';
             END IF;
