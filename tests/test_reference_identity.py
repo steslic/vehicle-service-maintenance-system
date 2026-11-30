@@ -52,8 +52,10 @@ class ReferenceIdentityTests(RegisteredActorMixin, support.DisposableMySQLTestCa
 
     def test_new_status_membership_does_not_create_a_workflow_edge(self):
         self.sql(f"INSERT INTO `{self.database}`.IndicatorValue VALUES ('invoice_status', 'Paid', 'Paid', 3);")
+        self.assertEqual(self.value("SELECT (SELECT COUNT(*) FROM WorkflowState WHERE EntityType='Invoice' AND Status='Paid'),"
+                                    "(SELECT COUNT(*) FROM WorkflowTransition WHERE EntityType='Invoice' AND ToStatus='Paid');"), '0\t0')
         with self.temporary_grants('sa_amy', 'Invoice', 'UPDATE'):
-            self.actor("sa_amy", "UPDATE Invoice SET Status = 'Paid' WHERE InvoiceID = 3;", 'VSM_INVALID_TRANSITION')
+            self.actor("sa_amy", "UPDATE Invoice SET Status = 'Paid' WHERE InvoiceID = 3;", 'VSM_OPERATION_DENIED')
         self.assertEqual(self.scalar(f"SELECT Status FROM `{self.database}`.Invoice WHERE InvoiceID = 3;"), "Draft")
 
     def test_named_user_is_derived_and_system_person_are_recorded(self):

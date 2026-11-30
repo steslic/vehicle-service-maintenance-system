@@ -45,7 +45,7 @@ audit/history, and no inventory changes. Generic completion is blocked for all r
 
 ## 2. Design overview
 
-This project implements a relational database for an independent auto repair shop. The database manages customers, vehicles, technicians, service appointments, repairs, repair estimates, estimate line items, parts, parts usage, invoices, invoice line items, user accounts, and audit records. It uses MySQL and supports service appointment scheduling, technician assignment, repair and parts recording, estimate and invoice management, maintenance history retrieval, audit logging, and reports on shop workload, common repairs, low parts inventory, and parts revenue. The core business design consists of 13 related tables, extended by reference/security, descriptive workflow policy, and temporal-history infrastructure to 41 tables. It enforces data integrity through primary keys, foreign keys, unique constraints, check constraints, triggers, stored procedures, and database transaction controls.
+This project implements a relational database for an independent auto repair shop. The database manages customers, vehicles, technicians, service appointments, repairs, repair estimates, estimate line items, parts, parts usage, invoices, invoice line items, user accounts, and audit records. It uses MySQL and supports service appointment scheduling, technician assignment, repair and parts recording, estimate and invoice management, maintenance history retrieval, audit logging, and reports on shop workload, common repairs, low parts inventory, and parts revenue. The core business design consists of 13 related tables, extended by reference/security, metadata-driven workflow policy, and temporal-history infrastructure to 41 tables. It enforces data integrity through primary keys, foreign keys, unique constraints, check constraints, triggers, stored procedures, and database transaction controls.
 
 ## 3. Technical environment
 
@@ -837,7 +837,7 @@ sql/07_tests.sql reads the freshly installed business/policy state, records 52 P
 | Initial mirrored snapshots | 17 | Each durable source has HistoryVersion 1 Snapshot rows; unknown past validity/person/session/start event remain NULL; snapshot count equals source count |
 | Missing-record error contract | 2 | 53007 maps to VSM_RECORD_NOT_FOUND and class not_found |
 | Procedure catalog and least-privilege policy | 2 | All 32 cataloged business mutation procedures exist; Technician has no sp_CreateCustomer entitlement |
-| Descriptive workflow metadata | 5 | 18 states, 16 procedure-specific transitions, 29 role permissions; terminal-source, override, entitlement, and status-catalog consistency |
+| Workflow metadata policy | 5 | 18 states, 16 procedure-specific transitions, 29 role permissions; terminal-source, override, entitlement, and status-catalog consistency |
 | Controlled workflow validator | 2 | Internal definer/read-only helper exists; no application procedure catalog entry or entitlement |
 | **Total** | **52** | **PASS 52, no FAIL; helper removed after success** |
 
