@@ -101,11 +101,16 @@ success, denial, stock rollback, identity, and auditing.
 
 ## Native privileges and setup
 
-[08_demo_accounts.sql](../sql/08_demo_accounts.sql) optionally provisions the
-complete current native grants. Existing fixture principals are refused before a
+[08_application_security.sql](../sql/08_application_security.sql) provisions the
+complete current native roles/grants, required for application-ready deployments.
+Use `--with-application-security` during a fresh build or `--provision-security`
+after a schema-only build. [08_demo_accounts.sql](../sql/08_demo_accounts.sql)
+contains only optional fictional login creation and role/default-role assignments;
+`--with-demo-accounts` installs security first, then those logins.
+Existing fixture principals are refused before a
 fresh build or reset, even when demo provisioning is omitted. They are never
 silently reused or granted new rights. The separate admin performs inspection and
-optional provisioning; the developer owns schema objects and receives no grant
+explicit provisioning; the developer owns schema objects and receives no grant
 option. See [accounts](build-accounts.md) and [fresh installation](../README.md#fresh-installation).
 
 Roles cannot call protected identity, context, temporal, or rejection writers.

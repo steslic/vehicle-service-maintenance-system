@@ -9,12 +9,13 @@ Rutgers University, 01:198:437 Database Systems, Fall 2026.
 
 ## Current architecture
 
-The eight SQL files below are the authoritative current database sources.
+The nine SQL files below are the authoritative current database sources.
 [scripts/build.py](scripts/build.py) reads the ordered [manifest](sql/build.sql),
 creates a fresh database, runs **52 SQL assertions**, and validates the reviewed
 [schema contract](sql/schema_contract.json). The contract contains fingerprints
 and permission expectations, not executable SQL. Git commits and tags identify
-source versions. Builds do not update an existing database.
+source versions. Schema builds do not update an existing schema; application
+security can be provisioned separately on a matching existing database.
 
 | File | Responsibility |
 | --- | --- |
@@ -25,7 +26,8 @@ source versions. Builds do not update an existing database.
 | [05_triggers_roles.sql](sql/05_triggers_roles.sql) | Business, provenance, audit, and history guards/writers |
 | [06_sample_data.sql](sql/06_sample_data.sql) | Reference values, fictional fixtures, and initial history snapshots |
 | [07_tests.sql](sql/07_tests.sql) | Current SQL assertions and failure gate |
-| [08_demo_accounts.sql](sql/08_demo_accounts.sql) | Optional native application roles and fictional logins |
+| [08_application_security.sql](sql/08_application_security.sql) | Native application roles and required least-privilege grants |
+| [08_demo_accounts.sql](sql/08_demo_accounts.sql) | Optional fictional logins, role memberships, and default roles |
 
 There are **281 application objects**: 41 tables, 43 procedures, 4 functions,
 6 views, and 187 triggers. Initial policy contains 56 role/procedure entitlements.
@@ -36,7 +38,7 @@ internal metadata validator inside their existing public transactions. Typed
 procedure scopes and domain protections remain enforced. See the
 [W1–W4 baseline and acceptance checkpoints](docs/procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12).
 The build phases are tables → indexes → foreign keys → procedures → views/reports
-→ fixture/snapshots → triggers → optional accounts → SQL tests → validation.
+→ fixture/snapshots → triggers → selected security/demo provisioning → SQL tests → validation.
 Indexes precede foreign keys to avoid redundant implicit indexes.
 
 ## Requirements
@@ -133,13 +135,43 @@ are checked at fresh build time, not imposed again on live policy.
 
 Validation works on a read-only server and does not require function-creation or
 durable-write settings. Other connection/version checks still apply. It cannot
-combine with reset, demo provisioning, or an admin password prompt. Review and
+combine with reset, security/demo provisioning, or an admin password prompt. Review and
 update SQL/test/contract expectations explicitly when changing the design; validation
 never learns replacement hashes from the database it is checking.
 
-### Optional demo accounts
+### Application security and optional demo accounts
 
-File 08 creates `sa_amy` / `Advisor#2026`, `tech_ben` / `Tech#2026`, and `mgr_mike` /
+**Application-ready deployments must provision native application roles and
+grants.** Demo logins are optional and do not define the security policy.
+
+| Installation | Build option |
+| --- | --- |
+| Schema only | Neither account/security option; no roles or logins are created |
+| Schema plus application roles/grants | `--with-application-security`; no demo logins |
+| Schema plus application security and local demo logins | `--with-demo-accounts` |
+
+For a database already built in schema-only mode, provision security separately:
+
+```bash
+python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
+    --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --provision-security
+```
+
+This mode validates existing definitions through the owning developer, then uses
+the separate administrator to create roles and grants. It executes no schema DDL,
+fixture loads, or SQL assertions and preserves live application/policy/history data.
+Add `--with-demo-accounts` at this provisioning step if fictional local logins are
+wanted. Provisioning refuses existing fixture principals, including roles; it does
+not update or broaden them. Choose the demo option before initial provisioning.
+Real application logins require explicit native role membership and verified
+person/service registration; a role alone does not establish actor identity.
+
+Schema-only builds retain principal-collision inspection. That connection needs
+only `SELECT(User, Host)` on `mysql.user`, not `CREATE USER`, `ROLE_ADMIN`, or grant
+authority. Use `--admin-user` to select a dedicated inspection account.
+See [provisioning and privileges](docs/build-accounts.md).
+
+`08_demo_accounts.sql` creates `sa_amy` / `Advisor#2026`, `tech_ben` / `Tech#2026`, and `mgr_mike` /
 `Manager#2026` with their default advisor, technician, and manager roles. These are
 fictional local demonstration credentials. Every fresh build checks for existing
 fixture principals, even without provisioning. Existing names, including the

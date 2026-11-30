@@ -1,8 +1,9 @@
 # Build and application accounts
 
 The current [build runner](../scripts/build.py) installs a fresh database from
-[the eight current SQL files](../README.md#current-architecture). It also offers
-read-only validation. [accounts.py](../scripts/accounts.py) provisions accounts
+[the nine current SQL files](../README.md#current-architecture). It also offers
+read-only validation and a separate `--provision-security` mode for existing
+databases. [accounts.py](../scripts/accounts.py) provisions setup accounts
 explicitly and separately. [Installation commands](../README.md#fresh-installation)
 select an exact socket and schema; no tool discovers an installed project server.
 
@@ -12,7 +13,8 @@ select an exact socket and schema; no tool discovers an installed project server
 | --- | --- | --- |
 | `vsm_developer@localhost` | Schema creation, fixture/assertion work, object ownership, validation, and explicitly authorized development reset | Exact selected-schema SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, CREATE TEMPORARY TABLES, EXECUTE, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, TRIGGER; no GRANT OPTION |
 | `vsm_admin@localhost` | Principal collision inspection and explicit account/role provisioning | Global CREATE USER/ROLE_ADMIN; selected-schema rights with GRANT OPTION; narrow privilege metadata reads |
-| Named people/services | Business operations and permitted reads | Authorized EXECUTE and SELECT; no direct business/view DML or policy/audit/history/context writes |
+| Inspection-only identity | Schema-only build principal collision checks | `SELECT(User, Host)` on `mysql.user`; no account administration or grant authority |
+| Named people/services | Business operations and permitted reads | Authorized EXECUTE and SELECT through provisioned application roles; no direct business/view DML or policy/audit/history/context writes |
 | Root | One initial administrative bootstrap | Used only by explicit `--bootstrap-admin` or initialization of a new private test server; test startup locks it afterward |
 
 Developer schema grants escape underscores when database grants are patterns.
@@ -77,17 +79,55 @@ users/roles before creating/resetting the database, including builds without dem
 provisioning. Native grants on preexisting principals are never reused or converted.
 Schema work and all object definers remain developer-owned. Missing inputs,
 invalid contract/phases/environment, bad credentials, insufficient owner authority,
-or demo provisioning authority cause refusal before reset. Partial DDL/account
+or selected security/demo provisioning authority cause refusal before reset. Partial DDL/account
 state after a later runtime failure remains available for inspection.
+
+## Required application security provisioning
+
+An application-ready deployment must install
+[08_application_security.sql](../sql/08_application_security.sql). It creates the
+three application roles and their current table/view SELECT and public-procedure
+EXECUTE grants, including the manager-only repair override. It creates no person
+logins and contains no passwords or role membership assignments.
+
+Use `--with-application-security` during a fresh build, or run this separate step
+after a schema-only build:
+
+```bash
+python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
+    --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --provision-security
+```
+
+Standalone provisioning requires an existing database with matching reviewed
+definitions and the owning developer for read-only validation. It uses a separate
+administrator for collision inspection and native role/grant creation, without
+schema DDL, SQL assertions, fixture reloads, or live-policy changes. The administrator
+needs `CREATE USER`, `ROLE_ADMIN`, and selected-schema SELECT/EXECUTE with grant
+option. Internal validation/writer procedures remain ungranted.
+
+Cooperating builders/provisioners hold the same database advisory lock and a
+server-wide application-security lock while creating fixed-name principals.
+Existing fixture principals at any host are refused before mutation. Existing
+roles are never reused, reset, or silently granted broader rights. Native account
+DDL is not transactional: a later failure retains partial state for explicit
+administrative inspection, and retry refuses any principals already created.
+
+Schema-only builds create no roles or logins and require no server-level account
+administration or grant authority. Their separate collision-inspection connection
+needs only `SELECT(User, Host)` on `mysql.user`; select that account with
+`--admin-user`. The developer's privileges and all schema definers are unchanged.
 
 ## Optional people and services
 
-`--with-demo-accounts` executes [08_demo_accounts.sql](../sql/08_demo_accounts.sql)
-as admin. It creates three native roles and Amy/Ben/Mike with default roles and
-current SELECT/EXECUTE grants. The seeded `DatabasePrincipal` rows are identity
-metadata and do not create native users. Without the flag, no native business
-accounts are created. Reset affects a development database, not users/roles;
-provisioning refuses any existing fixture principal, including `tech_carla`.
+`--with-demo-accounts` implies application security and then executes
+[08_demo_accounts.sql](../sql/08_demo_accounts.sql) as admin. That file creates only
+the fictional Amy/Ben/Mike logins, assigns existing roles, and sets default roles.
+The option works during a fresh build or initial `--provision-security` invocation.
+Choose it before provisioning; reruns refuse existing roles rather than altering
+them. The seeded `DatabasePrincipal` rows are identity metadata and create no
+native users. Real people/services require explicit native login/role setup and
+verified identity registration. Reset affects a database, not users/roles, and
+collision checks include the unprovisioned fixture login `tech_carla`.
 
 Application users receive no business table/view DML, internal-writer EXECUTE,
 context/history/audit writes, or grant options. Services need explicitly bounded

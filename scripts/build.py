@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a fresh current database, or validate an existing schema without writes."""
+"""Build, validate, or explicitly provision application security for a database."""
 
 import argparse
 from contextlib import ExitStack
@@ -16,12 +16,13 @@ from accounts import SCHEMA_PRIVILEGES, verify_build_privileges
 
 
 PROJECT_DATABASE = 'vehicle_service_maintenance'
+SECURITY_FILE = '08_application_security.sql'
 DEMO_FILE = '08_demo_accounts.sql'
 FIXTURE_PRINCIPALS = ('role_service_advisor', 'role_technician', 'role_manager',
                       'sa_amy', 'tech_ben', 'mgr_mike', 'tech_carla')
 BUILD_FILES = ('01_schema.sql', '02_indexes.sql', '04_procedures.sql',
                '03_views_reports.sql', '06_sample_data.sql', '05_triggers_roles.sql',
-               DEMO_FILE, '07_tests.sql')
+               SECURITY_FILE, DEMO_FILE, '07_tests.sql')
 
 
 def load_inputs(sql_dir):
@@ -29,7 +30,7 @@ def load_inputs(sql_dir):
     manifest = (sql_dir / 'build.sql').read_text()
     entries = re.findall(r'^\s*SOURCE\b([^\n]*)', manifest, re.MULTILINE | re.IGNORECASE)
     if [entry.strip() for entry in entries] != list(BUILD_FILES):
-        raise ValueError('Invalid build input order; expected the current 01–08 files exactly once')
+        raise ValueError('Invalid build input order; expected the current SQL inputs exactly once')
     inputs = {}
     for name in BUILD_FILES:
         data = (sql_dir / name).read_bytes()
@@ -46,13 +47,18 @@ def load_inputs(sql_dir):
     return inputs
 
 
-def install(session, log, database, inputs, contract, with_demo, get_admin):
+def provision_security(admin, log, database, inputs, with_demo):
+    """Create fresh application principals only; never reuse or broaden roles."""
+    for name in (SECURITY_FILE, DEMO_FILE) if with_demo else (SECURITY_FILE,):
+        log.write(f'OPERATION {name} sha256={checksum(inputs[name])}')
+        log.write('ADMIN OPERATION: ' + name)
+        admin.run(inputs[name].decode('utf-8').replace(PROJECT_DATABASE, database), echo=True)
+
+
+def install(session, log, database, inputs, contract, with_security, with_demo, get_admin):
     def run(name, sql):
         log.write(f'OPERATION {name} sha256={checksum(inputs[name])}')
-        operation = get_admin() if name == DEMO_FILE else session
-        if operation is not session:
-            log.write('ADMIN OPERATION: ' + name)
-        operation.run(sql.replace(PROJECT_DATABASE, database), echo=True)
+        session.run(sql.replace(PROJECT_DATABASE, database), echo=True)
 
     prefix, body = inputs['01_schema.sql'].decode('utf-8').split('-- BEGIN APPLICATION TABLES\n')
     tables, foreign_keys = body.split('-- BEGIN FOREIGN KEYS\n')
@@ -61,8 +67,17 @@ def install(session, log, database, inputs, contract, with_demo, get_admin):
     log.write('OPERATION 01_schema.sql foreign keys')
     session.run(foreign_keys.replace(PROJECT_DATABASE, database), echo=True)
     for name in BUILD_FILES[2:]:
-        if name == DEMO_FILE and not with_demo:
-            log.write('SKIP optional ' + DEMO_FILE)
+        if name == SECURITY_FILE:
+            if with_security:
+                # Refuse incompatible/partial definitions before application grants.
+                validate_schema(session, database, contract)
+                provision_security(get_admin(), log, database, inputs, with_demo)
+            else:
+                log.write('SKIP application security ' + SECURITY_FILE)
+            continue
+        if name == DEMO_FILE:
+            if not with_demo:
+                log.write('SKIP optional ' + DEMO_FILE)
             continue
         run(name, inputs[name].decode('utf-8'))
     validate_schema(session, database, contract)
@@ -77,11 +92,13 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dev-reset', action='store_true', help='Delete/recreate only a database named vsm_dev_*')
     mode.add_argument('--validate-only', action='store_true', help='Read-only definition/definer validation; no SQL files are executed')
-    parser.add_argument('--with-demo-accounts', action='store_true', help='Opt in to demo users/roles; existing principals cause refusal')
+    mode.add_argument('--provision-security', action='store_true', help='Provision application roles/grants on a validated existing schema; no schema DDL')
+    parser.add_argument('--with-application-security', action='store_true', help='Install application roles/grants without demo users during a fresh build')
+    parser.add_argument('--with-demo-accounts', action='store_true', help='Install application security and optional demo logins; existing principals cause refusal')
     parser.add_argument('--mysql', default=os.environ.get('MYSQL_BIN', 'mysql'))
     parser.add_argument('-u', '--user', default='vsm_developer')
     parser.add_argument('-p', '--password', action='store_true', help='Prompt for a developer password')
-    parser.add_argument('--admin-user', default='vsm_admin', help='Separate account for principal inspection and optional demo provisioning')
+    parser.add_argument('--admin-user', default='vsm_admin', help='Separate account for principal inspection and explicit security/demo provisioning')
     parser.add_argument('--admin-password', action='store_true', help='Prompt for admin password (otherwise VSM_ADMIN_PASSWORD)')
     parser.add_argument('--socket')
     parser.add_argument('--host')
@@ -96,16 +113,18 @@ def main(argv=None):
         parser.error('Database names must use lowercase letters, digits, and underscores (max 64)')
     if args.dev_reset and not re.fullmatch(r'vsm_dev_[a-z0-9_]+', args.database):
         parser.error('--dev-reset is development-only and requires a vsm_dev_* database')
-    if args.validate_only and (args.with_demo_accounts or args.admin_password):
-        parser.error('--validate-only cannot provision demo accounts or request an administrative password')
+    if args.validate_only and (args.with_application_security or args.with_demo_accounts or args.admin_password):
+        parser.error('--validate-only cannot provision application security/demo accounts or request an administrative password')
+    with_security = args.provision_security or args.with_application_security or args.with_demo_accounts
 
     root = Path(__file__).resolve().parent.parent
     log = None
     status = 'FAILED'
-    action = 'Validation' if args.validate_only else 'Build'
+    action = 'Validation' if args.validate_only else 'Application security provisioning' if args.provision_security else 'Build'
     try:
         log = RunLog(args.log_dir or root / 'logs')
-        log.write(f"MODE: {'validate-only' if args.validate_only else 'build'}; DATABASE: {args.database}")
+        mode_name = 'validate-only' if args.validate_only else 'provision-security' if args.provision_security else 'build'
+        log.write(f'MODE: {mode_name}; DATABASE: {args.database}')
         sha, dirty = source_revision(root)
         log.write(f'SOURCE COMMIT: {sha}; WORKTREE DIRTY: {str(dirty).lower()}')
         inputs = load_inputs(root / 'sql')
@@ -127,7 +146,7 @@ def main(argv=None):
             env['MYSQL_PWD'] = getpass.getpass('MySQL password: ')
         with ExitStack() as connections:
             session = connections.enter_context(Session(client, env, log))
-            verify_environment(session, client_version, log, read_only=args.validate_only)
+            verify_environment(session, client_version, log, read_only=args.validate_only or args.provision_security)
             exists = session.run('SELECT COUNT(*) FROM information_schema.SCHEMATA '
                                  f'WHERE SCHEMA_NAME = {literal(args.database)};') != '0'
             if args.validate_only:
@@ -146,7 +165,15 @@ def main(argv=None):
                 # CREATE DATABASE without IF NOT EXISTS also guards other creators.
                 exists = session.run('SELECT COUNT(*) FROM information_schema.SCHEMATA '
                                      f'WHERE SCHEMA_NAME = {literal(args.database)};') != '0'
-                if exists and not args.dev_reset:
+                if args.provision_security:
+                    if not exists:
+                        raise ValueError('Security provisioning requires an existing database')
+                    if session.run('SELECT @@global.read_only OR @@global.super_read_only;') != '0':
+                        raise ValueError('Security provisioning requires a writable server')
+                    session.run(f'USE `{args.database}`; SET SESSION TRANSACTION READ ONLY;')
+                    validate_schema(session, args.database, contract)
+                    log.write(f"CURRENT SCHEMA: VERIFIED ({len(contract['objects'])} objects)")
+                elif exists and not args.dev_reset:
                     raise ValueError(f"Refusing existing database '{args.database}'; contents were not changed")
                 admin_env = env.copy()
                 admin_env.pop('MYSQL_PWD', None)
@@ -160,25 +187,32 @@ def main(argv=None):
                 if identity.split('@', 1)[0] == 'root':
                     raise ValueError('Root is not an administrative build identity')
                 log.write(f'ADMINISTRATIVE ACCOUNT: {identity}')
+                if with_security and admin.run("SELECT GET_LOCK('vsm:application-security', 0);") != '1':
+                    raise ValueError('Another connection holds the application-security provisioning lock')
                 names = ', '.join(literal(name) for name in FIXTURE_PRINCIPALS)
                 collisions = admin.run(f'SELECT User, Host FROM mysql.user WHERE User IN ({names});')
                 log.write('ADMIN inspection: current native-principal collision preflight')
                 if collisions:
                     raise ValueError('Refusing fresh build: existing users/roles would collide; '
                                      'explicit privilege conversion is required:\n' + collisions)
-                verify_build_privileges(session, args.database, SCHEMA_PRIVILEGES.split(', '),
-                                        context='Developer', direct_only=True)
-                if args.with_demo_accounts:
-                    verify_build_privileges(admin, args.database, {'CREATE USER', 'ROLE_ADMIN'}, context='Demo administrator')
+                if not args.provision_security:
+                    verify_build_privileges(session, args.database, SCHEMA_PRIVILEGES.split(', '),
+                                            context='Developer', direct_only=True)
+                if with_security:
+                    verify_build_privileges(admin, args.database, {'CREATE USER', 'ROLE_ADMIN'}, context='Security administrator')
                     verify_build_privileges(admin, args.database, {'SELECT', 'EXECUTE'},
-                                            context='Demo administrator', grantable=True)
+                                            context='Security administrator', grantable=True)
                 log.write('BUILD AUTHORITY PREFLIGHT: PASS')
-                if args.dev_reset:
-                    log.write(f'OPERATION DEVELOPMENT RESET: {args.database}')
-                    session.run(f'DROP DATABASE IF EXISTS `{args.database}`;')
-                log.write(f'Building {args.database}')
-                session.run(f'SET @build_with_demo_accounts = {int(args.with_demo_accounts)};')
-                install(session, log, args.database, inputs, contract, args.with_demo_accounts, lambda: admin)
+                if args.provision_security:
+                    provision_security(admin, log, args.database, inputs, args.with_demo_accounts)
+                    log.write('SECURITY PROVISIONED: no schema DDL or application/policy/history changes; SQL assertions not run')
+                else:
+                    if args.dev_reset:
+                        log.write(f'OPERATION DEVELOPMENT RESET: {args.database}')
+                        session.run(f'DROP DATABASE IF EXISTS `{args.database}`;')
+                    log.write(f'Building {args.database}')
+                    session.run(f'SET @build_with_demo_accounts = {int(args.with_demo_accounts)};')
+                    install(session, log, args.database, inputs, contract, with_security, args.with_demo_accounts, lambda: admin)
         log.write(f'{action} succeeded: {args.database}')
         status = 'SUCCESS'
         return 0

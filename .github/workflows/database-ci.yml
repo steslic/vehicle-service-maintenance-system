@@ -18,7 +18,7 @@ jobs:
   database-tests:
     name: Database regression suite
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       PYTHONDONTWRITEBYTECODE: "1"
       TZ: UTC
