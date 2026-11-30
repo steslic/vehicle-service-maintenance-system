@@ -14,7 +14,7 @@ This document describes the current database while retaining the original 13 cor
 
 Business mutations use 32 explicit stored-procedure interfaces (30 typed operations plus booking and repair completion). Native roles permit authorized EXECUTE and reads only. Verified session/person identity, reference-domain foreign keys, provenance validation, structured error diagnostics, append-only operational audit, and temporal versions remain part of the current design. The 56 initial role/procedure entitlements are checked during fresh installation; live policy is preserved by read-only validation.
 
-Eight authoritative SQL files define the current schema, indexes, procedures, views/reports, triggers, reference/sample data, tests, and optional demo accounts. Git commits and tags preserve source versions. There are no historical SQL copies, upgrade runner, or database-version bookkeeping tables. Sections 4, 10, 12, and 13 document installation, object ownership, recovery boundaries, and current verification in detail. Business validation remains in triggers; the proposed thin-trigger redesign and caller-transaction detection are not implemented.
+Nine authoritative SQL files define the current schema, indexes, procedures, views/reports, triggers, reference/sample data, tests, and optional demo accounts. Git commits and tags preserve source versions. There are no historical SQL copies, upgrade runner, or database-version bookkeeping tables. Sections 4, 10, 12, and 13 document installation, object ownership, recovery boundaries, and current verification in detail. Business validation remains in triggers; the proposed thin-trigger redesign and caller-transaction detection are not implemented.
 
 Step 3 adds the internal `sp_ValidateWorkflowTransition` for appointment status
 changes, called from the public status procedure and the appointment trigger.
@@ -80,9 +80,10 @@ The project uses a single MySQL database/schema. It will use fictional, non-sens
 | `sql/05_triggers_roles.sql` | Business, provenance, operational audit, temporal writer/protection triggers |
 | `sql/06_sample_data.sql` | Reference domains, fictional fixtures, initial history snapshots |
 | `sql/07_tests.sql` | 52 fixture/contract assertions and fail-fast failure gate |
-| `sql/08_demo_accounts.sql` | Optional native application roles and fictional logins |
+| `sql/08_application_security.sql` | Required application roles and SELECT/EXECUTE grants |
+| `sql/08_demo_accounts.sql` | Optional fictional logins and role/default-role assignments |
 
-`scripts/build.py` uses shared `scripts/database.py` utilities and the ordered `sql/build.sql` manifest. Build phases are tables → indexes → foreign keys → procedures → views/reports → fixtures/snapshots → triggers → optional accounts → SQL assertions → validation. Indexes precede foreign keys to avoid redundant implicit indexes. The manifest refuses direct sourcing; use the Python runner. `scripts/schema_validation.py` compares deployed definitions with reviewed `sql/schema_contract.json` fingerprints, signatures, security/definers, trigger order, constraints, indexes, and initial authorization expectations. That JSON is a validation contract, not an executable or consolidated SQL copy.
+`scripts/build.py` uses shared `scripts/database.py` utilities and the ordered `sql/build.sql` manifest. Build phases are tables → indexes → foreign keys → procedures → views/reports → fixtures/snapshots → triggers → selected security/demo provisioning → SQL assertions → validation. Indexes precede foreign keys to avoid redundant implicit indexes. The manifest refuses direct sourcing; use the Python runner. `scripts/schema_validation.py` compares deployed definitions with reviewed `sql/schema_contract.json` fingerprints, signatures, security/definers, trigger order, constraints, indexes, and initial authorization expectations. That JSON is a validation contract, not an executable or consolidated SQL copy.
 
 Run from the repository root against an explicitly selected MySQL socket. The first account command prompts for the existing root password and a new administrator password; the next uses that administrator and prompts for a new developer password. The build prompts for the existing developer and administrator passwords:
 
@@ -98,7 +99,7 @@ python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
     --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --with-demo-accounts
 ```
 
-Omit `--with-demo-accounts` for schema-only installation. Expected completion is `PASS 52`, `CURRENT SCHEMA: VERIFIED (281 objects)`, and `SUCCESS`. The default database name is `vehicle_service_maintenance`; explicit `vsm_dev_*` names identify disposable development databases. Account creation refuses existing principals and never resets their passwords. Even a build without demo provisioning checks fixture principal collisions through the administrator. Reset does not delete or reuse native users/roles; use a fresh disposable instance for repeat demo provisioning.
+Omit both `--with-application-security` and `--with-demo-accounts` for schema-only installation. Application-ready deployments must provision native roles/grants with `--with-application-security` or a separate `--provision-security` invocation; `--with-demo-accounts` implies security and adds optional fictional logins. Standalone provisioning validates existing definitions, preserves application/policy/history data, and performs no schema DDL or fixture/assertion execution. See [security provisioning](build-accounts.md#required-application-security-provisioning). Expected completion is `PASS 52`, `CURRENT SCHEMA: VERIFIED (281 objects)`, and `SUCCESS`. The default database name is `vehicle_service_maintenance`; explicit `vsm_dev_*` names identify disposable development databases. Account creation refuses existing principals and never resets their passwords. Even a build without demo provisioning checks fixture principal collisions through the administrator. Reset does not delete or reuse native users/roles; use a fresh disposable instance for repeat demo provisioning.
 
 Existing databases are refused by default. An explicit development reset deletes business, audit, and history data only for a selected `vsm_dev_*` database. Before DROP, the runner checks all required inputs, manifest phases, reviewed contract, connection/server settings, credentials, principal collisions, and owner/admin privileges. It holds its build lock during account preflight, reset, and installation:
 
@@ -109,7 +110,7 @@ python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
     --database "$VSM_DATABASE" -u vsm_developer -p --validate-only
 ```
 
-`--validate-only` opens read-only session transactions, uses the owning developer without an administrator connection, and performs no seed, assertion-script execution, account/grant changes, policy reset, or data mutation. It rejects extra, missing, changed, or hidden object definitions. Fresh-build entitlement expectations are not reapplied to live administrator-managed policy. It cannot be combined with reset, demo provisioning, or the administrator password prompt. SQL failures stop execution with a nonzero result; partial DDL is retained for inspection rather than silently replayed. Ignored build logs record source SHA/dirty status, inputs, environment, checks, and final status. The build advisory lock serializes cooperating builders but does not stop application traffic.
+`--validate-only` opens read-only session transactions, uses the owning developer without an administrator connection, and performs no seed, assertion-script execution, account/grant changes, policy reset, or data mutation. It rejects extra, missing, changed, or hidden object definitions. Fresh-build entitlement expectations are not reapplied to live administrator-managed policy. It cannot be combined with reset, security/demo provisioning, or the administrator password prompt. SQL failures stop execution with a nonzero result; partial DDL is retained for inspection rather than silently replayed. Ignored build logs record source SHA/dirty status, inputs, environment, checks, and final status. The build advisory lock serializes cooperating builders but does not stop application traffic.
 
 ### Git source versions
 
@@ -724,7 +725,7 @@ Daily appointments use a half-open date/time range; back-to-back booking boundar
 | Account or role | Allowed work | Security boundary |
 | --- | --- | --- |
 | `root` | One initial account-bootstrap connection | Not an ordinary builder or application identity; tests lock private-server root immediately after setup |
-| `vsm_admin` | Provision scoped developer privileges, inspect fixture-principal collisions, optionally create native demo roles/logins and grants | Separate connection; not schema object definer or routine business actor |
+| `vsm_admin` | Provision scoped developer privileges, inspect fixture-principal collisions, explicitly create native application roles/grants and optional demo logins | Separate connection; not schema object definer or routine business actor |
 | `vsm_developer` | Create/own/validate objects within explicitly granted schemas; trusted setup maintenance | No permanent GRANT OPTION, account creation, or global administration; cannot impersonate an operational person |
 | `role_service_advisor` / `sa_amy` | Permitted reads and authorized customer/vehicle/appointment/repair-create/estimate/invoice procedures | No direct table/view mutation, manager decisions/inventory, repair completion, or AuditLog reads |
 | `role_technician` / `tech_ben` | Filtered own appointments/repairs, permitted reference reads, assigned status/completion APIs | No base appointment/repair reads, writable view access, other-person mutation, customer mutation, or invoice reads |
@@ -869,6 +870,7 @@ python3 -B -m unittest discover -s tests -p test_acceptance_coverage.py -v
 | tests/test_acceptance.py | 18 | Reports, booking limits/overlap, completion/stock, financial/provenance, immutable records, audit identity and context |
 | tests/test_acceptance_coverage.py | 3 | All historical result/setup/manual permission cases mapped to executable current tests |
 | tests/test_build.py | 19 | Fresh/refused/reset builds, fail-fast assertions/SQL, input safety, permission checks, complete installation |
+| tests/test_security_provisioning.py | 9 | Independent roles/grants, optional demo logins, standalone setup, live-policy preservation, permissions/internal denials, inspection-only schema builds, preflight collisions and locks, and pinned input integrity |
 | tests/test_build_accounts.py | 15 | Developer/admin separation, exact schema scope, definers, grant preservation, optional accounts and binary-log behavior |
 | tests/test_build_preflight.py | 3 | Partial revocations, dynamic ROLE_ADMIN authority, demo grant-delegation preflight |
 | tests/test_current_build_cli.py | 14 | Fresh-only options, preflight-before-reset, read-only validation of data/policy/definers without admin or build lock |
@@ -889,7 +891,7 @@ python3 -B -m unittest discover -s tests -p test_acceptance_coverage.py -v
 | tests/test_repair_closure_metadata.py | 5 | Metadata-only repair states block all appointment closure paths, missing state metadata fails closed, terminal flags permit closure, waiting-state no-ops/resolution retain completion guards and audit/history, and old snapshots cannot hide waiting repairs |
 | tests/test_manager_override.py | 16 | Dedicated manager-only completion, protected mandatory reason, current states/assignment, generic/SQL defenses, inventory preservation, audit/history correlation, helper transactions, delegation, concurrent decisions, rollback, and native timeouts |
 
-The current inventory contains 313 tests. Step 3 local verification passed all
+The current inventory contains 322 tests. Step 3 local verification passed all
 225 tests and all 52 fresh-build SQL assertions; its focused runs also passed all
 15 appointment tests and six metadata tests. No hosted CI result is implied.
 

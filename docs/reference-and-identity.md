@@ -48,9 +48,12 @@ domain. The label function is `fn_IndicatorDescription`; views for vehicle histo
 technician workload, and repair reference labels expose decoded values. The
 technician's appointment/repair views filter using its registered full login.
 
-Optional native grants are installed by file 08 on a fresh demo-enabled build.
-Without that option, identity/catalog seed rows do not create MySQL accounts or
-roles. All fresh builds refuse preexisting fixture principals; there is no
+Native roles/grants are installed by `08_application_security.sql`, required for
+application-ready deployments. Use `--with-application-security` during a fresh
+build or `--provision-security` after a schema-only build. `--with-demo-accounts`
+additionally creates optional fictional logins via `08_demo_accounts.sql`.
+Identity/catalog seed rows alone do not create native accounts or roles.
+All fresh builds and initial security provisioning refuse preexisting fixture principals; there is no
 conditional grant path for existing roles. Explicit provisioning is covered by
 [account setup](build-accounts.md).
 

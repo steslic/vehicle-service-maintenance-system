@@ -30,7 +30,7 @@ class BuildInspectionMixin:
         edited.
         """
         self.assertNotEqual(self.fixture.resolve(), support.ROOT.resolve())
-        self.assertIn(name, ('01_schema.sql', '06_sample_data.sql', '07_tests.sql', '08_demo_accounts.sql'))
+        self.assertIn(name, ('01_schema.sql', '06_sample_data.sql', '07_tests.sql', '08_application_security.sql', '08_demo_accounts.sql'))
         (self.fixture / 'sql' / name).write_text(sql)
         current = self.fixture / 'sql/schema_contract.json'
         contract = json.loads(current.read_text())

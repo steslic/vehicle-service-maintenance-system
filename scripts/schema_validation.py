@@ -7,7 +7,7 @@ from database import checksum, literal
 
 
 CONTRACT_FILE = "schema_contract.json"
-CONTRACT_INPUTS = {"01_schema.sql", "06_sample_data.sql", "07_tests.sql", "08_demo_accounts.sql"}
+CONTRACT_INPUTS = {"01_schema.sql", "06_sample_data.sql", "07_tests.sql", "08_application_security.sql", "08_demo_accounts.sql"}
 
 
 def load_contract(sql_dir):

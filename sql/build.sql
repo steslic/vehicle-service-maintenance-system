@@ -11,5 +11,6 @@ SOURCE 04_procedures.sql
 SOURCE 03_views_reports.sql
 SOURCE 06_sample_data.sql
 SOURCE 05_triggers_roles.sql
+SOURCE 08_application_security.sql
 SOURCE 08_demo_accounts.sql
 SOURCE 07_tests.sql
