@@ -935,6 +935,13 @@ were updated and passed on rerun. All 52 installation SQL assertions and current
 syntax/input/definition checks passed. The full 308-test suite was not run, as
 requested. See [Manager Repair Override](procedure-operations.md#w4-manager-repair-override).
 
+PR readiness verification on 2026-11-30 passed the complete 308-test Python
+suite with no failures, errors, or skips, plus all 52 fresh-install SQL assertions.
+The review aligned CI with 281 objects, the demo with 47 routines, and a legacy
+raw-status-DML expectation with the protected-operation authorization boundary.
+W1–W4 were reviewed against main; no application DML grants were added. These
+results are local validation, separate from hosted CI.
+
 The completed Stage 7 implementation run passed its then-current 197 tests with no failures, errors, or skips. Workflow metadata coverage is added in `test_workflow_metadata.py`; see the [steps 1–2 baseline](procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12) for its behavior boundary and subsequent acceptance checkpoints. A fresh build must pass all 52 SQL assertions, current definition/definer validation, and 56 initial entitlements. --validate-only must preserve all 41 application tables and native grants, including changed live policy. Tests prove SQL failures stop execution, all destructive preflight precedes DROP, native role rights remain procedure-only, and historical source files are unnecessary.
 
 GitHub Actions runs the full suite on Ubuntu 22.04 with pinned MySQL 26.7.0 and Python 3.14. Its preceding check parses Python files in scripts/ and tests/ with ast, loads the ordered current inputs and pinned hashes, checks the 281-object contract, and runs git diff --check. A local suite pass does not assert a hosted CI run occurred.

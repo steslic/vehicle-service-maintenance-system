@@ -727,6 +727,13 @@ SQL assertions, syntax/input/fingerprint checks, native-grant/entitlement
 inventories, and whitespace checks passed. The full 308-test suite was not run,
 as requested. These are local disposable-server results, not hosted CI evidence.
 
+PR readiness verification on 2026-11-30 passed the complete 308-test Python
+suite with no failures, errors, or skips, plus all 52 fresh-install SQL assertions.
+The review aligned CI with 281 objects, the demo with 47 routines, and a legacy
+raw-status-DML expectation with the protected-operation authorization boundary.
+W1–W4 were reviewed against main; no application DML grants were added. These
+results are local validation, separate from hosted CI.
+
 Fresh builds verify all 281 object definitions, developer definers, and 56 initial
 application entitlements. Read-only validation compares current definitions and
 preserves administrator-managed live policy. SQL and JSON expectations are reviewed
