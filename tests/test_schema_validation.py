@@ -159,6 +159,42 @@ class CurrentSchemaValidationTests(CurrentBuildTestCase):
         validate_initial_policy(session, self.contract)
         self.assertEqual(self.application_snapshot(), before)
 
+    def test_snapshots_preserve_binary_json_nulls_duplicates_and_empty_tables(self):
+        self.value("""
+            CREATE TABLE `snapshot``'rows` (
+                id INT, raw_bytes BINARY(4), variable_bytes VARBINARY(16),
+                flags BIT(8), blob_bytes BLOB, nullable_value TEXT, text_value TEXT,
+                json_value JSON, amount DECIMAL(10,2), event_date DATE, `quoted``column` INT
+            );
+            CREATE TABLE snapshot_empty (id INT);
+            CREATE VIEW snapshot_view AS SELECT * FROM snapshot_empty;
+            INSERT INTO `snapshot``'rows` VALUES
+              (7, X'000AFF80', X'00FF', b'10100101', X'0001FF', NULL,
+               CONCAT('line', CHAR(9), 'one', CHAR(10), 'two'),
+               JSON_OBJECT('nested', JSON_ARRAY(1, NULL, 'value')), 12.50, '2026-01-02', 9);
+            INSERT INTO `snapshot``'rows` SELECT * FROM `snapshot``'rows`;
+        """)
+        snapshot = self.application_snapshot()
+        expected = [7, '000AFF80', '00FF', 'A5', '0001FF', None, 'line\tone\ntwo',
+                    {'nested': [1, None, 'value']}, 12.5, '2026-01-02', 9]
+        self.assertEqual([json.loads(row) for row in snapshot["snapshot`'rows"]], [expected, expected])
+        self.assertEqual(snapshot['snapshot_empty'], [])
+        self.assertNotIn('snapshot_view', snapshot)
+        self.assertEqual(len(snapshot), 43)
+
+    def test_snapshots_read_live_schema_and_honor_case_insensitive_exclusions(self):
+        before = self.application_snapshot()
+        self.value('CREATE TABLE snapshot_added (id INT);')
+        self.assertEqual(self.application_snapshot()['snapshot_added'], [])
+        self.value("ALTER TABLE snapshot_added ADD COLUMN note TEXT; "
+                   "INSERT INTO snapshot_added VALUES (1, 'new column');")
+        snapshot = self.application_snapshot()
+        self.assertEqual([json.loads(row) for row in snapshot['snapshot_added']], [[1, 'new column']])
+        self.assertEqual(self.application_snapshot(exclude=('SNAPSHOT_ADDED',)), before)
+        self.assertEqual(self.application_snapshot(exclude=snapshot), {})
+        self.value('DROP TABLE snapshot_added;')
+        self.assertEqual(self.application_snapshot(), before)
+
     def test_definition_drift_is_rejected_without_changing_expectations(self):
         session = self.validation_session()
         session.run('ALTER TABLE Customer ADD COLUMN Unexpected INT;')

@@ -1,6 +1,7 @@
 """Registered-account helpers for current procedure-only database tests."""
 
 from contextlib import contextmanager
+import json
 import os
 import re
 import subprocess
@@ -111,18 +112,36 @@ class RegisteredActorMixin:
     def application_snapshot(self, exclude=()):
         """All columns/rows, including diagnostics and binary history identifiers."""
         excluded = {name.lower() for name in exclude}
-        tables = self.value("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
-            "AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME;")
-        result = {}
-        for table in tables.splitlines():
+        # Read live metadata once: fault tests may add/drop tables or columns.
+        metadata = self.value("SELECT JSON_ARRAY(c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE) "
+            "FROM information_schema.COLUMNS c JOIN information_schema.TABLES t "
+            "ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME "
+            "WHERE c.TABLE_SCHEMA=DATABASE() AND t.TABLE_TYPE='BASE TABLE' "
+            "ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION;")
+        projections = {}
+        for row in metadata.splitlines():
+            table, name, kind = json.loads(row)
             if table.lower() in excluded:
                 continue
-            columns = self.value("SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS "
-                f"WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{table}' ORDER BY ORDINAL_POSITION;")
-            projection = ', '.join(f'HEX(`{name}`)' if kind in
-                ('binary', 'varbinary', 'bit', 'tinyblob', 'blob', 'mediumblob', 'longblob') else f'`{name}`'
-                for name, kind in (row.split('\t') for row in columns.splitlines()))
-            result[table] = sorted(self.value(f'SELECT JSON_ARRAY({projection}) FROM `{table}`;').splitlines())
+            column = '`' + name.replace('`', '``') + '`'
+            expression = f'HEX({column})' if kind in (
+                'binary', 'varbinary', 'bit', 'tinyblob', 'blob', 'mediumblob', 'longblob') else column
+            projections.setdefault(table, []).append(expression)
+        result = {table: [] for table in projections}
+        if not result:
+            return result
+        # One client executes every table read. Numeric tags preserve empty
+        # tables and keep result framing independent of identifiers/row data.
+        tables = list(projections)
+        queries = []
+        for index, table in enumerate(tables):
+            quoted = '`' + table.replace('`', '``') + '`'
+            queries.append(f"SELECT {index}, JSON_ARRAY({', '.join(projections[table])}) FROM {quoted};")
+        for row in self.value('\n'.join(queries)).splitlines():
+            index, payload = row.split('\t', 1)
+            result[tables[int(index)]].append(payload)
+        for rows in result.values():
+            rows.sort()
         return result
 
     def assert_only_rejection_added(self, before):
