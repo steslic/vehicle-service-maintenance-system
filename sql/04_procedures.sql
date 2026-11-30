@@ -310,6 +310,7 @@ validate_transition: BEGIN
            OR (p_EntityType = 'RepairEstimate' AND v_ProcedureName IN (
                'sp_SubmitRepairEstimate', 'sp_DecideRepairEstimate',
                'sp_ExpireRepairEstimate', 'sp_FinalizeRepairEstimate'))
+           OR (p_EntityType = 'Invoice' AND v_ProcedureName = 'sp_FinalizeInvoice')
        ) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Workflow validation requires a protected operation for this entity';
     END IF;
@@ -350,6 +351,13 @@ validate_transition: BEGIN
         ) THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
         END IF;
+    ELSEIF p_EntityType = 'Invoice' THEN
+        SET v_StatusIndicator = 'invoice_status',
+            v_InvalidTransition = 'Invalid invoice status transition',
+            v_TerminalState = 'Finalized invoices cannot be modified';
+        IF p_ToStatus IS NULL OR p_ToStatus <> 'Finalized' THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
+        END IF;
     ELSE
         SET v_StatusIndicator = 'appointment_status',
             v_InvalidTransition = 'Invalid appointment status transition',
@@ -376,7 +384,7 @@ validate_transition: BEGIN
         IF v_IsTerminal = 1 THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = v_InvalidTransition;
         END IF;
-    ELSEIF v_IsTerminal = 1 THEN
+    ELSEIF v_IsTerminal = 1 OR (p_EntityType = 'Invoice' AND p_FromStatus = 'Finalized') THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = v_TerminalState;
     END IF;
 
@@ -2602,6 +2610,7 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_ActorUserID INT;
     DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_CurrentStatus VARCHAR(20);
     DECLARE v_CallContext CHAR(36);
     DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
     DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
@@ -2653,10 +2662,12 @@ BEGIN
     VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_FinalizeInvoice', v_CallContext);
     SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
 
-    SELECT InvoiceID INTO v_RecordID FROM Invoice WHERE InvoiceID = p_InvoiceID FOR UPDATE;
+    SELECT InvoiceID, Status INTO v_RecordID, v_CurrentStatus
+    FROM Invoice WHERE InvoiceID = p_InvoiceID FOR UPDATE;
     IF v_RecordID IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
     END IF;
+    CALL sp_ValidateWorkflowTransition('Invoice', v_CurrentStatus, 'Finalized', NULL);
     UPDATE Invoice SET Status = 'Finalized'
     WHERE InvoiceID = p_InvoiceID;
 

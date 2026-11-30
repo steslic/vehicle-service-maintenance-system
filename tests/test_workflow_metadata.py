@@ -123,9 +123,7 @@ class WorkflowMetadataTests(RegisteredActorMixin, CurrentBuildTestCase):
                         self.actor(user, statement + ';', error='ERROR 1142')
         self.assertEqual(self.application_snapshot(), before)
 
-    def test_unmigrated_invoice_metadata_remains_descriptive(self):
-        self.value("DELETE FROM WorkflowTransitionRole WHERE EntityType='Invoice'; "
-                   "DELETE FROM WorkflowTransition WHERE EntityType='Invoice';")
+    def test_all_four_workflows_use_their_seeded_metadata(self):
         appointment = self.book(150)
         self.invoke('sp_SetServiceAppointmentStatus', appointment, 'Checked In', None)
         self.invoke('sp_SetServiceAppointmentStatus', appointment, 'In Progress', None)

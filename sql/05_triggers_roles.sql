@@ -1686,9 +1686,12 @@ CREATE TRIGGER trg_Invoice_TransitionGuard_bu
 BEFORE UPDATE ON Invoice FOR EACH ROW
 FOLLOWS trg_Invoice_Indicator_bu
 BEGIN
-    IF NOT (OLD.Status <=> NEW.Status)
-       AND NOT (OLD.Status = 'Draft' AND NEW.Status = 'Finalized') THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Invalid invoice status transition';
+    IF NOT (OLD.Status <=> NEW.Status) THEN
+        -- Finalized invoices cannot be reopened or voided by editing policy.
+        IF OLD.Status <> 'Draft' THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Invalid invoice status transition';
+        END IF;
+        CALL sp_ValidateWorkflowTransition('Invoice', OLD.Status, NEW.Status, NULL);
     END IF;
 END //
 

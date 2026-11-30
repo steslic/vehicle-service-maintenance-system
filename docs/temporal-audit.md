@@ -19,8 +19,8 @@ Every ordinary source column retains its SQL type and collation in a correspondi
 
 These 17 histories plus `TemporalEvent` and `TemporalWriteContext` are 19 of the
 41 current tables. The three workflow-policy tables introduced in steps 1–2
-have no mirrored histories. Steps 3, 4A, and 4B read them for appointment, repair,
-and estimate status transitions; invoice policy remains descriptive.
+have no mirrored histories. Steps 3 and 4A–4C read them for appointment, repair,
+estimate, and invoice status transitions.
 Three source triggers per entity, three protection triggers per history, and
 three event protections give 105 temporal triggers within the total
 187. `OperationContext` carries procedure authority; `TemporalWriteContext`

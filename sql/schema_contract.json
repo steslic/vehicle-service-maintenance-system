@@ -222,9 +222,9 @@
     ]
   ],
   "input_sha256": {
-    "01_schema.sql": "94bee26f7f5081d69310778f42f0d11e3f37ca16ca01009cf910d6f3df296618",
-    "06_sample_data.sql": "5a561a8455d4da19a7e75304cfafaba2097c7feaa68d974148237ca359c6ff68",
-    "07_tests.sql": "022b066243c62da8c8d1f84cbfb64b4b71c805eadb5f72f64116e3906b4bdc66",
+    "01_schema.sql": "076e548526d39fe1fb39357de89b15945c349383ed6ef7115d3174f23a309ebe",
+    "06_sample_data.sql": "8859f4ece10572b462c0b6de7ce0fdfe3bde58d50f971ac7ee21000c9833fdaf",
+    "07_tests.sql": "1731f9a09f82b8db5bbff83a1b826facc087b20839824b5389f102e36b762341",
     "08_demo_accounts.sql": "de13fd038b70950d0ce4a9989e8fd65b9e95fb0568c03c490d2201c80019333d"
   },
   "native_roles": {
@@ -364,7 +364,7 @@
     "PROCEDURE:sp_deleteestimatelineitem": "d2241a45eb59ac0675ea7d2b582d741624c3eb839da58191e31e3580aaeb8c43",
     "PROCEDURE:sp_deleteinvoicelineitem": "f01e09fbcb3366428e3700784e54a80e2b34e2bd566a525a8a6d442b4cb61c57",
     "PROCEDURE:sp_expirerepairestimate": "40eedcfb7839d7fa6e7f338a8ab5456b679a0c331b3efd93d2cefd51f39618ff",
-    "PROCEDURE:sp_finalizeinvoice": "812eec49601b764ef68359c4c4c7fd82ba5036bc9afacf8a40d7ee1b3c7fd342",
+    "PROCEDURE:sp_finalizeinvoice": "9bd4b8957ebffe9945458a299162d297e7dce90a06a94cb519870f6bed3bbc4c",
     "PROCEDURE:sp_finalizerepairestimate": "f1e75acc0db958d2a94c2c8b1973504d1c799fe617cad1a1649113ae17178d32",
     "PROCEDURE:sp_listaudittrail": "21e874210be47b3097b8b816b01c19da0d80120f2061b47e212dbd4378cf1f0a",
     "PROCEDURE:sp_listindicatorvalues": "84c1880a0472271c6b7c51cc21c62e97af3ce47f97f46980be8f3e12a8144811",
@@ -386,7 +386,7 @@
     "PROCEDURE:sp_updatetechnician": "59c6d33a51f5b1167dc4bd2f2e0ac7ddd25f99f31008de91d98a2b327eac57a9",
     "PROCEDURE:sp_updatevehicle": "89664a9995504cbb0851c560944b0fb62d7f47b5d5ba5402153fb4385304c7e0",
     "PROCEDURE:sp_validateindicator": "2918c90ce75f2010848d69c499952d728d9af3d7d1a2fbbd9ff4fbb28d809967",
-    "PROCEDURE:sp_validateworkflowtransition": "740198bb3ab2e08cc6969514e47c4d5bb5761bec8d25122e5893cc81924c669f",
+    "PROCEDURE:sp_validateworkflowtransition": "5ffa068db9178f2b3766649790455169545e7207d19c71c93819e774b29312d1",
     "PROCEDURE:sp_writeauditlog": "d30538683198cd5fe80a7d72ce54d57398a62e4e4456b58b643be65e343999ca",
     "TABLE:auditlog": "8da7ef651decf080ab3a17a36130cd60425b3216a400caff253829afdcba8287",
     "TABLE:customer": "f47672fa4f1a49093a661ba298a391c05d4b10a02a40e72589c6d4fe21fade8e",
@@ -480,7 +480,7 @@
     "TRIGGER:trg_invoice_indicator_bu": "638c88132601ef5f32b55552e497dba60d5368ea57d3c45b88a797be230b84c5",
     "TRIGGER:trg_invoice_provenance_bi": "c84f9669bccf864b4a4d5f68344980e648b21bc2705fe207498b62e564aee0bf",
     "TRIGGER:trg_invoice_provenance_bu": "042698f6cf1afeb9d2c3bca953056dbf66524d83710b0b1935407e44b959677f",
-    "TRIGGER:trg_invoice_transitionguard_bu": "8848beb5d26b6130f516a8c102b1c13d73bf755e25d1cc76d7cd604ffe1f0008",
+    "TRIGGER:trg_invoice_transitionguard_bu": "06e8a8477f141427a21e3401ba000338fef2b3cd051f97242a5918f2aea57930",
     "TRIGGER:trg_invoice_validate_bd": "e5d83865487fa33cb40b6b9983b756e606860f123ce7933dbe26cca59192b360",
     "TRIGGER:trg_invoice_validate_bi": "51f9f88202395dae5a1fb54dd72b643114830be306b809f1a0229ce15bc8563f",
     "TRIGGER:trg_invoice_validate_bu": "8de72f8c2ad3537ac4039a1d9a01ae7658f7bf20d2fb9eba72b6488475fd1e99",

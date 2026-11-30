@@ -170,7 +170,8 @@ class ReferenceIdentityTests(RegisteredActorMixin, support.DisposableMySQLTestCa
         total = self.value('SELECT SUM(LineTotal) FROM InvoiceLineItem WHERE InvoiceID=3;')
         self.actor('sa_amy', f'CALL sp_UpdateInvoice(3,UTC_DATE(),{total},NULL);')
         with self.temporary_grants('sa_amy', 'Invoice', 'UPDATE'):
-            self.actor("sa_amy", "UPDATE Invoice SET Status = 'Finalized', FinalizationDateTime = '1900-01-01' WHERE InvoiceID = 3;")
+            self.actor("sa_amy", "UPDATE Invoice SET Status = 'Finalized', FinalizationDateTime = '1900-01-01' WHERE InvoiceID = 3;", 'VSM_OPERATION_DENIED')
+        self.actor('sa_amy', 'SET timestamp=1; CALL sp_FinalizeInvoice(3,NULL);')
         self.assertEqual(self.scalar(f"SELECT ABS(TIMESTAMPDIFF(SECOND, FinalizationDateTime, UTC_TIMESTAMP())) < 10 FROM `{self.database}`.Invoice WHERE InvoiceID = 3;"), "1")
 
     def test_existing_database_refusal_preserves_business_audit_and_identity_rows(self):

@@ -259,6 +259,11 @@ DELIMITER ;
             ('sa_amy', 'RepairEstimate', 'Approved', 'Finalized', 'sp_FinalizeRepairEstimate', 0),
             ('sa_amy', 'RepairEstimate', 'Finalized', 'Finalized', 'sp_FinalizeRepairEstimate', 54003),
             ('sa_amy', 'Invoice', 'Draft', 'Finalized', 'sp_FinalizeRepairEstimate', 52006),
+            ('sa_amy', 'Invoice', 'Draft', 'Finalized', 'sp_FinalizeInvoice', 0),
+            ('mgr_mike', 'Invoice', 'Draft', 'Finalized', 'sp_FinalizeInvoice', 0),
+            ('sa_amy', 'Invoice', 'Finalized', 'Finalized', 'sp_FinalizeInvoice', 54003),
+            ('sa_amy', 'Invoice', 'Draft', 'Draft', 'sp_FinalizeInvoice', 54002),
+            ('sa_amy', 'RepairEstimate', 'Approved', 'Finalized', 'sp_FinalizeInvoice', 52006),
         ]
         for user, entity, source, target, operation, error in cases:
             with self.subTest(entity=entity, source=source, target=target, operation=operation):

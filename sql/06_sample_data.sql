@@ -408,7 +408,7 @@ INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES
 ('Service Advisor','sp_DeleteInvoiceLineItem'),
 ('Manager','sp_DeleteInvoiceLineItem');
 
--- Step 4B enforces this policy for appointment, repair, and estimate status operations.
+-- Step 4C enforces this policy for all four business workflows.
 -- Approved/Rejected/Expired estimates remain financially editable,
 -- and the current manager status-completion override does not require a reason.
 INSERT INTO WorkflowState (EntityType,Status,IsInitial,IsTerminal,LocksFinancialContent) VALUES
