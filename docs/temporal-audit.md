@@ -111,6 +111,17 @@ Each history table has six indexes: HistoryID PK, unique start/end event links, 
 
 Storage grows with every real change: one closed old version, one new mirrored row, and one small event-directory row for an update. Extra indexes and trigger work add write overhead. The regression suite checks indexed pagination over 300 generated events and concurrent writers; this is functional/index evidence, not a production-scale benchmark or retention policy. Use the paginated procedure for application reads; broad ad hoc scans of the full UNION view can be expensive.
 
+## Estimate financial protection
+
+Approved Estimate Protection seals estimate amounts and line items in Approved, Rejected, Expired, and
+Finalized states. Rejected edits roll back business rows, success audit, and
+history together; public procedures attempt their existing separate rejection
+record. Raw SQL denials add no synthetic success event. Approval validates totals
+before writing its version; approved finalization preserves finances and approval
+attribution while recording the status change. Matching decision/header no-ops
+before Finalized add no success history; permitted nonfinancial date corrections
+still produce a normal attributed version. See [Approved Estimate Protection](procedure-operations.md#approved-estimate-protection).
+
 ## Operational log and remaining limits
 
 AuditLog preserves successful operational events and attempted public-procedure

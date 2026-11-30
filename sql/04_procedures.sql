@@ -2982,8 +2982,10 @@ BEGIN
     IF v_ParentStatus IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested parent record does not exist';
     END IF;
-    IF v_ParentStatus = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Finalized line items cannot be modified';
+    IF v_ParentStatus IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+       OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                    WHERE EntityType='RepairEstimate' AND Status=v_ParentStatus), 1)=1 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Financially locked estimate line items cannot be modified';
     END IF;
     INSERT INTO EstimateLineItem (EstimateID, LineNumber, Description, Quantity, UnitPrice, LineTotal)
     VALUES (p_EstimateID, p_LineNumber, p_Description, p_Quantity, p_UnitPrice, p_Quantity*p_UnitPrice);
@@ -3065,8 +3067,10 @@ BEGIN
     IF v_ParentStatus IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested parent record does not exist';
     END IF;
-    IF v_ParentStatus = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Finalized line items cannot be modified';
+    IF v_ParentStatus IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+       OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                    WHERE EntityType='RepairEstimate' AND Status=v_ParentStatus), 1)=1 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Financially locked estimate line items cannot be modified';
     END IF;
     SELECT LineNumber INTO v_RecordID FROM EstimateLineItem WHERE EstimateID = p_EstimateID AND LineNumber = p_LineNumber FOR UPDATE;
     IF v_RecordID IS NULL THEN
@@ -3152,8 +3156,10 @@ BEGIN
     IF v_ParentStatus IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested parent record does not exist';
     END IF;
-    IF v_ParentStatus = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Finalized line items cannot be modified';
+    IF v_ParentStatus IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+       OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                    WHERE EntityType='RepairEstimate' AND Status=v_ParentStatus), 1)=1 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Financially locked estimate line items cannot be modified';
     END IF;
     SELECT LineNumber INTO v_RecordID FROM EstimateLineItem WHERE EstimateID = p_EstimateID AND LineNumber = p_LineNumber FOR UPDATE;
     IF v_RecordID IS NULL THEN

@@ -1,4 +1,4 @@
-"""Step 4B: typed estimate workflows use policy without implementing W2."""
+"""Typed estimate workflows, decision policy, and W2 approval-total validation."""
 
 from concurrent.futures import ThreadPoolExecutor
 import threading
@@ -123,13 +123,15 @@ class EstimateWorkflowTests(RegisteredActorMixin, CurrentBuildTestCase):
         self.assertEqual(self.value('SELECT ApprovedByUserID,ApprovalDateTime IS NOT NULL '
                                    f'FROM RepairEstimate WHERE EstimateID={record};'), '1\t1')
 
-    def test_financial_total_check_stays_at_finalization_and_approved_amount_is_editable(self):
+    def test_approval_checks_totals_before_sealing_financial_content(self):
         record = self.estimate('Pending Approval', total=10)
-        self.perform(record, 'Approved')  # W2's pre-approval total check is deferred.
+        self.reject(record, 'Approved', 'VSM_FINANCIAL_TOTAL_CONFLICT')
+        self.invoke('sp_UpdateRepairEstimate', record, self.value('SELECT UTC_DATE();'), 0)
+        self.perform(record, 'Approved')
         approval = self.value('SELECT JSON_ARRAY(ApprovedByUserID,ApprovalDateTime) '
                               f'FROM RepairEstimate WHERE EstimateID={record};')
-        self.reject(record, 'Finalized', 'VSM_FINANCIAL_TOTAL_CONFLICT')
-        self.invoke('sp_UpdateRepairEstimate', record, self.value('SELECT UTC_DATE();'), 0)
+        self.invoke('sp_UpdateRepairEstimate', record, self.value('SELECT UTC_DATE();'), 10,
+                    error='VSM_FINAL_STATE_IMMUTABLE')
         self.perform(record, 'Finalized')
         self.assertEqual(self.value(f'SELECT Status,TotalAmount FROM RepairEstimate WHERE EstimateID={record};'), 'Finalized\t0.00')
         self.assertEqual(self.value('SELECT JSON_ARRAY(ApprovedByUserID,ApprovalDateTime) '

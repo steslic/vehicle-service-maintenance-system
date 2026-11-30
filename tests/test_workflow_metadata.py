@@ -1,4 +1,4 @@
-"""Descriptive W1 metadata and the unchanged steps 1–2 workflow baseline."""
+"""W1 workflow policy, W2 financial locks, and independent authorization gates."""
 
 import json
 
@@ -32,7 +32,7 @@ class WorkflowMetadataTests(RegisteredActorMixin, CurrentBuildTestCase):
         for entity, (indicator, initial, statuses, terminal) in states.items():
             for status in statuses:
                 expected.add((entity, status, int(status == initial), int(status in terminal),
-                              int(status == 'Finalized'), indicator,
+                              int(status == 'Finalized' or (entity == 'RepairEstimate' and status in {'Approved', 'Rejected', 'Expired'})), indicator,
                               entity if status == initial else None))
         self.assertEqual(self.rows('SELECT JSON_ARRAY(EntityType,Status,IsInitial,IsTerminal,'
             'LocksFinancialContent,StatusIndicator,InitialEntity) FROM WorkflowState;'), expected)

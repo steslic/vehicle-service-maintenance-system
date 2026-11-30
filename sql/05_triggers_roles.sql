@@ -1577,6 +1577,20 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'An estimate cannot be moved to another appointment';
     END IF;
 
+    -- A decision seals financial content, including attempts to reprice in
+    -- the same statement that approves/rejects/expires the estimate. Core
+    -- decision states cannot be unlocked by weakening metadata flags.
+    IF NOT (OLD.TotalAmount <=> NEW.TotalAmount) AND (
+        OLD.Status IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+        OR NEW.Status IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+        OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                     WHERE EntityType='RepairEstimate' AND Status=OLD.Status), 1)=1
+        OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                     WHERE EntityType='RepairEstimate' AND Status=NEW.Status), 1)=1
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Financially locked estimate amounts cannot be modified';
+    END IF;
+
     IF NOT (OLD.Status <=> NEW.Status) THEN
         CALL sp_ValidateWorkflowTransition('RepairEstimate', OLD.Status, NEW.Status, NULL);
         -- Preserve decision provenance and approval-before-finalization even
@@ -1605,8 +1619,8 @@ BEGIN
             SET NEW.ApprovalDateTime = COALESCE(NEW.ApprovalDateTime, NOW());
         END IF;
 
-        -- finalized estimate's total must equal the sum of its line items
-        IF NEW.Status = 'Finalized'
+        -- Validate before approval seals the amount, and again at finalization.
+        IF NEW.Status IN ('Approved', 'Finalized')
            AND NEW.TotalAmount <> (SELECT COALESCE(SUM(LineTotal), 0)
                                    FROM EstimateLineItem
                                    WHERE EstimateID = NEW.EstimateID) THEN
@@ -1620,8 +1634,10 @@ BEFORE DELETE ON RepairEstimate
 FOR EACH ROW
 
 BEGIN
-    IF OLD.Status = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Finalized estimates cannot be deleted';
+    IF OLD.Status IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+       OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                    WHERE EntityType='RepairEstimate' AND Status=OLD.Status), 1)=1 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Financially locked estimates cannot be deleted';
     END IF;
 END //
 
@@ -1830,8 +1846,15 @@ BEFORE INSERT ON EstimateLineItem
 FOR EACH ROW
 FOLLOWS trg_EstimateLineItem_Provenance_bi
 BEGIN
-    IF (SELECT Status FROM RepairEstimate WHERE EstimateID = NEW.EstimateID) = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cannot add line items to a finalized estimate';
+    DECLARE v_ParentStatus VARCHAR(20) DEFAULT NULL;
+    -- The current parent row serializes SQL line writes with approval.
+    SELECT Status INTO v_ParentStatus FROM RepairEstimate WHERE EstimateID=NEW.EstimateID FOR UPDATE;
+    IF v_ParentStatus IS NOT NULL AND (
+        v_ParentStatus IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+        OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                     WHERE EntityType='RepairEstimate' AND Status=v_ParentStatus), 1)=1
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cannot add line items of a financially locked estimate';
     END IF;
 END //
 
@@ -1849,14 +1872,20 @@ BEFORE UPDATE ON EstimateLineItem
 FOR EACH ROW
 FOLLOWS trg_EstimateLineItem_Provenance_bu
 BEGIN
+    DECLARE v_ParentStatus VARCHAR(20) DEFAULT NULL;
     -- A line item belongs to the estimate it was added to
     IF NOT (OLD.EstimateID <=> NEW.EstimateID) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'A line item cannot be moved to another estimate';
     END IF;
 
-    IF (SELECT Status FROM RepairEstimate WHERE EstimateID = OLD.EstimateID) = 'Finalized'
-       OR (SELECT Status FROM RepairEstimate WHERE EstimateID = NEW.EstimateID) = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cannot modify line items of a finalized estimate';
+    -- The current parent row serializes SQL line writes with approval.
+    SELECT Status INTO v_ParentStatus FROM RepairEstimate WHERE EstimateID=OLD.EstimateID FOR UPDATE;
+    IF v_ParentStatus IS NOT NULL AND (
+        v_ParentStatus IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+        OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                     WHERE EntityType='RepairEstimate' AND Status=v_ParentStatus), 1)=1
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cannot modify line items of a financially locked estimate';
     END IF;
 END //
 
@@ -1865,8 +1894,15 @@ BEFORE DELETE ON EstimateLineItem
 FOR EACH ROW
 
 BEGIN
-    IF (SELECT Status FROM RepairEstimate WHERE EstimateID = OLD.EstimateID) = 'Finalized' THEN
-        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cannot delete line items of a finalized estimate';
+    DECLARE v_ParentStatus VARCHAR(20) DEFAULT NULL;
+    -- The current parent row serializes SQL line writes with approval.
+    SELECT Status INTO v_ParentStatus FROM RepairEstimate WHERE EstimateID=OLD.EstimateID FOR UPDATE;
+    IF v_ParentStatus IS NOT NULL AND (
+        v_ParentStatus IN ('Approved', 'Rejected', 'Expired', 'Finalized')
+        OR COALESCE((SELECT LocksFinancialContent FROM WorkflowState
+                     WHERE EntityType='RepairEstimate' AND Status=v_ParentStatus), 1)=1
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cannot delete line items of a financially locked estimate';
     END IF;
 END //
 

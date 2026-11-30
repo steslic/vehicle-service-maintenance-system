@@ -162,21 +162,20 @@ are appointment Completed/Cancelled/No Show; repair Completed/Cancelled; estimat
 Rejected/Expired/Finalized; and invoice Finalized. Approved estimates are not
 terminal because finalization remains permitted.
 
-The initial metadata deliberately preserves the current gaps: only Finalized
-financial documents have `LocksFinancialContent=1`, and all existing transitions
-have `RequiresReason=0`. W2 will also lock Approved/Rejected/Expired estimates and
-validate their totals before approval. W4 will replace the reason-free manager
-status-completion route with a dedicated reasoned override. Do not treat this
-workflow metadata increments as enforcement of either requirement.
+The steps 1–2 baseline initially locked only Finalized financial documents.
+[Approved Estimate Protection below](#approved-estimate-protection) now also locks Approved/Rejected/Expired
+estimates and validates their totals before approval. All existing transitions
+still have `RequiresReason=0`. W4's dedicated manager override with a required
+reason remains deferred.
 
-Acceptance checkpoints for subsequent increments:
+Acceptance checkpoints (W1 and Approved Estimate Protection implemented; W3 and W4 deferred):
 
 - **W1:** use a controlled, actor-verified, transaction-aware transition procedure;
   changing an allowed edge or role in metadata changes authorization. Preserve
   specialized completion/decision/finalization checks, initial-state validation,
   terminal-state refusals, and authorized nonterminal no-ops without new success
   audit/history events. No-op requests still require ownership/authorization.
-- **W2:** after Approved/Rejected/Expired/Finalized, reject estimate amount changes,
+- **Approved Estimate Protection:** after Approved/Rejected/Expired/Finalized, reject estimate amount changes,
   all line mutations, and deletion; preserve decision attribution. Reject an
   inconsistent total before approval seals it, including simultaneous financial
   changes during the decision. Approved → Finalized must still succeed without
@@ -194,9 +193,9 @@ Acceptance checkpoints for subsequent increments:
 
 Existing characterization tests in `test_procedure_operations.py` cover invalid
 edges, authorized no-ops, concurrent booking and repair creation/closure, financial
-parent locks, editable decided estimates, and the reason-free manager override.
-The last two tests intentionally assert current behavior and must be replaced
-when W2/W4 enforcement lands. `test_workflow_metadata.py` checks the independently
+parent locks, decided-estimate protection, and the reason-free manager override.
+Approved Estimate Protection replaced the editable-estimate characterization with immutability assertions;
+the manager override characterization still records the behavior pending W4. `test_workflow_metadata.py` checks the independently
 specified metadata matrix, constraint failures, restricted access, and that
 all four workflows operate through their seeded policy.
 
@@ -257,8 +256,9 @@ Both validation calls read within the public transaction; only the public
 procedure commits or rolls it back. No new resource-lock protocol or concurrent
 policy-edit guarantee is introduced. Callers must continue using a clean
 connection with autocommit and no pending caller transaction. Setup-managed
-workflow metadata still has no mirrored history. The W2 estimate editability,
-W3 lock-order work, and W4 reason-free supervisor route remain unchanged.
+workflow metadata still has no mirrored history. Step 3 left estimate editability
+unchanged; Approved Estimate Protection below now seals financial content. W3 lock-order work and the W4
+reason-free supervisor route remain deferred.
 
 `test_appointment_workflow.py` exercises every seeded edge for advisor/manager,
 forbidden and terminal requests, exact state/edge/operation/role enforcement,
@@ -326,7 +326,7 @@ fails closed with `VSM_REQUIRED_FIELD`. No reasoned override API is introduced.
 The manager's existing inventory-free status-completion route remains a distinct,
 manager-only metadata operation with its existing audit/history attribution and
 no fabricated parts usage. It still requires no reason: replacing it is W4 work.
-Step 4A did not include estimate/invoice migration, W2 financial freeze, W3
+Step 4A did not include estimate/invoice migration, Approved Estimate Protection, W3
 lock-order changes, or broader trigger refactoring. Step 4B below adds estimates.
 Policy edits still have no mirrored history, and public transaction owners still require clean caller connections.
 
@@ -385,11 +385,11 @@ in Pending Approval, repeated matching approval/rejection, and repeated expirati
 succeed without changing approval fields or adding success audit/history events.
 These calls require valid state metadata and public procedure authorization but
 need no self-edge. Rejected/Expired workflow terminal flags deny outgoing changes
-with `VSM_INVALID_TRANSITION`; they do not forbid matching no-ops or financial
-edits. Finalized calls, including no-ops, retain `VSM_FINAL_STATE_IMMUTABLE`.
+with `VSM_INVALID_TRANSITION`; matching no-ops remain permitted. Finalized calls,
+including no-ops, retain `VSM_FINAL_STATE_IMMUTABLE`.
 
-W2 is still deferred: Approved/Rejected/Expired header amounts and line items
-remain editable; totals are checked at finalization, not newly at approval.
+At Step 4B, financial content remained editable until finalization. Approved Estimate Protection below now
+seals Approved/Rejected/Expired estimates and validates totals before approval.
 Invoice transitions were unmigrated in Step 4B; Step 4C below adds finalization.
 No W3 lock-order protocol, W4 repair override change, or broader trigger refactor
 is included. Estimate APIs still
@@ -445,8 +445,9 @@ calls. `test_invoice_workflow.py` adds eight focused policy, permission, total,
 provenance, rollback, delegation, and concurrency tests; existing financial and
 prior-workflow tests are reused.
 
-This increment changes no estimate financial editability, repair override, or
-resource-lock protocol. W2–W4 and broader trigger thinning remain deferred. Policy
+Step 4C did not change estimate financial editability, the repair override, or
+the resource-lock protocol. Approved Estimate Protection is implemented below; W3, W4, and broader trigger
+thinning remain deferred. Policy
 administration is still unversioned; public transaction owners require clean
 caller connections. The full Python suite was deliberately not run for Step 4C,
 per the user's request; focused checks are recorded with the local results.
@@ -456,6 +457,57 @@ eight invoice tests, financial/clock regressions, shared transaction ownership,
 prior-workflow smoke checks, and schema policy checks. All 52 installation SQL
 assertions passed. The complete Python suite was not run. Native grants and the
 280-object inventory remain unchanged; three routine/trigger definitions changed.
+
+### Approved Estimate Protection
+
+Approved, Rejected, Expired, and Finalized estimates now have
+`LocksFinancialContent=1`. Their amounts, all line-item fields and keys, additions,
+deletions, and parent deletion are protected with `VSM_FINAL_STATE_IMMUTABLE`
+(54003). Core decision states remain protected even if an administrator clears
+a flag; metadata can additionally lock earlier states, and missing state metadata
+fails closed for financial mutations. There are no new objects, public interfaces,
+role entitlements, or direct application write permissions.
+
+The estimate header trigger checks both the old and resulting states, rejecting
+a combined repricing and decision statement. It checks total/line equality before
+approval seals the amount and rechecks at finalization, using the existing
+`VSM_FINANCIAL_TOTAL_CONFLICT` (54007). Rejection and expiration can seal an
+inconsistent draft without authorizing later edits. Existing manager-only decision,
+actor/context, provenance, metadata-transition, and terminal guards remain.
+
+The three line-item procedures retain their parent `FOR UPDATE` locks and check
+the expanded financial policy. All three line validation triggers also read and
+lock the current parent before accepting SQL writes; an older repeatable-read
+snapshot cannot hide a committed decision. This extends estimate protection to
+accidental SQL write grants using the existing parent coordination point. It does
+not establish W3's broader lock order across scheduling, repairs, and documents.
+Direct SQL has no supported application write interface and may still encounter
+native deadlocks, which require rollback and whole-operation retry.
+
+Approved → Finalized still uses the existing public procedure and metadata edge,
+preserving amounts, lines, and approval actor/time. Rejected/Expired cannot
+finalize or reopen. Matching decision/submission/expiration no-ops retain existing
+audit/history semantics. Same-value header updates remain permitted before
+Finalized, as do nonfinancial EstimateDate corrections; decided line writes are
+rejected even when values match. Finalized headers retain full immutability.
+Public procedures continue owning their transactions and rejection handlers;
+failed writes leave no success audit, temporal versions, or protected contexts.
+
+The new `test_estimate_protection.py` covers decided-state SQL defenses, empty
+parent deletion, metadata lock flags, simultaneous repricing/decision, legacy
+inconsistent data, preserved finalization/no-ops, old SQL snapshots, and approval
+races. Existing estimate policy, financial, clock, and parent-lock tests are reused.
+The 280-object contract fingerprints and the 52-assertion financial-lock catalog
+expectation are updated from a reviewed fresh disposable build. Existing databases
+need a separately reviewed deployment; this repository's build remains fresh-only.
+
+Approved Estimate Protection local verification on 2026-11-29 passed 29 focused Python tests (28 in
+133.370 seconds, plus the old-snapshot SQL regression in 8.674 seconds) and all
+52 installation SQL assertions. This includes all 12 estimate workflow tests,
+eight Approved Estimate Protection tests, existing financial/clock/parent-lock regressions,
+metadata checks, shared transaction ownership, and an invoice regression. Python
+syntax, pinned inputs, unchanged native grants/entitlements, object inventory,
+and whitespace checks passed. The complete Python suite was not run, as requested.
 
 Fresh builds verify all 280 object definitions, developer definers, and 55 initial
 application entitlements. Read-only validation compares current definitions and
@@ -470,6 +522,6 @@ python3 -B -m unittest discover -s tests -p test_procedure_operations.py -v
 
 Triggers still contain business/lifecycle validation. Thinner triggers, GUI/action discovery, caller-transaction detection, durable
 rejection-audit redesign, new deletion/reversal rights, and administrative business
-APIs are separate work. Approved estimates remain editable until Finalized;
-finalized invoices cannot currently be voided. No extra direct grants should be
+APIs are separate work. Decided estimate financial content is protected as
+specified in Approved Estimate Protection above; finalized invoices cannot currently be voided. No extra direct grants should be
 used to bypass these boundaries.

@@ -259,6 +259,8 @@ Current triggers still contain lifecycle/business validation; moving those rules
 into thinner triggers is separate work. There is no GUI, generic workflow engine,
 caller-transaction detector, general idempotency mechanism, guaranteed autonomous
 rejection log, complete server-security audit, or privileged-owner tamper proofing.
-Approved estimates remain editable until finalization; finalized invoices cannot
-be voided through a current public API. These are documented limits, not bypasses
-to implement with application DML grants.
+Estimate amounts and line items are locked after approval, rejection, expiration,
+or finalization. Approval validates the total first; Approved estimates can still
+finalize with their financial content preserved. Finalized invoices cannot be
+voided through a current public API. See [estimate protection](docs/procedure-operations.md#approved-estimate-protection).
+Application DML grants must not bypass the procedure interfaces.

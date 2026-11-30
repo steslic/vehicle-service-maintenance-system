@@ -409,8 +409,8 @@ INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES
 ('Manager','sp_DeleteInvoiceLineItem');
 
 -- Step 4C enforces this policy for all four business workflows.
--- Approved/Rejected/Expired estimates remain financially editable,
--- and the current manager status-completion override does not require a reason.
+-- W2 seals estimate finances at approval/rejection/expiration. The current
+-- manager repair-completion override still does not require a reason.
 INSERT INTO WorkflowState (EntityType,Status,IsInitial,IsTerminal,LocksFinancialContent) VALUES
 ('ServiceAppointment','Scheduled',1,0,0),
 ('ServiceAppointment','Checked In',0,0,0),
@@ -424,9 +424,9 @@ INSERT INTO WorkflowState (EntityType,Status,IsInitial,IsTerminal,LocksFinancial
 ('Repair','Cancelled',0,1,0),
 ('RepairEstimate','Draft',1,0,0),
 ('RepairEstimate','Pending Approval',0,0,0),
-('RepairEstimate','Approved',0,0,0),
-('RepairEstimate','Rejected',0,1,0),
-('RepairEstimate','Expired',0,1,0),
+('RepairEstimate','Approved',0,0,1),
+('RepairEstimate','Rejected',0,1,1),
+('RepairEstimate','Expired',0,1,1),
 ('RepairEstimate','Finalized',0,1,1),
 ('Invoice','Draft',1,0,0),
 ('Invoice','Finalized',0,1,1);

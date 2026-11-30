@@ -622,8 +622,8 @@ DELIMITER ;
         self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'), '0')
         self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')
 
-    def test_decided_estimate_amounts_and_lines_are_currently_editable_until_finalization(self):
-        """Current W2 gap, not the desired W2 contract: approval does not seal finances."""
+    def test_decided_estimate_amounts_and_lines_remain_immutable_through_finalization(self):
+        """W2 seals all decided estimates while keeping approved finalization available."""
         for offset, decision in enumerate(['Approved', 'Rejected', 'Expired']):
             with self.subTest(decision=decision):
                 estimate = int(self.invoke('sp_CreateRepairEstimate', self.book(day=150 + offset),
@@ -636,21 +636,21 @@ DELIMITER ;
                     self.invoke('sp_DecideRepairEstimate', estimate, decision, user='mgr_mike')
                 approval = self.value(
                     f'SELECT JSON_ARRAY(ApprovedByUserID,ApprovalDateTime) FROM RepairEstimate WHERE EstimateID={estimate};')
-                self.invoke('sp_UpdateEstimateLineItem', estimate, 1, 'Changed after decision', 2, 15)
-                self.invoke('sp_CreateEstimateLineItem', estimate, 2, 'Added after decision', 1, 7)
-                self.invoke('sp_DeleteEstimateLineItem', estimate, 2)
-                self.invoke('sp_UpdateRepairEstimate', estimate, self.value('SELECT UTC_DATE();'), 30)
+                self.invoke('sp_UpdateEstimateLineItem', estimate, 1, 'Changed after decision', 2, 15, error='VSM_FINAL_STATE_IMMUTABLE')
+                self.invoke('sp_CreateEstimateLineItem', estimate, 2, 'Added after decision', 1, 7, error='VSM_FINAL_STATE_IMMUTABLE')
+                self.invoke('sp_DeleteEstimateLineItem', estimate, 1, error='VSM_FINAL_STATE_IMMUTABLE')
+                self.invoke('sp_UpdateRepairEstimate', estimate, self.value('SELECT UTC_DATE();'), 30, error='VSM_FINAL_STATE_IMMUTABLE')
                 self.assertEqual(self.value(
-                    f'SELECT Status,TotalAmount FROM RepairEstimate WHERE EstimateID={estimate};'), f'{decision}\t30.00')
+                    f'SELECT Status,TotalAmount FROM RepairEstimate WHERE EstimateID={estimate};'), f'{decision}\t10.00')
                 self.assertEqual(self.value(
                     f'SELECT LineNumber,Description,Quantity,UnitPrice,LineTotal FROM EstimateLineItem WHERE EstimateID={estimate};'),
-                    '1\tChanged after decision\t2\t15.00\t30.00')
+                    '1\tOriginal\t1\t10.00\t10.00')
                 self.assertEqual(self.value(
                     f'SELECT JSON_ARRAY(ApprovedByUserID,ApprovalDateTime) FROM RepairEstimate WHERE EstimateID={estimate};'), approval)
                 if decision == 'Approved':
                     self.invoke('sp_FinalizeRepairEstimate', estimate)
                     self.assertEqual(self.value(
-                        f'SELECT Status,TotalAmount FROM RepairEstimate WHERE EstimateID={estimate};'), 'Finalized\t30.00')
+                        f'SELECT Status,TotalAmount FROM RepairEstimate WHERE EstimateID={estimate};'), 'Finalized\t10.00')
 
     def test_estimate_financial_mutations_and_decisions_wait_for_the_parent_lock(self):
         """Existing W3 protection: both decisions and child writes lock the estimate."""

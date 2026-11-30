@@ -28,7 +28,10 @@ role, provenance, total, and immutability guards. See the
 [Step 3 design](procedure-operations.md#step-3-controlled-appointment-transition-validation),
 [Step 4A design](procedure-operations.md#step-4a-metadata-driven-repair-transitions),
 [Step 4B design](procedure-operations.md#step-4b-metadata-driven-estimate-transitions),
-and [Step 4C design and limitations](procedure-operations.md#step-4c-metadata-driven-invoice-finalization).
+[Step 4C design](procedure-operations.md#step-4c-metadata-driven-invoice-finalization),
+and [Approved Estimate Protection](procedure-operations.md#approved-estimate-protection).
+Approved Estimate Protection locks decided estimate amounts and lines, checks totals before approval, and
+preserves approved finalization, transaction ownership, and audit/history.
 
 ## 2. Design overview
 
@@ -748,7 +751,7 @@ The earlier bulk-load timing (70,000 inserts/updates in about 2.5 seconds) descr
 
 **Failure and retry.** Native deadlocks (1213/40001) and lock timeouts (1205/HY000) retain their numbers and messages. A timeout can roll back only a statement; the public handler must confirm full rollback before a retry is eligible. Future callers may retry the entire operation at most three total attempts with bounded backoff only after confirmed rollback. Never replay unknown commit/connection outcomes automatically; reconcile first. Existing workflow checks do not provide general idempotency. Completed operations with warnings are accepted with their warning diagnostics. No production retry loop or new business-warning behavior is introduced.
 
-**Correction.** Draft records can be edited through typed procedures. A Manager corrects stock through sp_AdjustPartInventory with a required reason; the real manager/session, old/new quantity, and reason are audited. Approved estimates remain editable until Finalized, an acknowledged limit. Finalized invoices cannot be changed; separate credit/void/adjustment records are not implemented.
+**Correction.** Draft records can be edited through typed procedures. A Manager corrects stock through sp_AdjustPartInventory with a required reason; the real manager/session, old/new quantity, and reason are audited. Approved, Rejected, and Expired estimate amounts and line items are sealed; Approved estimates may still finalize without changing those finances. Finalized invoices cannot be changed; separate credit/void/adjustment records are not implemented.
 
 **Recovery.** InnoDB redo preserves committed work and crash recovery rolls back uncommitted work. Production backup scheduling and point-in-time recovery are not implemented. Preserve verified data backups including audit/temporal evidence, routines/triggers, account/grant configuration, and the source commit/tag; test restoration on a separate server before relying on it. scripts/build.py creates a fresh database only. Existing databases are refused unless an explicitly authorized vsm_dev_* reset passes all preflight. Reset destroys the selected database's data and is not a production recovery method. Failed DDL may already be committed; keep the partial database/build log for diagnosis rather than assuming SQL rollback restores the schema. Source-tag checkout changes files only and does not transform an existing database.
 
@@ -790,7 +793,7 @@ ORDER BY AuditLogID DESC;
 - **Rejection auditing is bounded.** Public handlers attempt structured rejection evidence with the actual session and NULL human if no person was verified. Direct SQL/native privilege rejection and privileged DDL lack complete server-level coverage. Rejection durability and caller-transaction detection remain limitations; secondary logging failures preserve the original exception.
 - **Technicians can read all vehicles, parts, and parts usage.** Row-level filtering covers appointments and repairs (`vw_MyAppointments`, `vw_MyRepairs`); the other tables contain no customer information.
 - **Master data and policy have temporal coverage.** Histories retain Customer, Vehicle, technician activation, all Part attributes, UserAccount role/profile changes, domains, principal mappings, role permissions, and delegations. Their generic AuditLog success coverage is intentionally unchanged.
-- **Approved estimates can still be edited until they are finalized.** After approval, an advisor can change the estimate's total and line items without a new approval; records are locked only once Finalized. The approval fields (`ApprovedByUserID`, `ApprovalDateTime`) are protected and can be set only by the approval itself, and the total must equal the sum of the line items to finalize. Every change is audited under the real user. Fix: lock an estimate once it is decided (Approved, Rejected, Expired), allowing only the move to Finalized, or require re-approval after an edit.
+- **Decided estimate finances are protected.** Approved Estimate Protection rejects amount changes, all line mutations, and deletion after Approved, Rejected, Expired, or Finalized. Approval checks total/line equality; approved finalization rechecks totals and preserves approval identity/time. Same-value header no-ops and nonfinancial date corrections remain permitted before Finalized. Financial corrections require a separate future revision/reapproval design; no unlocking API is provided.
 - **Finalized invoices cannot be voided or corrected.** Invoices have only Draft and Finalized statuses, and each appointment can have one invoice, so a finalized error cannot be reversed.
 
 ### Error diagnostics and safe caller decisions
@@ -864,13 +867,14 @@ python3 -B -m unittest discover -s tests -p test_acceptance_coverage.py -v
 | tests/test_reference_identity.py | 23 | Domains, exact session/person mapping, service delegation, provenance/database clocks, no forged authority, atomic failure |
 | tests/test_schema_validation.py | 12 | Current object/input/security contracts, shared utilities, hidden/drifted definitions and initial policy rejection |
 | tests/test_temporal_history.py | 24 | 17 mirrored snapshots; insert/update/delete/no-op; clocks, attribution, concurrent versions, fault rollback, guards, audit paging |
-| tests/test_workflow_metadata.py | 6 | Exact state/edge/role matrix, constraints, application write denials, unmigrated workflows, independent procedure revocation |
+| tests/test_workflow_metadata.py | 6 | Exact state/edge/role matrix, financial-lock flags, constraints, application write denials, four metadata-driven workflows, independent procedure revocation |
 | tests/test_appointment_workflow.py | 15 | Appointment policy enforcement, permissions/delegation, no-ops, direct-call/write defenses, existing guards, audit/history rollback, and helper transaction ownership |
 | tests/test_repair_workflow.py | 11 | Repair metadata policy, operation-specific completion gates, no-ops, direct-call/write defenses, late policy-fault rollback, and concurrent completion/cancellation |
 | tests/test_estimate_workflow.py | 12 | Estimate policy and typed-operation scopes, decision/provenance guards, financial/no-op preservation, direct-write defenses, rollback, delegation, and concurrent decisions |
 | tests/test_invoice_workflow.py | 8 | Invoice policy, finalization roles/provenance/totals, direct-write defenses, immutability, rollback, delegation, and concurrent finalization/line changes |
+| tests/test_estimate_protection.py | 8 | Decided financial immutability, SQL/old-snapshot defenses, metadata flags, approval totals, preserved finalization/no-ops, legacy inconsistency rollback, and approval/edit races |
 
-The current inventory contains 256 tests. Step 3 local verification passed all
+The current inventory contains 264 tests. Step 3 local verification passed all
 225 tests and all 52 fresh-build SQL assertions; its focused runs also passed all
 15 appointment tests and six metadata tests. No hosted CI result is implied.
 
@@ -887,6 +891,14 @@ were reused and the approval-clock test now uses the controlled decision API.
 Step 4C local verification passed 21 focused tests (including eight invoice
 tests) and all 52 SQL installation assertions. The full Python suite was
 deliberately not run for this increment, as requested.
+
+Approved Estimate Protection local verification on 2026-11-29 passed 29 focused tests: a 28-test run
+covering all estimate policy tests, seven new protection tests, financial/clock
+regressions, parent locks, shared transaction ownership, metadata, and an invoice
+regression, plus the added old-snapshot SQL defense test. All 52 SQL installation
+assertions passed on disposable MySQL servers. Python syntax, pinned inputs,
+280-object inventory, unchanged grants/entitlements, and whitespace checks passed.
+The full 264-test suite was not run, as requested.
 
 The completed Stage 7 implementation run passed its then-current 197 tests with no failures, errors, or skips. Workflow metadata coverage is added in `test_workflow_metadata.py`; see the [steps 1–2 baseline](procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12) for its behavior boundary and subsequent acceptance checkpoints. A fresh build must pass all 52 SQL assertions, current definition/definer validation, and 55 initial entitlements. --validate-only must preserve all 41 application tables and native grants, including changed live policy. Tests prove SQL failures stop execution, all destructive preflight precedes DROP, native role rights remain procedure-only, and historical source files are unnecessary.
 
