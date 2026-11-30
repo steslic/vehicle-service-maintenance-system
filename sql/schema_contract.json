@@ -583,7 +583,7 @@
     "TRIGGER:trg_serviceappointment_provenance_bi": "2b6b00095db70a7c0ca9487412c156dcfce55da343adf9e57f5204ce89d01fd3",
     "TRIGGER:trg_serviceappointment_provenance_bu": "1356385d205ee34e4d2ce1f11df241d18e9770101b22dea35fe0c75dd74c80bf",
     "TRIGGER:trg_serviceappointment_schedule_validate_bu": "4c937615e64b9ab1d75c680bde5b2c7a1ab4074a53415cd98d454b78a02f046b",
-    "TRIGGER:trg_serviceappointment_status_validate_bu": "4ba01dde8a100aa286606040d960967f61ce1cc1b4a477d9e4b90a9031aa7b72",
+    "TRIGGER:trg_serviceappointment_status_validate_bu": "9a81bfc9943471ebd053e4a9fdf0c1c73691ed1d5c92bce8f20c1b632d7de28d",
     "TRIGGER:trg_technician_history_ad": "3b68e42ec8d41469708ed3b32d0b247c40d82dc05ba57d20f836303f728133fd",
     "TRIGGER:trg_technician_history_ai": "64581240da5f83a911a6f547868332772fcce248855c514dbda44ba7f1d45e82",
     "TRIGGER:trg_technician_history_au": "ab9cd432e12aceb038c82c9ed7af623d747443011e4a392998324d98739076ad",

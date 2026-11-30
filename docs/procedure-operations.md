@@ -593,8 +593,14 @@ updates lock the appointment before the repair and acquire no later scheduling
 resources. Repair creation retains its appointment lock.
 
 Appointment closure checks unfinished repairs with a current locking read while
-holding the appointment. A prior repeatable-read snapshot cannot hide a newly
-created repair or incorrectly retain one that has since completed. The repair
+holding the appointment. A repair is unfinished unless its `WorkflowState` row
+for `EntityType='Repair'` has `IsTerminal=1`; missing state metadata blocks closure
+with the existing `VSM_RELATED_STATE_CONFLICT` error. Ordinary states such as
+`Waiting for Parts` can therefore be added through indicator, state, transition,
+and role metadata without changing this closure check. Normal completion still
+requires returning to `In Progress` and using `sp_CompleteRepair`.
+A prior repeatable-read snapshot cannot hide a newly created repair or incorrectly
+retain one that has since completed. The repair
 creation trigger also locks and reads current parent state. Raw repair insertion
 requires protected `sp_CreateRepair` context, so direct SQL cannot skip parent
 coordination. The normal completion API, state/role policy, and existing manager

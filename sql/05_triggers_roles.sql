@@ -1298,12 +1298,14 @@ BEGIN
         END IF;
 
         -- An appointment cannot be closed while it still has unfinished work:
-        -- every repair must be Completed or Cancelled first
+        -- every repair must have a terminal workflow state first
         IF NEW.Status IN ('Completed', 'Cancelled', 'No Show') THEN
             -- Parent appointment is locked before repair rows everywhere.
             -- Read current repairs even after waiting on another transaction.
-            SELECT COUNT(*) INTO v_OpenRepairs FROM Repair
-            WHERE AppointmentID=OLD.AppointmentID AND Status IN ('Open','In Progress') FOR UPDATE;
+            -- Missing state metadata also counts as unfinished work.
+            SELECT COUNT(*) INTO v_OpenRepairs FROM Repair r
+            LEFT JOIN WorkflowState s ON s.EntityType='Repair' AND s.Status=r.Status
+            WHERE r.AppointmentID=OLD.AppointmentID AND COALESCE(s.IsTerminal,0)=0 FOR UPDATE;
             IF v_OpenRepairs > 0 THEN
                 SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Appointment has open repairs: complete or cancel them first';
             END IF;

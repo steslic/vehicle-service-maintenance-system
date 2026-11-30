@@ -886,9 +886,10 @@ python3 -B -m unittest discover -s tests -p test_acceptance_coverage.py -v
 | tests/test_estimate_protection.py | 8 | Decided financial immutability, SQL/old-snapshot defenses, metadata flags, approval totals, preserved finalization/no-ops, legacy inconsistency rollback, and approval/edit races |
 | tests/test_scheduling_concurrency.py | 12 | Resource-before-appointment order, competing bookings/reschedules, opposite technician moves, stale reads/assignment retries, slot release, SQL defenses, no-ops, native timeouts, and atomic audit/history rollback |
 | tests/test_repair_financial_concurrency.py | 16 | Parent-before-repair/line locks, current closure/total/assignment reads, ordered shared-stock contention and prices, stale line deletion, native duplicate errors, protected SQL paths, and completed invoice-parent validation |
+| tests/test_repair_closure_metadata.py | 5 | Metadata-only repair states block all appointment closure paths, missing state metadata fails closed, terminal flags permit closure, waiting-state no-ops/resolution retain completion guards and audit/history, and old snapshots cannot hide waiting repairs |
 | tests/test_manager_override.py | 16 | Dedicated manager-only completion, protected mandatory reason, current states/assignment, generic/SQL defenses, inventory preservation, audit/history correlation, helper transactions, delegation, concurrent decisions, rollback, and native timeouts |
 
-The current inventory contains 308 tests. Step 3 local verification passed all
+The current inventory contains 313 tests. Step 3 local verification passed all
 225 tests and all 52 fresh-build SQL assertions; its focused runs also passed all
 15 appointment tests and six metadata tests. No hosted CI result is implied.
 
