@@ -236,6 +236,7 @@ BEGIN
     DECLARE v_Old JSON;
     DECLARE v_New JSON;
     DECLARE v_Action VARCHAR(50);
+    DECLARE v_OverrideReason VARCHAR(500) DEFAULT NULL;
 
     SET v_Old = JSON_OBJECT('AppointmentID',           OLD.AppointmentID,
                             'RepairDateTime',          OLD.RepairDateTime,
@@ -262,6 +263,15 @@ BEGIN
             ELSE 'Update'
         END;
 
+        IF NEW.Status='Completed' AND OLD.Status<>'Completed' THEN
+            SELECT MAX(Reason) INTO v_OverrideReason FROM OperationContext
+            WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER()
+              AND ProcedureName='sp_OverrideRepairCompletion';
+            IF v_OverrideReason IS NOT NULL THEN
+                SET v_New=JSON_SET(v_New,'$.Reason',v_OverrideReason,
+                                   '$.CompletionMode','Manager Override');
+            END IF;
+        END IF;
         CALL sp_WriteAuditLog(v_Action, 'Repair', NEW.RepairID, v_Old, v_New);
     END IF;
 END //
@@ -270,6 +280,7 @@ CREATE TRIGGER `trg_Repair_History_au` AFTER UPDATE ON `Repair` FOR EACH ROW
 FOLLOWS trg_Repair_Audit_au
 BEGIN
     DECLARE v_Event BIGINT UNSIGNED;
+    DECLARE v_Reason VARCHAR(500) DEFAULT NULL;
     DECLARE v_Time DATETIME(6);
     DECLARE v_User INT;
     DECLARE v_Context CHAR(36);
@@ -302,15 +313,20 @@ BEGIN
     IF v_KeyTime IS NOT NULL THEN
         SET v_PreviousTime = GREATEST(COALESCE(v_PreviousTime, v_KeyTime), v_KeyTime);
     END IF;
-    CALL sp_BeginTemporalEvent('Repair', JSON_OBJECT('RepairID', NEW.`RepairID`), 'Update', v_Changed, v_PreviousTime, NULL, v_Event, v_Time, v_User, v_Context);
+    IF NEW.Status='Completed' AND OLD.Status<>'Completed' THEN
+        SELECT MAX(Reason) INTO v_Reason FROM OperationContext
+        WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER()
+          AND ProcedureName='sp_OverrideRepairCompletion';
+    END IF;
+    CALL sp_BeginTemporalEvent('Repair', JSON_OBJECT('RepairID', NEW.`RepairID`), 'Update', v_Changed, v_PreviousTime, v_Reason, v_Event, v_Time, v_User, v_Context);
     UPDATE `RepairHistory` SET HistoryValidTo = v_Time, HistoryEndEventID = v_Event,
         HistoryClosedByUserID = v_User, HistoryClosedBySession = USER(),
-        HistoryClosedContextID = v_Context, HistoryCloseReason = NULL, HistoryCloseOperation = 'Update'
+        HistoryClosedContextID = v_Context, HistoryCloseReason = v_Reason, HistoryCloseOperation = 'Update'
     WHERE HistoryID = v_Current;
     INSERT INTO `RepairHistory` (`RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, HistoryVersion, HistoryValidFrom, HistoryRecordedAt,
         HistoryOrigin, HistoryUserID, HistorySessionAccount, HistoryContextID, HistoryReason, HistoryStartEventID)
     VALUES (NEW.`RepairID`, NEW.`AppointmentID`, NEW.`CompletedByTechnicianID`, NEW.`RepairDateTime`, NEW.`RepairType`, NEW.`RepairDescription`, NEW.`LaborHours`, NEW.`Status`, NEW.`CompletionDateTime`, NEW.`StatusIndicator`, NEW.`TypeIndicator`, v_Version + 1, v_Time, v_Time,
-        'Update', v_User, USER(), v_Context, NULL, v_Event);
+        'Update', v_User, USER(), v_Context, v_Reason, v_Event);
     DELETE FROM TemporalWriteContext WHERE ConnectionID = CONNECTION_ID() AND EntityType = 'Repair';
     END IF;
 END //
@@ -1381,15 +1397,20 @@ BEFORE UPDATE ON `Repair` FOR EACH ROW
 BEGIN
     DECLARE v_UserID INT;
     DECLARE v_AssignedTech INT;
+    DECLARE v_AppointmentStatus VARCHAR(20);
     CALL sp_ActorForWrite(v_UserID);
     IF TRIM(NEW.`RepairDescription`) = '' THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Repair.RepairDescription cannot be blank'; END IF;
     IF NEW.Status = 'Completed' AND OLD.Status <> 'Completed' THEN
         IF NOT EXISTS (SELECT 1 FROM OperationContext WHERE ConnectionID = CONNECTION_ID()
-                       AND SessionAccount = USER() AND ProcedureName = 'sp_CompleteRepair')
-           AND NOT EXISTS (SELECT 1 FROM UserAccount WHERE UserID = v_UserID AND RoleType = 'Manager') THEN
-            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52010, MESSAGE_TEXT = 'Repair completion requires its procedure or a Manager';
+                       AND SessionAccount = USER()
+                       AND ProcedureName IN ('sp_CompleteRepair','sp_OverrideRepairCompletion')) THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52010, MESSAGE_TEXT = 'Repair completion requires a dedicated completion procedure';
         END IF;
-        SELECT TechnicianID INTO v_AssignedTech FROM ServiceAppointment WHERE AppointmentID = OLD.AppointmentID FOR UPDATE;
+        SELECT TechnicianID, Status INTO v_AssignedTech, v_AppointmentStatus FROM ServiceAppointment
+        WHERE AppointmentID = OLD.AppointmentID FOR UPDATE;
+        IF v_AppointmentStatus IS NULL OR v_AppointmentStatus <> 'In Progress' THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=54005, MESSAGE_TEXT='Appointment must be In Progress to complete a repair';
+        END IF;
         IF NEW.CompletedByTechnicianID IS NOT NULL AND NOT (NEW.CompletedByTechnicianID <=> v_AssignedTech) THEN
             SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Completing technician must be assigned to the appointment';
         END IF;
@@ -1415,6 +1436,7 @@ FOR EACH ROW
 FOLLOWS trg_Repair_Indicator_bu
 BEGIN
     DECLARE v_Role       VARCHAR(30) DEFAULT NULL;
+    DECLARE v_Reason VARCHAR(500) DEFAULT NULL;
     DECLARE v_UserTechID INT         DEFAULT NULL;
     DECLARE v_ApptTechID INT         DEFAULT NULL;
 
@@ -1433,7 +1455,10 @@ BEGIN
     END IF;
 
     IF NOT (OLD.Status <=> NEW.Status) THEN
-        CALL sp_ValidateWorkflowTransition('Repair', OLD.Status, NEW.Status, NULL);
+        SELECT MAX(Reason) INTO v_Reason FROM OperationContext
+        WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER()
+          AND ProcedureName='sp_OverrideRepairCompletion';
+        CALL sp_ValidateWorkflowTransition('Repair', OLD.Status, NEW.Status, v_Reason);
         -- Completion has a domain prerequisite independent of editable policy.
         -- Keep it even if an administrator adds an Open -> Completed edge.
         IF NEW.Status = 'Completed' AND OLD.Status <> 'In Progress' THEN

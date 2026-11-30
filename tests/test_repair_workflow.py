@@ -56,16 +56,20 @@ class RepairWorkflowTests(RegisteredActorMixin, CurrentBuildTestCase):
         repairs = [(self.repair(source), source, target, user) for source, target, user in cases]
         for repair, source, target, user in repairs:
             with self.subTest(source=source, target=target, user=user):
-                self.remove_edge(source, target, 'sp_SetRepairStatus')
-                self.reject(lambda error: self.set_status(repair, target, user, error), 'VSM_INVALID_TRANSITION')
+                operation = 'sp_OverrideRepairCompletion' if target == 'Completed' else 'sp_SetRepairStatus'
+                self.remove_edge(source, target, operation)
+                if target == 'Completed':
+                    self.reject(lambda error: self.invoke(operation, repair, 'Verified', user=user, error=error), 'VSM_INVALID_TRANSITION')
+                else:
+                    self.reject(lambda error: self.set_status(repair, target, user, error), 'VSM_INVALID_TRANSITION')
 
-    def test_normal_completion_cannot_fall_back_to_the_manager_status_edge(self):
+    def test_normal_completion_cannot_fall_back_to_the_manager_override_edge(self):
         repair = self.repair()
         stock = self.value('SELECT SUM(QuantityOnHand) FROM Part;')
         self.remove_edge('In Progress', 'Completed', 'sp_CompleteRepair')
         self.reject(lambda error: self.complete(repair, [{'partId': 1, 'qty': 1}], error=error), 'VSM_INVALID_TRANSITION')
-        # Preserve the existing inventory-free W4 baseline through its own key.
-        self.set_status(repair, 'Completed', user='mgr_mike')
+        # The reasoned inventory-free override has its own operation key.
+        self.invoke('sp_OverrideRepairCompletion', repair, 'Verified without inventory', user='mgr_mike')
         self.assertEqual(self.value('SELECT SUM(QuantityOnHand) FROM Part;'), stock)
         self.assertEqual(self.value(f'SELECT COUNT(*) FROM PartsUsage WHERE RepairID={repair};'), '0')
 
@@ -79,8 +83,8 @@ class RepairWorkflowTests(RegisteredActorMixin, CurrentBuildTestCase):
                    "AND ProcedureName='sp_CompleteRepair' AND RoleType='Technician';")
         self.reject(lambda error: self.complete(repair, [{'partId': 1, 'qty': 1}], error=error), 'VSM_OPERATION_DENIED')
         self.value("DELETE FROM WorkflowTransitionRole WHERE EntityType='Repair' AND ToStatus='Completed' "
-                   "AND ProcedureName='sp_SetRepairStatus' AND RoleType='Manager';")
-        self.reject(lambda error: self.set_status(repair, 'Completed', 'mgr_mike', error), 'VSM_OPERATION_DENIED')
+                   "AND ProcedureName='sp_OverrideRepairCompletion' AND RoleType='Manager';")
+        self.reject(lambda error: self.invoke('sp_OverrideRepairCompletion', repair, 'Verified', user='mgr_mike', error=error), 'VSM_OPERATION_DENIED')
         stock = int(self.value('SELECT QuantityOnHand FROM Part WHERE PartID=1;'))
         self.complete(repair, [{'partId': 1, 'qty': 1}], user='mgr_mike')
         self.assertEqual(int(self.value('SELECT QuantityOnHand FROM Part WHERE PartID=1;')), stock - 1)
@@ -88,7 +92,9 @@ class RepairWorkflowTests(RegisteredActorMixin, CurrentBuildTestCase):
 
     def test_technician_completion_entry_error_survives_overbroad_metadata(self):
         repairs = [self.repair(status) for status in ('Open', 'In Progress', 'Cancelled')]
-        self.value("INSERT INTO WorkflowTransitionRole VALUES "
+        self.value("INSERT INTO WorkflowTransition(EntityType,FromStatus,ToStatus,ProcedureName) "
+                   "VALUES('Repair','In Progress','Completed','sp_SetRepairStatus'); "
+                   "INSERT INTO WorkflowTransitionRole VALUES "
                    "('Repair','In Progress','Completed','sp_SetRepairStatus','Technician');")
         for repair in repairs:
             self.reject(lambda error: self.set_status(repair, 'Completed', error=error), 'VSM_COMPLETION_ENTRY_REQUIRED')
@@ -106,7 +112,7 @@ class RepairWorkflowTests(RegisteredActorMixin, CurrentBuildTestCase):
                    "('Repair','Open','Completed','sp_SetRepairStatus','Manager');")
         self.set_status(active, 'Open')
         self.assertEqual(self.value(f'SELECT Status FROM Repair WHERE RepairID={active};'), 'Open')
-        self.reject(lambda error: self.set_status(opened, 'Completed', 'mgr_mike', error), 'VSM_INVALID_TRANSITION')
+        self.reject(lambda error: self.set_status(opened, 'Completed', 'mgr_mike', error), 'VSM_COMPLETION_ENTRY_REQUIRED')
         self.reject(lambda error: self.complete(opened, error=error), 'VSM_RELATED_STATE_CONFLICT')
 
     def test_authorized_noops_need_no_edges_and_other_technicians_remain_denied(self):
@@ -159,7 +165,7 @@ class RepairWorkflowTests(RegisteredActorMixin, CurrentBuildTestCase):
                 self.actor(user, f'SET @app_user_id={actor},@context_id=UUID(); '
                     f"UPDATE Repair SET Status='Cancelled' WHERE RepairID={repair};", error='VSM_OPERATION_DENIED')
                 self.actor(user, f"UPDATE Repair SET Status='Completed' WHERE RepairID={repair};",
-                    error='VSM_COMPLETION_ENTRY_REQUIRED' if user == 'tech_ben' else 'VSM_OPERATION_DENIED')
+                    error='VSM_COMPLETION_ENTRY_REQUIRED')
             self.actor(user, "SET @app_user_id=1,@context_id=UUID(); "
                 "CALL sp_ValidateWorkflowTransition('Repair','In Progress','Completed',NULL);", error='VSM_OPERATION_DENIED')
         self.assertEqual(self.application_snapshot(), before)

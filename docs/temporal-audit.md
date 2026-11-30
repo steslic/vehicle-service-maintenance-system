@@ -147,6 +147,24 @@ Existing rejection handlers preserve native diagnostics and do not invent succes
 history on failure. Direct repair/usage creation requires protected procedures.
 See [repair and financial concurrency](procedure-operations.md#repair-and-financial-concurrency).
 
+## Manager Repair Override
+
+W4 uses `sp_OverrideRepairCompletion` to record a verified manager's mandatory
+reason in protected OperationContext, without stock or usage changes. Generic
+repair status completion is denied for every role. The existing Complete audit
+record adds Reason and CompletionMode=`Manager Override`; the same reason appears
+in TemporalEvent.Reason, the new RepairHistory.HistoryReason, and the old version's
+HistoryCloseReason. Manager/session/context identity correlates all three forms
+of evidence, while CompletedByTechnicianID retains the actual appointment assignment.
+
+The reason comes from protected procedure context, not caller session variables.
+The new procedure validates both current In Progress states under the existing
+resource/parent/repair locks. Success commits state, audit, and history together;
+late failures roll back all of them and clear the transient reason. Ordinary
+repair changes still have NULL reasons and no override marker, including subsequent
+normal completion on the same session. Historical unreasoned completions are not
+rewritten. See [Manager Repair Override](procedure-operations.md#w4-manager-repair-override).
+
 ## Operational log and remaining limits
 
 AuditLog preserves successful operational events and attempted public-procedure

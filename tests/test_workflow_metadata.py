@@ -52,7 +52,7 @@ class WorkflowMetadataTests(RegisteredActorMixin, CurrentBuildTestCase):
             ('Repair', 'Open', 'In Progress', 'sp_SetRepairStatus', technician_manager),
             ('Repair', 'Open', 'Cancelled', 'sp_SetRepairStatus', technician_manager),
             ('Repair', 'In Progress', 'Cancelled', 'sp_SetRepairStatus', technician_manager),
-            ('Repair', 'In Progress', 'Completed', 'sp_SetRepairStatus', ('Manager',)),
+            ('Repair', 'In Progress', 'Completed', 'sp_OverrideRepairCompletion', ('Manager',)),
             ('Repair', 'In Progress', 'Completed', 'sp_CompleteRepair', technician_manager),
             ('RepairEstimate', 'Draft', 'Pending Approval', 'sp_SubmitRepairEstimate', advisor_manager),
             ('RepairEstimate', 'Pending Approval', 'Approved', 'sp_DecideRepairEstimate', ('Manager',)),
@@ -63,7 +63,7 @@ class WorkflowMetadataTests(RegisteredActorMixin, CurrentBuildTestCase):
         ]
         self.assertEqual(self.rows('SELECT JSON_ARRAY(EntityType,FromStatus,ToStatus,ProcedureName,'
                                   'RequiresReason) FROM WorkflowTransition;'),
-                         {(*row[:4], 0) for row in matrix})
+                         {(*row[:4], int(row[3] == 'sp_OverrideRepairCompletion')) for row in matrix})
         self.assertEqual(self.rows('SELECT JSON_ARRAY(EntityType,FromStatus,ToStatus,ProcedureName,'
                                   'RoleType) FROM WorkflowTransitionRole;'),
                          {(*row[:4], role) for row in matrix for role in row[4]})

@@ -74,6 +74,10 @@
     ],
     [
       "Manager",
+      "sp_OverrideRepairCompletion"
+    ],
+    [
+      "Manager",
       "sp_SetRepairStatus"
     ],
     [
@@ -222,10 +226,10 @@
     ]
   ],
   "input_sha256": {
-    "01_schema.sql": "076e548526d39fe1fb39357de89b15945c349383ed6ef7115d3174f23a309ebe",
-    "06_sample_data.sql": "7bfd1b98e62a577a8f82d0573be2d619eb7d109b0c96b6f5e06468056a3d1d15",
-    "07_tests.sql": "ee3bf805554236348e36262984af30ba7c8e3da88e569416eacb380bca94d2fb",
-    "08_demo_accounts.sql": "de13fd038b70950d0ce4a9989e8fd65b9e95fb0568c03c490d2201c80019333d"
+    "01_schema.sql": "45c7bf81dfa415003af7035869974dc23998f0644f7166561be72f0008364f76",
+    "06_sample_data.sql": "0b04d6acf411c334d2172662ea46e48a5ec0404c950091b39525733871576419",
+    "07_tests.sql": "a3395f24b63e73a9320bc170e5fc2f6460095c55aea6321c933bb5aa552705a6",
+    "08_demo_accounts.sql": "2760f613ea31e4a76602d5908abd8fd0105f7df8831171370e46a7f628592845"
   },
   "native_roles": {
     "role_manager": {
@@ -250,6 +254,7 @@
         "sp_finalizerepairestimate",
         "sp_listaudittrail",
         "sp_listindicatorvalues",
+        "sp_overriderepaircompletion",
         "sp_setrepairstatus",
         "sp_setserviceappointmentstatus",
         "sp_submitrepairestimate",
@@ -368,6 +373,7 @@
     "PROCEDURE:sp_finalizerepairestimate": "f1e75acc0db958d2a94c2c8b1973504d1c799fe617cad1a1649113ae17178d32",
     "PROCEDURE:sp_listaudittrail": "21e874210be47b3097b8b816b01c19da0d80120f2061b47e212dbd4378cf1f0a",
     "PROCEDURE:sp_listindicatorvalues": "84c1880a0472271c6b7c51cc21c62e97af3ce47f97f46980be8f3e12a8144811",
+    "PROCEDURE:sp_overriderepaircompletion": "e3c5e479a7eae48642cc67eb42c078c8e4dda85d6868ee99b9123ac4910b3934",
     "PROCEDURE:sp_recordrejectedattempt": "dee56878a5b405d364ed5ab031de9772eb4c7969c465b1c1feb34d59f2bd6651",
     "PROCEDURE:sp_recordrejecteddiagnostic": "91873844996ead501946730528cba956d1dcd89dd73c9e7bb31272fae9f81e2f",
     "PROCEDURE:sp_resolveactor": "5df1d1d4c2b42754720412285323e795a6d48a738c49fbc67f35fabebd38d7eb",
@@ -386,7 +392,7 @@
     "PROCEDURE:sp_updatetechnician": "59c6d33a51f5b1167dc4bd2f2e0ac7ddd25f99f31008de91d98a2b327eac57a9",
     "PROCEDURE:sp_updatevehicle": "89664a9995504cbb0851c560944b0fb62d7f47b5d5ba5402153fb4385304c7e0",
     "PROCEDURE:sp_validateindicator": "2918c90ce75f2010848d69c499952d728d9af3d7d1a2fbbd9ff4fbb28d809967",
-    "PROCEDURE:sp_validateworkflowtransition": "5ffa068db9178f2b3766649790455169545e7207d19c71c93819e774b29312d1",
+    "PROCEDURE:sp_validateworkflowtransition": "d795f89bc4f429f1645303db3a54d731c3cdf185454d28b63a13b810859e4b84",
     "PROCEDURE:sp_writeauditlog": "d30538683198cd5fe80a7d72ce54d57398a62e4e4456b58b643be65e343999ca",
     "TABLE:auditlog": "8da7ef651decf080ab3a17a36130cd60425b3216a400caff253829afdcba8287",
     "TABLE:customer": "f47672fa4f1a49093a661ba298a391c05d4b10a02a40e72589c6d4fe21fade8e",
@@ -401,7 +407,7 @@
     "TABLE:invoicehistory": "43668a3244e96a9682e7550446f35bc126a233ea122901477673adb156e7daba",
     "TABLE:invoicelineitem": "9ba8279fc274a1f804cc687cc890418206ddc06f9e8e29efe9c76386b3edcbc4",
     "TABLE:invoicelineitemhistory": "9dfffa6c660845dcc1dd938e5036e998d3ffeec7adfad5c139f6057d309991b7",
-    "TABLE:operationcontext": "f3dd40f2c4ef305137783e3b2086a7981b8445ad088073ab0755e1eab8569da7",
+    "TABLE:operationcontext": "31534f7bc28ffcfa1e79b5319efff6ae1c14424e75800a17f2614a058db35dee",
     "TABLE:part": "b5a1a86ea3b754803e3d071f7143a71b424948a4d1a2cfea082845f2f3ba1494",
     "TABLE:parthistory": "ff187dee358332899788a72a554850f760dd87bb43730cc55f08a557ffd0f4f6",
     "TABLE:partsusage": "0cd70ebbcbd365e0ee1f44c9f2a2bb4ad011d8753f361f01bec7cae29ac4ccd8",
@@ -528,19 +534,19 @@
     "TRIGGER:trg_principaldelegation_historyguard_bu": "c96f18698355346150219ba731b0a8a38ada8fcf7b00a94201478344f0db8bbc",
     "TRIGGER:trg_repair_audit_ad": "e4206e75a11bd2e98534596c15b5916271a45d31b4fe7b8092b4fcae3ea4fb1e",
     "TRIGGER:trg_repair_audit_ai": "11d3b71e5fbd233d8ec61c639e0dc7379c6cc047dc3791c63ab4fcf3cc543f7f",
-    "TRIGGER:trg_repair_audit_au": "05adbaaf5b0830d9365f5534b2571a5e4d4a9c3cef007c47d8852b0042b18d4c",
+    "TRIGGER:trg_repair_audit_au": "dcc3731ea0ce844c1c49ed3a0ad06b6eada2f4f16b92b49a9b9c18b29363ec62",
     "TRIGGER:trg_repair_history_ad": "8cc3591d63c974541b04416cd3b514ca6e419173102c52ba3d4bea0c97a3c51a",
     "TRIGGER:trg_repair_history_ai": "fee4a749356d9e54963795c2489092b8122ca681c9f35df5b4576ed57f4d6407",
-    "TRIGGER:trg_repair_history_au": "5e0ee6c341b5f44bfa56edfd97b654899b9dba60c90a113f0b51309719888eac",
+    "TRIGGER:trg_repair_history_au": "6a8aad6284ab3678cd7487375b347d91a7f0b3588078ca7f0402fb1dc9104439",
     "TRIGGER:trg_repair_historyguard_bd": "dcc4ba032fbb9a6c70a6641edf352c2a5c34071abd0dac1347b5cd2f7f0288a5",
     "TRIGGER:trg_repair_historyguard_bi": "280e870e8592a0fb5ecd3226a13dd43e3c681d342a0909b35b2b337fa5b9254c",
     "TRIGGER:trg_repair_historyguard_bu": "b592b9cdd568d5d9e5e6b645f6fd958b8f9076c6c78f590215c7a60c877dd9fb",
     "TRIGGER:trg_repair_indicator_bi": "c59929ae8d2d35d42ac33b361cbadf16e4c7f7643401bc3c874cd10d2412b6a3",
     "TRIGGER:trg_repair_indicator_bu": "2a3148c023766b5a8c2fe1ff90d32167cf450168d3f077e7f0f20061e956853e",
     "TRIGGER:trg_repair_provenance_bi": "25d3c05d7d4aaa86dbf4af3f5560c665c741e2649dc8dc5ba56f16ffffd046e1",
-    "TRIGGER:trg_repair_provenance_bu": "83eff02a115380edcfbe96e34e45efbd585d7123a1358566a76d2bdde01c6b2a",
+    "TRIGGER:trg_repair_provenance_bu": "bdfb3cb0eff1b1f152605759abe099d1e2a9d3c574af7126c0a562ef6742255c",
     "TRIGGER:trg_repair_status_validate_bi": "1e349127e7c1a0ee1e904b0278ade3e5722f81364450b2faa80751db201f58dc",
-    "TRIGGER:trg_repair_status_validate_bu": "d6e8aa6d9292700067a098441d1733617b73d7ad79977d75c101a494c32ae953",
+    "TRIGGER:trg_repair_status_validate_bu": "fdefd4c0725e7e3b350fadf53c142c32ff17fa19d2644c65ad9301cf4c3079a4",
     "TRIGGER:trg_repairestimate_audit_ad": "9d145967e4e55046805cb92dfbaed68e731e2fed4b3840a67214be84c139cb73",
     "TRIGGER:trg_repairestimate_audit_ai": "8c4a0e701ba78f4e65d11eb82b3ef67721b8d41b7e88c661061837ffa0136546",
     "TRIGGER:trg_repairestimate_audit_au": "0b11bd9ccc7d0fef1966b96e55b6913581ce5df082d62755e2fb4730a9e470d7",

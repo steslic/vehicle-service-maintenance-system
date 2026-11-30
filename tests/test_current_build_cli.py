@@ -83,7 +83,7 @@ class CurrentBuildCLITests(CurrentBuildTestCase):
         self.assertIn('PASS\t52', result.stdout)
         result = self.build('--validate-only', '--admin-user', 'unavailable_admin')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (280 objects)', result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (281 objects)', result.stdout)
         self.assertNotIn('ADMINISTRATIVE ACCOUNT:', result.stdout)
         self.assertEqual(len(self.application_snapshot()), 41)
 

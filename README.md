@@ -27,8 +27,8 @@ source versions. Builds do not update an existing database.
 | [07_tests.sql](sql/07_tests.sql) | Current SQL assertions and failure gate |
 | [08_demo_accounts.sql](sql/08_demo_accounts.sql) | Optional native application roles and fictional logins |
 
-There are **280 application objects**: 41 tables, 42 procedures, 4 functions,
-6 views, and 187 triggers. Initial policy contains 55 role/procedure entitlements.
+There are **281 application objects**: 41 tables, 43 procedures, 4 functions,
+6 views, and 187 triggers. Initial policy contains 56 role/procedure entitlements.
 The 41 tables include 17 mirrored histories, a temporal event directory, protected
 contexts, reference/security policy, three workflow-policy tables,
 and the append-only operational audit log. Appointment, repair, estimate, and invoice status changes use an
@@ -79,7 +79,7 @@ python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
     --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --with-demo-accounts
 ```
 
-Expect `PASS 52`, `CURRENT SCHEMA: VERIFIED (280 objects)`, and final `SUCCESS`.
+Expect `PASS 52`, `CURRENT SCHEMA: VERIFIED (281 objects)`, and final `SUCCESS`.
 The standard project database name is `vehicle_service_maintenance` when
 `--database` is omitted; explicit development names make disposable work clear.
 Use an absolute script path when running outside the checkout. The runner resolves
@@ -272,3 +272,7 @@ context even under accidental direct-write grants.
 coordinates appointment/repair locks, stock in PartID order, and financial headers
 before lines. Closure and total checks use current locking reads; invoice creation
 requires a currently completed appointment.
+[Manager Repair Override](docs/procedure-operations.md#w4-manager-repair-override)
+provides `sp_OverrideRepairCompletion` with a mandatory recorded reason. Generic
+repair status changes cannot complete repairs; the dedicated override leaves
+stock and parts usage unchanged.

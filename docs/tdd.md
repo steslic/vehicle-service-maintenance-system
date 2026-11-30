@@ -10,9 +10,9 @@
 | Date           | 10/25/2026                                        |
 | Version        | 1.9                                               |
 
-This document describes the current database while retaining the original 13 core entity specifications and requirement identifiers. The complete implementation contains **280 application objects: 41 tables, 42 procedures, 4 functions, 6 views, and 187 triggers**. The 41 tables include the 13 core tables, five durable reference/security tables, three workflow-policy tables, protected operation context, 17 mirrored histories, a temporal event directory, and protected temporal-write context.
+This document describes the current database while retaining the original 13 core entity specifications and requirement identifiers. The complete implementation contains **281 application objects: 41 tables, 43 procedures, 4 functions, 6 views, and 187 triggers**. The 41 tables include the 13 core tables, five durable reference/security tables, three workflow-policy tables, protected operation context, 17 mirrored histories, a temporal event directory, and protected temporal-write context.
 
-Business mutations use 31 explicit stored-procedure interfaces (29 typed operations plus booking and repair completion). Native roles permit authorized EXECUTE and reads only. Verified session/person identity, reference-domain foreign keys, provenance validation, structured error diagnostics, append-only operational audit, and temporal versions remain part of the current design. The 55 initial role/procedure entitlements are checked during fresh installation; live policy is preserved by read-only validation.
+Business mutations use 32 explicit stored-procedure interfaces (30 typed operations plus booking and repair completion). Native roles permit authorized EXECUTE and reads only. Verified session/person identity, reference-domain foreign keys, provenance validation, structured error diagnostics, append-only operational audit, and temporal versions remain part of the current design. The 56 initial role/procedure entitlements are checked during fresh installation; live policy is preserved by read-only validation.
 
 Eight authoritative SQL files define the current schema, indexes, procedures, views/reports, triggers, reference/sample data, tests, and optional demo accounts. Git commits and tags preserve source versions. There are no historical SQL copies, upgrade runner, or database-version bookkeeping tables. Sections 4, 10, 12, and 13 document installation, object ownership, recovery boundaries, and current verification in detail. Business validation remains in triggers; the proposed thin-trigger redesign and caller-transaction detection are not implemented.
 
@@ -38,7 +38,10 @@ protected procedure context for booking and schedule changes.
 [Repair and financial concurrency](procedure-operations.md#repair-and-financial-concurrency)
 adds parent-before-repair/line coordination, ordered stock locks with current
 price capture, current closure/total checks, and current invoice-parent validation.
-The reason-required manager repair override remains deferred.
+[Manager Repair Override](procedure-operations.md#w4-manager-repair-override) adds
+`sp_OverrideRepairCompletion` with a protected mandatory reason, manager-only
+native/policy gates, current In Progress source/parent validation, correlated
+audit/history, and no inventory changes. Generic completion is blocked for all roles.
 
 ## 2. Design overview
 
@@ -95,7 +98,7 @@ python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
     --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --with-demo-accounts
 ```
 
-Omit `--with-demo-accounts` for schema-only installation. Expected completion is `PASS 52`, `CURRENT SCHEMA: VERIFIED (280 objects)`, and `SUCCESS`. The default database name is `vehicle_service_maintenance`; explicit `vsm_dev_*` names identify disposable development databases. Account creation refuses existing principals and never resets their passwords. Even a build without demo provisioning checks fixture principal collisions through the administrator. Reset does not delete or reuse native users/roles; use a fresh disposable instance for repeat demo provisioning.
+Omit `--with-demo-accounts` for schema-only installation. Expected completion is `PASS 52`, `CURRENT SCHEMA: VERIFIED (281 objects)`, and `SUCCESS`. The default database name is `vehicle_service_maintenance`; explicit `vsm_dev_*` names identify disposable development databases. Account creation refuses existing principals and never resets their passwords. Even a build without demo provisioning checks fixture principal collisions through the administrator. Reset does not delete or reuse native users/roles; use a fresh disposable instance for repeat demo provisioning.
 
 Existing databases are refused by default. An explicit development reset deletes business, audit, and history data only for a selected `vsm_dev_*` database. Before DROP, the runner checks all required inputs, manifest phases, reviewed contract, connection/server settings, credentials, principal collisions, and owner/admin privileges. It holds its build lock during account preflight, reset, and installation:
 
@@ -246,7 +249,7 @@ AuditLog(AuditLogID PK, UserID FK -> UserAccount NULL, Timestamp, Action,
 | `IndicatorValue` | PK (`IndicatorName`, `ValueCode`), Description, DisplayOrder | Central coded domains; foreign keys include a generated domain discriminator so a code from another domain cannot satisfy membership |
 | `UserRolePolicy` | PK RoleType, RequiresTechnician, generated RoleIndicator | Role-domain FK; determines whether UserAccount must have a technician link |
 | `DatabasePrincipal` | PK SessionAccount (binary comparison), PrincipalType, nullable UserID, generated TypeIndicator | Exact login/host identity; Person requires a user, Service requires NULL user; explicit principal-type domain |
-| `RoleProcedurePermission` | PK (RoleType, ProcedureName), generated role/procedure domain discriminators | Person-role entitlement per procedure; seeded with 55 entries |
+| `RoleProcedurePermission` | PK (RoleType, ProcedureName), generated role/procedure domain discriminators | Person-role entitlement per procedure; seeded with 56 entries |
 | `PrincipalDelegation` | PK (SessionAccount, UserID, ProcedureName), generated ProcedureIndicator | Specific service/person/operation delegation, with principal/user/domain foreign keys |
 | `OperationContext` | PK ConnectionID, SessionAccount, UserID, ProcedureName, ContextID | Private per-connection verified authority installed by public procedures; application writes forbidden |
 | `<Source>History` (17 tables) | PK HistoryID; source key/columns; HistoryVersion; validity/event/actor/session/context/reason and closure metadata | One mirrored relation for each of 12 core business tables other than AuditLog and each of the five durable reference/security tables; unique source-key/version and current-version indexes; no FK back to a deletable live source |
@@ -365,7 +368,7 @@ The logical core notation above omits generated domain columns for readability; 
 - FR-04 supports retrieving the vehicle maintenance history.
 - FR-20 requires repair completion and related updates to occur as one database transaction.
 - BR-05 restricts repair status to valid reference-domain codes and explicit workflow transitions.
-- chk_Repair_Completion: CHECK (Status <> 'Completed' OR (CompletedByTechnicianID IS NOT NULL AND CompletionDateTime IS NOT NULL)). Technicians can set completion fields only through sp_CompleteRepair. A Manager may use sp_SetRepairStatus for the existing audited supervisor override; the assigned technician and database completion clock are verified, and this override does not create parts usage (FR-20, T-38).
+- chk_Repair_Completion: CHECK (Status <> 'Completed' OR (CompletedByTechnicianID IS NOT NULL AND CompletionDateTime IS NOT NULL)). Technicians can set completion fields only through sp_CompleteRepair. A Manager may use sp_OverrideRepairCompletion with a nonblank recorded reason; current repair/appointment states, assigned technician, and database completion clock are verified, and this override does not create parts usage (FR-20, T-38).
 - trg_Repair_Status_Validate_BI / trg_Repair_Status_Validate_BU enforces valid status transitions (FR-19). trg_Repair_Audit_AI / trg_Repair_Audit_AU / trg_Repair_Audit_AD records creation, completion, and status changes (FR-08).
 
 ### Table: RepairEstimate
@@ -628,7 +631,7 @@ LineTotal and document TotalAmount are intentionally stored financial values che
 | Index            | `idx_AuditLog_Context`                       | Supports retrieving all audit log entries generated by a single stored procedure call using ContextID.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | FR-08, SEC-03                                   |
 | Native role | `role_service_advisor` | SELECT/catalog/report access and authorized EXECUTE for customer/vehicle, appointments, repair creation, estimates/line items, and invoices/line items. May submit/expire/finalize estimates and finalize invoices; cannot decide estimates, complete repairs, mutate inventory, read AuditLog, or directly write tables/views. | FR-07, BR-06, SEC-01 |
 | Native role | `role_technician` | SELECT on filtered own-appointment/repair views and permitted vehicle/part/usage/history reads; authorized EXECUTE for assigned repair status and atomic completion. No base ServiceAppointment/Repair reads, no writable-view grants, no other business DML, no internal writer access. | FR-07, BR-06, SEC-02 |
-| Native role | `role_manager` | Broad permitted reads/reporting, SELECT on AuditLog and temporal audit, and authorized business EXECUTEs including technician/part maintenance, reasoned inventory adjustment, estimate decisions, and repair editing/completion. sp_SetRepairStatus retains the audited supervisor completion override without parts consumption. No direct business/view DML or protected writer access. | FR-07, BR-06, SEC-01, SEC-02 |
+| Native role | `role_manager` | Broad permitted reads/reporting, SELECT on AuditLog and temporal audit, and authorized business EXECUTEs including technician/part maintenance, reasoned inventory adjustment, estimate decisions, and repair editing/completion. sp_OverrideRepairCompletion provides the reasoned, manager-only inventory-free override; generic status completion is forbidden. No direct business/view DML or protected writer access. | FR-07, BR-06, SEC-01, SEC-02 |
 
 Each trigger object listed above is implemented as one MySQL trigger per event and timing, because MySQL triggers handle a single event. The table identifies these families by their concrete event objects. AI/AU/AD mean AFTER INSERT/UPDATE/DELETE; BI/BU/BD mean BEFORE INSERT/UPDATE/DELETE. A family need not implement every event: PartInventory audit has AU only, appointment status validation has BU only, and AuditLog protection has BU/BD.
 
@@ -648,7 +651,7 @@ EstimateLineItem and InvoiceLineItem each have concrete Audit_AI, Audit_AU, and 
 | `vw_AuditTrail`, `sp_ListAuditTrail` | Manager-authorized successful-change history reader, filters and bounded descending EventID pagination; no caller transaction commit |
 | History guard/write trigger families | 105 concrete triggers protect and maintain 17 mirrors; sources, history, and events share one transaction; 108 persistent indexes support this subsystem |
 
-The 29 typed interfaces below supplement the two original business procedures. A = Service Advisor, T = Technician, M = Manager. Every row has a final `p_ActorUserID INT` argument in addition to the listed typed arguments. NULL derives a registered human from the real login; a non-NULL value is an assertion. Services need explicit delegation for that person and exact operation, as well as native EXECUTE and the person's role entitlement. Updates replace editable fields; NULL is a real value, not a keep-existing marker. IDs and creation/decision provenance are not editable.
+The 30 typed interfaces below supplement the two original business procedures. A = Service Advisor, T = Technician, M = Manager. Every row has a final `p_ActorUserID INT` argument in addition to the listed typed arguments. NULL derives a registered human from the real login; a non-NULL value is an assertion. Services need explicit delegation for that person and exact operation, as well as native EXECUTE and the person's role entitlement. Updates replace editable fields; NULL is a real value, not a keep-existing marker. IDs and creation/decision provenance are not editable.
 
 | Procedure | Parameters before final ActorUserID | Roles |
 | --- | --- | --- |
@@ -666,6 +669,7 @@ The 29 typed interfaces below supplement the two original business procedures. A
 | `sp_CreateRepair` | `AppointmentID INT`, `RepairDateTime DATETIME`, `RepairType VARCHAR(100)`, `RepairDescription VARCHAR(500)`, `LaborHours DECIMAL(5,2)` | A, M |
 | `sp_UpdateRepair` | `RepairID INT`, `RepairDateTime DATETIME`, `RepairType VARCHAR(100)`, `RepairDescription VARCHAR(500)`, `LaborHours DECIMAL(5,2)` | M |
 | `sp_SetRepairStatus` | `RepairID INT`, `Status VARCHAR(20)` | T, M |
+| `sp_OverrideRepairCompletion` | `RepairID INT`, `Reason VARCHAR(500)` | M; current In Progress repair/appointment, recorded reason, no inventory changes |
 | `sp_CreateRepairEstimate` | `AppointmentID INT`, `EstimateDate DATE`, `TotalAmount DECIMAL(10,2)` | A, M |
 | `sp_UpdateRepairEstimate` | `EstimateID INT`, `EstimateDate DATE`, `TotalAmount DECIMAL(10,2)` | A, M |
 | `sp_FinalizeRepairEstimate` | `EstimateID INT` | A, M |
@@ -686,7 +690,7 @@ sp_DecideRepairEstimate accepts Approved or Rejected; sp_FinalizeRepairEstimate 
 
 The original booking signature is `sp_CreateServiceAppointment(CustomerID INT, VehicleID INT, TechnicianID INT, CreatedByUserID INT, AppointmentDateTime DATETIME, ServiceRequestDescription VARCHAR(500), EstimatedDuration INT)`. Completion is `sp_CompleteRepair(RepairID INT, TechnicianID INT, RecordedByUserID INT, Parts JSON)`. Actor arguments in these signatures are checked assertions, with NULL for a registered human. Completion parses each integer partId/positive integer qty via JSON_TABLE and stores normalized usage, captured sale/cost prices, and stock deductions. Typed create/update APIs return affected identifiers; line-item creation retains its owning/composite identifier.
 
-There are no general business deletion, parts reversal, invoice voiding, policy-management, or account-management APIs. Native grants, identity metadata, temporal/rejection writers, and context rows remain protected setup/internal infrastructure. All 42 procedures, four functions, six views, 187 triggers, and 41 table definitions are validated against the current contract; temporary SQL assertion helpers do not remain installed.
+There are no general business deletion, parts reversal, invoice voiding, policy-management, or account-management APIs. Native grants, identity metadata, temporal/rejection writers, and context rows remain protected setup/internal infrastructure. All 43 procedures, four functions, six views, 187 triggers, and 41 table definitions are validated against the current contract; temporary SQL assertion helpers do not remain installed.
 
 ## 11. Query and report design
 
@@ -734,7 +738,7 @@ Indexes were chosen from the common access paths: appointments by date (RQ-01), 
 
 Each index adds a small cost to inserts and updates on its table. ServiceAppointment and Repair rows change status only a few times, while reports and conflict checks read them constantly, so the read benefit outweighs the write cost. AuditLog is write-heavy. Its record-history and context indexes support operational correlation; domain and responsible-person foreign-key indexes are also present. Every history adds source-key/version/current and event-join access paths; the temporal subsystem has 108 persistent indexes. These costs must be assessed on the current schema rather than inferred from an earlier two-index design.
 
-Earlier EXPLAIN/EXPLAIN ANALYZE measurements are retained as captured evidence, not measurements of the current 280-object schema or a current throughput guarantee. The three optimization records in docs/performance/ document their data volumes and query shapes:
+Earlier EXPLAIN/EXPLAIN ANALYZE measurements are retained as captured evidence, not measurements of the current 281-object schema or a current throughput guarantee. The three optimization records in docs/performance/ document their data volumes and query shapes:
 
 | Record                           | Change                                           | Result                                                                       |
 | -------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------- |
@@ -796,7 +800,7 @@ ORDER BY AuditLogID DESC;
 ### Known limitations
 
 - **Session identity fails closed.** Exact USER() mapping, service delegation, role/procedure permission, and protected per-call context prevent arbitrary actor claims. Audit and history retain both session and responsible person; old fictional evidence with unknown source sessions remains NULL rather than invented.
-- **Managers retain an explicit supervisor completion override.** sp_SetRepairStatus permits the existing Manager completion behavior through a verified procedure, with assigned technician and database-clock checks and manager audit identity. It does not consume parts; use sp_CompleteRepair for stock-linked completion. A dedicated reason argument for the supervisor override remains future work.
+- **Managers have a dedicated reasoned completion override.** sp_OverrideRepairCompletion requires a verified Manager, nonblank reason, and current In Progress repair/appointment. The assigned technician and database clock are recorded; manager/session/context and reason correlate audit, event, and history. No parts usage or stock changes occur. sp_SetRepairStatus cannot complete repairs for any role; use sp_CompleteRepair for normal completion and parts consumption.
 - **Rejection auditing is bounded.** Public handlers attempt structured rejection evidence with the actual session and NULL human if no person was verified. Direct SQL/native privilege rejection and privileged DDL lack complete server-level coverage. Rejection durability and caller-transaction detection remain limitations; secondary logging failures preserve the original exception.
 - **Technicians can read all vehicles, parts, and parts usage.** Row-level filtering covers appointments and repairs (`vw_MyAppointments`, `vw_MyRepairs`); the other tables contain no customer information.
 - **Master data and policy have temporal coverage.** Histories retain Customer, Vehicle, technician activation, all Part attributes, UserAccount role/profile changes, domains, principal mappings, role permissions, and delegations. Their generic AuditLog success coverage is intentionally unchanged.
@@ -819,7 +823,7 @@ A timeout can roll back one statement without rolling back the entire transactio
 
 ## 13. Test plan and acceptance criteria
 
-Verification has three layers: 52 current SQL installation assertions, independent schema/security validation against all 280 definitions, and the Python unittest suite exercising real workflows under restricted native accounts. Historical T-01–T-57 identifiers remain below so requirements can be traced without retaining historical SQL fixtures. T-12 is the original duplicate of T-15/T-16 and is retained as an alias, not counted as a new test.
+Verification has three layers: 52 current SQL installation assertions, independent schema/security validation against all 281 definitions, and the Python unittest suite exercising real workflows under restricted native accounts. Historical T-01–T-57 identifiers remain below so requirements can be traced without retaining historical SQL fixtures. T-12 is the original duplicate of T-15/T-16 and is retained as an alias, not counted as a new test.
 
 ### Current SQL assertions
 
@@ -827,12 +831,12 @@ sql/07_tests.sql reads the freshly installed business/policy state, records 52 P
 
 | Assertion group | Count | Required result |
 | --- | --- | --- |
-| Seeded business/reference/security row counts | 18 | AuditLog 120; Customer 5; DatabasePrincipal 4; EstimateLineItem 9; IndicatorValue 97; Invoice 4; InvoiceLineItem 9; Part 6; PartsUsage 9; PrincipalDelegation 0; Repair 10; RepairEstimate 4; RoleProcedurePermission 55; ServiceAppointment 16; Technician 3; UserAccount 4; UserRolePolicy 3; Vehicle 6 |
+| Seeded business/reference/security row counts | 18 | AuditLog 120; Customer 5; DatabasePrincipal 4; EstimateLineItem 9; IndicatorValue 98; Invoice 4; InvoiceLineItem 9; Part 6; PartsUsage 9; PrincipalDelegation 0; Repair 10; RepairEstimate 4; RoleProcedurePermission 56; ServiceAppointment 16; Technician 3; UserAccount 4; UserRolePolicy 3; Vehicle 6 |
 | Initial event/context cleanliness | 3 | TemporalEvent, OperationContext, TemporalWriteContext empty |
 | Stable error / native retry / unknown-outcome decisions | 3 | 51001 maps to VSM_INVALID_APPOINTMENT; 1213/40001 classifies retryable; unknown outcome requests reconcile_outcome |
 | Initial mirrored snapshots | 17 | Each durable source has HistoryVersion 1 Snapshot rows; unknown past validity/person/session/start event remain NULL; snapshot count equals source count |
 | Missing-record error contract | 2 | 53007 maps to VSM_RECORD_NOT_FOUND and class not_found |
-| Procedure catalog and least-privilege policy | 2 | All 31 cataloged business mutation procedures exist; Technician has no sp_CreateCustomer entitlement |
+| Procedure catalog and least-privilege policy | 2 | All 32 cataloged business mutation procedures exist; Technician has no sp_CreateCustomer entitlement |
 | Descriptive workflow metadata | 5 | 18 states, 16 procedure-specific transitions, 29 role permissions; terminal-source, override, entitlement, and status-catalog consistency |
 | Controlled workflow validator | 2 | Internal definer/read-only helper exists; no application procedure catalog entry or entitlement |
 | **Total** | **52** | **PASS 52, no FAIL; helper removed after success** |
@@ -882,8 +886,9 @@ python3 -B -m unittest discover -s tests -p test_acceptance_coverage.py -v
 | tests/test_estimate_protection.py | 8 | Decided financial immutability, SQL/old-snapshot defenses, metadata flags, approval totals, preserved finalization/no-ops, legacy inconsistency rollback, and approval/edit races |
 | tests/test_scheduling_concurrency.py | 12 | Resource-before-appointment order, competing bookings/reschedules, opposite technician moves, stale reads/assignment retries, slot release, SQL defenses, no-ops, native timeouts, and atomic audit/history rollback |
 | tests/test_repair_financial_concurrency.py | 16 | Parent-before-repair/line locks, current closure/total/assignment reads, ordered shared-stock contention and prices, stale line deletion, native duplicate errors, protected SQL paths, and completed invoice-parent validation |
+| tests/test_manager_override.py | 16 | Dedicated manager-only completion, protected mandatory reason, current states/assignment, generic/SQL defenses, inventory preservation, audit/history correlation, helper transactions, delegation, concurrent decisions, rollback, and native timeouts |
 
-The current inventory contains 292 tests. Step 3 local verification passed all
+The current inventory contains 308 tests. Step 3 local verification passed all
 225 tests and all 52 fresh-build SQL assertions; its focused runs also passed all
 15 appointment tests and six metadata tests. No hosted CI result is implied.
 
@@ -922,9 +927,17 @@ All 52 installation SQL assertions, syntax/input/fingerprint checks, unchanged
 grants/entitlements, and whitespace checks passed. The full 292-test suite was
 not run. See [repair and financial concurrency](procedure-operations.md#repair-and-financial-concurrency).
 
-The completed Stage 7 implementation run passed its then-current 197 tests with no failures, errors, or skips. Workflow metadata coverage is added in `test_workflow_metadata.py`; see the [steps 1–2 baseline](procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12) for its behavior boundary and subsequent acceptance checkpoints. A fresh build must pass all 52 SQL assertions, current definition/definer validation, and 55 initial entitlements. --validate-only must preserve all 41 application tables and native grants, including changed live policy. Tests prove SQL failures stop execution, all destructive preflight precedes DROP, native role rights remain procedure-only, and historical source files are unnecessary.
+W4 local verification on 2026-11-30 passed 55 distinct focused Python tests:
+16 dedicated override cases, updated repair/metadata/identity/role/helper tests,
+contract and grant checks, and normal repair/stock/closure/financial regressions.
+Two legacy expectations for the removed generic completion edge and diagnostic
+were updated and passed on rerun. All 52 installation SQL assertions and current
+syntax/input/definition checks passed. The full 308-test suite was not run, as
+requested. See [Manager Repair Override](procedure-operations.md#w4-manager-repair-override).
 
-GitHub Actions runs the full suite on Ubuntu 22.04 with pinned MySQL 26.7.0 and Python 3.14. Its preceding check parses Python files in scripts/ and tests/ with ast, loads the ordered current inputs and pinned hashes, checks the 280-object contract, and runs git diff --check. A local suite pass does not assert a hosted CI run occurred.
+The completed Stage 7 implementation run passed its then-current 197 tests with no failures, errors, or skips. Workflow metadata coverage is added in `test_workflow_metadata.py`; see the [steps 1–2 baseline](procedure-operations.md#incremental-workflow-baseline-w1w4-steps-12) for its behavior boundary and subsequent acceptance checkpoints. A fresh build must pass all 52 SQL assertions, current definition/definer validation, and 56 initial entitlements. --validate-only must preserve all 41 application tables and native grants, including changed live policy. Tests prove SQL failures stop execution, all destructive preflight precedes DROP, native role rights remain procedure-only, and historical source files are unnecessary.
+
+GitHub Actions runs the full suite on Ubuntu 22.04 with pinned MySQL 26.7.0 and Python 3.14. Its preceding check parses Python files in scripts/ and tests/ with ast, loads the ordered current inputs and pinned hashes, checks the 281-object contract, and runs git diff --check. A local suite pass does not assert a hosted CI run occurred.
 
 ### Acceptance scenarios and current executable evidence
 
@@ -1004,7 +1017,7 @@ The original FR-01–FR-20 mapping is retained below with current concrete objec
 | --- | --- | --- | --- |
 | FR-01: Store customer and vehicle records | Customer → Vehicle | Customer/Vehicle primary keys; Vehicle.CustomerID FK; unique VIN; sp_CreateCustomer/sp_UpdateCustomer/sp_CreateVehicle/sp_UpdateVehicle | T-01, T-35, T-36, T-37 (section 13)<br>`test_procedure_operations.ProcedureOperationTests.test_customer_vehicle_and_technician_interfaces_preserve_full_editable_fields` |
 | FR-02: Create service appointments | Vehicle → ServiceAppointment ← Technician; UserAccount → ServiceAppointment | sp_CreateServiceAppointment; primary/foreign keys; required-field, active-technician, duration and overlap validation; verified creator | T-03, T-04, T-14, T-39, T-40, T-42, T-43 (section 13) |
-| FR-03: Record completed repairs | ServiceAppointment → Repair ← Technician | sp_CreateRepair, sp_SetRepairStatus, sp_CompleteRepair; chk_Repair_Completion; trg_Repair_Status_Validate_BU; assignment/provenance and parent-status guards | T-08, T-18, T-19, T-31, T-38, T-51 (section 13)<br>`test_procedure_operations.ProcedureOperationTests.test_manager_supervisor_override_stays_audited_and_does_not_invent_parts_usage` |
+| FR-03: Record completed repairs | ServiceAppointment → Repair ← Technician | sp_CreateRepair, sp_SetRepairStatus, sp_CompleteRepair, sp_OverrideRepairCompletion; chk_Repair_Completion; trg_Repair_Status_Validate_BU; assignment/provenance and parent-status guards | T-08, T-18, T-19, T-31, T-38, T-51 (section 13)<br>`test_procedure_operations.ProcedureOperationTests.test_manager_supervisor_override_stays_audited_and_does_not_invent_parts_usage` |
 | FR-04: Display vehicle service history | Vehicle → ServiceAppointment → Repair → PartsUsage → Part | vw_VehicleServiceHistory; vehicle/appointment/repair/usage/part joins; Completed-only repair predicate | T-15 (section 13); RQ-02 |
 | FR-05: Validate appointment data | Vehicle, Technician, ServiceAppointment | sp_CreateServiceAppointment; vehicle/customer/technician FKs and missing-record checks; duration 1–1440 and required text | T-02, T-03, T-32 (section 13)<br>`test_error_handling.ErrorHandlingTests.test_unknown_business_records_have_stable_not_found_codes` |
 | FR-06: Track technician workload | Technician → ServiceAppointment | vw_TechnicianWorkload; idx_ServiceAppointment_Technician_DateTime; RQ-05 active-work aggregation and LEFT JOIN idle technicians | T-16 (section 13); RQ-05 |

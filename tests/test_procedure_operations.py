@@ -23,7 +23,7 @@ class ProcedureOperationTests(CurrentBuildTestCase):
         self.result = self.build('--with-demo-accounts')
         self.assert_success(self.result)
         self.assertIn('PASS\t52', self.result.stdout)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (280 objects)', self.result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (281 objects)', self.result.stdout)
 
     def value(self, sql):
         return self.scalar(f'USE `{self.database}`; ' + sql)
@@ -52,7 +52,7 @@ class ProcedureOperationTests(CurrentBuildTestCase):
     def test_current_installation_has_only_application_objects_and_safe_definers(self):
         objects = schema_fingerprints(self.schema_session(), self.database)
         self.assertEqual(objects, load_contract(self.fixture / 'sql')['objects'])
-        self.assertEqual(len(objects), 280)
+        self.assertEqual(len(objects), 281)
         self.assertEqual(self.value("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE';"), '41')
         self.assertEqual(self.value("SELECT SECURITY_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() AND ROUTINE_NAME='sp_TryRecordRejectedDiagnostic';"), 'DEFINER')
         for table,column in [('ROUTINES','ROUTINE_SCHEMA'),('VIEWS','TABLE_SCHEMA'),('TRIGGERS','TRIGGER_SCHEMA')]:
@@ -192,21 +192,20 @@ class ProcedureOperationTests(CurrentBuildTestCase):
         appointment=self.book();repair=self.open_repair(appointment)
         self.invoke('sp_UpdateRepair',repair,self.value('SELECT UTC_TIMESTAMP();'),'Diagnostic','Supervisor review',1.5,user='mgr_mike')
         before=self.value('SELECT SUM(QuantityOnHand) FROM Part;')
-        self.invoke('sp_SetRepairStatus',repair,'Completed',user='mgr_mike')
+        self.invoke('sp_OverrideRepairCompletion',repair,'Supervisor verified completion',user='mgr_mike')
         self.assertEqual(self.value(f'SELECT Status,CompletedByTechnicianID FROM Repair WHERE RepairID={repair};'),'Completed\t1')
         self.assertEqual(self.value(f'SELECT HistoryUserID,HistorySessionAccount FROM RepairHistory WHERE RepairID={repair} AND HistoryIsCurrent=1;'),'1\tmgr_mike@localhost')
-        # Current W4 gap: this existing route succeeds without a reason. Keep its
-        # success audit and temporal event correlated until a reasoned API replaces it.
+        # W4 records the same validated reason across success audit and history.
         self.assertEqual(self.value(
             "SELECT a.UserID,a.SessionAccount,a.ContextID=h.HistoryContextID,"
-            "JSON_CONTAINS_PATH(a.NewValue,'one','$.Reason'),h.HistoryReason IS NULL,e.Reason IS NULL "
+            "JSON_UNQUOTE(JSON_EXTRACT(a.NewValue,'$.Reason'))=h.HistoryReason,h.HistoryReason=e.Reason,e.Reason='Supervisor verified completion' "
             "FROM AuditLog a JOIN RepairHistory h ON h.RepairID=a.AffectedRecordID AND h.HistoryIsCurrent=1 "
             "JOIN TemporalEvent e ON e.EventID=h.HistoryStartEventID "
             f"WHERE a.AffectedEntity='Repair' AND a.AffectedRecordID={repair} AND a.Action='Complete';"),
-            '1\tmgr_mike@localhost\t1\t0\t1\t1')
+            '1\tmgr_mike@localhost\t1\t1\t1\t1')
         self.assertEqual(self.value('SELECT SUM(QuantityOnHand) FROM Part;'),before)
         self.assertEqual(self.value(f'SELECT COUNT(*) FROM PartsUsage WHERE RepairID={repair};'),'0')
-        self.invoke('sp_SetRepairStatus',repair,'Completed',user='mgr_mike',error='VSM_FINAL_STATE_IMMUTABLE')
+        self.invoke('sp_OverrideRepairCompletion',repair,'Repeat',user='mgr_mike',error='VSM_FINAL_STATE_IMMUTABLE')
 
     def test_technician_completion_requires_existing_completion_entry_point(self):
         repair=self.open_repair(self.book())
@@ -596,12 +595,14 @@ DELIMITER ;
         before = self.value(count_sql)
         for table, key, record, status, procedure, args, user in cases:
             with self.subTest(procedure=procedure, source=status):
-                self.invoke(procedure, *args, user=user, error='VSM_INVALID_TRANSITION')
+                self.invoke(procedure, *args, user=user, error=('VSM_COMPLETION_ENTRY_REQUIRED'
+                    if procedure == 'sp_SetRepairStatus' else 'VSM_INVALID_TRANSITION'))
                 self.assertEqual(self.value(f'SELECT Status FROM {table} WHERE {key}={record};'), status)
                 self.assertEqual(self.value(count_sql), before)
                 self.assertEqual(self.value(
                     "SELECT ErrorNumber,ErrorSQLSTATE,TransactionOutcome FROM AuditLog "
-                    "WHERE Action='Rejected' ORDER BY AuditLogID DESC LIMIT 1;"), '54002\t45000\trolled_back')
+                    "WHERE Action='Rejected' ORDER BY AuditLogID DESC LIMIT 1;"), ('52010\t45000\trolled_back' if procedure == 'sp_SetRepairStatus'
+                            else '54002\t45000\trolled_back'))
         self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'), '0')
         self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')
 
@@ -725,7 +726,7 @@ class CurrentSchemaBuildTests(CurrentBuildTestCase):
         result=self.build()
         self.assert_success(result)
         self.assertIn('PASS\t52',result.stdout)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (280 objects)',result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (281 objects)',result.stdout)
         self.assertNotIn('OPERATION migration',result.stdout)
         self.assertIn('ADMIN inspection: current native-principal collision preflight',result.stdout)
         self.validate_current_schema()

@@ -290,14 +290,15 @@ validate_transition: BEGIN
     DECLARE v_ProcedureName VARCHAR(64) DEFAULT NULL;
     DECLARE v_ContextID CHAR(36) DEFAULT NULL;
     DECLARE v_RoleType VARCHAR(30);
+    DECLARE v_ContextReason VARCHAR(500) DEFAULT NULL;
     DECLARE v_StatusIndicator VARCHAR(64);
     DECLARE v_InvalidTransition VARCHAR(128);
     DECLARE v_TerminalState VARCHAR(128);
     DECLARE v_IsTerminal TINYINT DEFAULT NULL;
     DECLARE v_RequiresReason TINYINT DEFAULT NULL;
 
-    SELECT MAX(UserID), MAX(ProcedureName), MAX(ContextID)
-    INTO v_ContextUserID, v_ProcedureName, v_ContextID
+    SELECT MAX(UserID), MAX(ProcedureName), MAX(ContextID), MAX(Reason)
+    INTO v_ContextUserID, v_ProcedureName, v_ContextID, v_ContextReason
     FROM OperationContext
     WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER();
 
@@ -306,7 +307,7 @@ validate_transition: BEGIN
     IF p_EntityType IS NULL OR v_ContextUserID IS NULL OR v_ContextID IS NULL
        OR v_ProcedureName IS NULL OR NOT (
            (p_EntityType = 'ServiceAppointment' AND v_ProcedureName = 'sp_SetServiceAppointmentStatus')
-           OR (p_EntityType = 'Repair' AND v_ProcedureName IN ('sp_SetRepairStatus', 'sp_CompleteRepair'))
+           OR (p_EntityType = 'Repair' AND v_ProcedureName IN ('sp_SetRepairStatus', 'sp_CompleteRepair', 'sp_OverrideRepairCompletion'))
            OR (p_EntityType = 'RepairEstimate' AND v_ProcedureName IN (
                'sp_SubmitRepairEstimate', 'sp_DecideRepairEstimate',
                'sp_ExpireRepairEstimate', 'sp_FinalizeRepairEstimate'))
@@ -324,8 +325,23 @@ validate_transition: BEGIN
         -- Preserve the completion entry-point error before edge/role checks,
         -- even if setup policy accidentally grants a technician this edge.
         IF v_ProcedureName = 'sp_SetRepairStatus' AND p_ToStatus = 'Completed'
-           AND NOT (p_FromStatus <=> p_ToStatus) AND v_RoleType <> 'Manager' THEN
-            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52010, MESSAGE_TEXT = 'Repair completion requires its procedure or a Manager';
+           AND NOT (p_FromStatus <=> p_ToStatus) THEN
+            SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52010, MESSAGE_TEXT = 'Repair completion requires a dedicated completion procedure';
+        END IF;
+        -- Override authority and reason cannot be weakened by metadata edits.
+        IF v_ProcedureName = 'sp_OverrideRepairCompletion' THEN
+            IF v_RoleType <> 'Manager' THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Repair completion override requires a Manager';
+            END IF;
+            IF v_ContextReason IS NULL OR NOT REGEXP_LIKE(v_ContextReason, '[^[:space:]]') THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Repair completion override requires a reason';
+            END IF;
+            IF NOT (CAST(p_Reason AS BINARY) <=> CAST(v_ContextReason AS BINARY)) THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Override reason must match protected operation context';
+            END IF;
+            IF p_ToStatus IS NULL OR p_ToStatus <> 'Completed' THEN
+                SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54002, MESSAGE_TEXT = 'Repair override can only complete a repair';
+            END IF;
         END IF;
         -- Normal completion is never a generic status setter or a no-op.
         IF v_ProcedureName = 'sp_CompleteRepair'
@@ -386,6 +402,10 @@ validate_transition: BEGIN
         END IF;
     ELSEIF v_IsTerminal = 1 OR (p_EntityType = 'Invoice' AND p_FromStatus = 'Finalized') THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = v_TerminalState;
+    END IF;
+
+    IF v_ProcedureName = 'sp_OverrideRepairCompletion' AND p_FromStatus <> 'In Progress' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Repair must be In Progress to be overridden';
     END IF;
 
     -- An authorized nonterminal no-op has no edge and needs no edge permission.
@@ -2336,6 +2356,115 @@ BEGIN
     END IF;
     CALL sp_ValidateWorkflowTransition('Repair', v_CurrentStatus, p_Status, NULL);
     UPDATE Repair SET Status = p_Status
+    WHERE RepairID = p_RepairID;
+
+    DELETE FROM OperationContext WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER() AND ContextID = v_CallContext;
+    SET v_CommitAttempted = TRUE;
+    COMMIT AND NO CHAIN NO RELEASE;
+    SET v_TransactionStarted = FALSE;
+    SET @app_user_id = NULL, @adj_reason = NULL, @context_id = NULL;
+    SELECT v_RecordID AS RepairID;
+END //
+
+CREATE PROCEDURE sp_OverrideRepairCompletion(
+    IN p_RepairID INT,
+    IN p_Reason VARCHAR(500),
+    IN p_ActorUserID INT
+)
+SQL SECURITY DEFINER
+BEGIN
+    DECLARE v_ActorUserID INT;
+    DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_AppointmentID INT DEFAULT NULL;
+    DECLARE v_LockID INT;
+    DECLARE v_CurrentStatus VARCHAR(20);
+    DECLARE v_AppointmentStatus VARCHAR(20);
+    DECLARE v_VehicleID INT;
+    DECLARE v_ObservedTechnicianID INT;
+    DECLARE v_AssignedTechnicianID INT;
+    DECLARE v_CallContext CHAR(36);
+    DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
+    DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
+    DECLARE v_RollbackSucceeded BOOLEAN DEFAULT TRUE;
+    DECLARE v_ErrorState, v_ConditionState CHAR(5);
+    DECLARE v_ErrorNumber, v_ConditionNumber INT;
+    DECLARE v_ErrorMessage, v_ConditionMessage TEXT;
+    DECLARE v_ConditionCount INT;
+    DECLARE v_ConditionIndex INT DEFAULT 1;
+    DECLARE v_Outcome VARCHAR(16) DEFAULT 'unknown';
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        GET STACKED DIAGNOSTICS v_ConditionCount = NUMBER;
+        GET STACKED DIAGNOSTICS CONDITION 1
+            v_ErrorState = RETURNED_SQLSTATE, v_ErrorNumber = MYSQL_ERRNO, v_ErrorMessage = MESSAGE_TEXT;
+        WHILE v_ConditionIndex <= v_ConditionCount DO
+            GET STACKED DIAGNOSTICS CONDITION v_ConditionIndex
+                v_ConditionState = RETURNED_SQLSTATE, v_ConditionNumber = MYSQL_ERRNO,
+                v_ConditionMessage = MESSAGE_TEXT;
+            IF LEFT(v_ConditionState, 2) NOT IN ('00', '01', '02') AND v_ConditionNumber NOT IN (1196, 1751, 1752) THEN
+                SET v_ErrorState = v_ConditionState, v_ErrorNumber = v_ConditionNumber, v_ErrorMessage = v_ConditionMessage;
+            END IF;
+            SET v_ConditionIndex = v_ConditionIndex + 1;
+        END WHILE;
+        IF v_TransactionStarted THEN
+            BEGIN
+                DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET v_RollbackSucceeded = FALSE;
+                ROLLBACK AND NO CHAIN NO RELEASE;
+            END;
+            IF v_RollbackSucceeded AND NOT v_CommitAttempted THEN SET v_Outcome = 'rolled_back'; END IF;
+        ELSEIF NOT v_CommitAttempted THEN SET v_Outcome = 'not_started'; END IF;
+        IF v_RollbackSucceeded THEN
+            BEGIN
+                DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END;
+                CALL sp_TryRecordRejectedDiagnostic(p_ActorUserID, 'sp_OverrideRepairCompletion', 'Repair', v_RecordID,
+                    v_ErrorMessage, JSON_OBJECT('RecordID', v_RecordID, 'Reason', p_Reason), v_CallContext, v_ErrorState, v_ErrorNumber, v_Outcome);
+            END;
+        END IF;
+        SET @app_user_id = NULL, @adj_reason = NULL, @context_id = NULL;
+        RESIGNAL;
+    END;
+
+    SET v_CallContext = UUID();
+    CALL sp_ResolveActor(p_ActorUserID, 'sp_OverrideRepairCompletion', v_ActorUserID);
+    IF NOT EXISTS (SELECT 1 FROM UserAccount WHERE UserID=v_ActorUserID AND RoleType='Manager') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52006, MESSAGE_TEXT='Repair completion override requires a Manager';
+    END IF;
+    IF p_Reason IS NULL OR NOT REGEXP_LIKE(p_Reason, '[^[:space:]]') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=51004, MESSAGE_TEXT='Repair completion override requires a reason';
+    END IF;
+    SET p_Reason=TRIM(p_Reason);
+    START TRANSACTION;
+    SET v_TransactionStarted = TRUE;
+    INSERT INTO OperationContext (ConnectionID, SessionAccount, UserID, ProcedureName, ContextID, Reason)
+    VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_OverrideRepairCompletion', v_CallContext, p_Reason);
+    SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
+
+    SELECT AppointmentID INTO v_AppointmentID FROM Repair WHERE RepairID = p_RepairID;
+    IF v_AppointmentID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    -- Scheduling resources precede appointment and repair locks. The probe
+    -- is not authoritative: reassignment is checked again under the parent lock.
+    SELECT VehicleID, TechnicianID INTO v_VehicleID, v_ObservedTechnicianID
+    FROM ServiceAppointment WHERE AppointmentID = v_AppointmentID;
+    SELECT VehicleID INTO v_LockID FROM Vehicle WHERE VehicleID = v_VehicleID FOR UPDATE;
+    SELECT TechnicianID INTO v_LockID FROM Technician WHERE TechnicianID = v_ObservedTechnicianID FOR UPDATE;
+    SELECT TechnicianID, Status INTO v_AssignedTechnicianID, v_AppointmentStatus FROM ServiceAppointment
+    WHERE AppointmentID = v_AppointmentID FOR UPDATE;
+    IF v_AssignedTechnicianID <> v_ObservedTechnicianID THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54005, MESSAGE_TEXT = 'Appointment assignment changed concurrently; refresh and retry';
+    END IF;
+    SELECT RepairID, Status INTO v_RecordID, v_CurrentStatus
+    FROM Repair WHERE RepairID = p_RepairID FOR UPDATE;
+    IF v_RecordID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested record does not exist';
+    END IF;
+    CALL sp_ValidateWorkflowTransition('Repair', v_CurrentStatus, 'Completed', p_Reason);
+    IF v_AppointmentStatus IS NULL OR v_AppointmentStatus <> 'In Progress' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=54005, MESSAGE_TEXT='Appointment must be In Progress to override a repair';
+    END IF;
+    UPDATE Repair SET Status = 'Completed'
     WHERE RepairID = p_RepairID;
 
     DELETE FROM OperationContext WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER() AND ContextID = v_CallContext;

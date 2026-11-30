@@ -52,7 +52,7 @@ class DemonstrationTests(CurrentBuildTestCase):
         before = self.application_snapshot()
         validation = self.build('--validate-only', '--admin-user', 'unavailable_admin', root=clone)
         self.assertEqual(validation.returncode, 0, validation.stdout + validation.stderr)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (280 objects)', validation.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (281 objects)', validation.stdout)
         self.assertNotIn('ADMINISTRATIVE ACCOUNT:', validation.stdout)
         self.assertEqual(self.application_snapshot(), before)
         repeated = self.demo(root=clone)

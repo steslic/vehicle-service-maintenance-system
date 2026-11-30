@@ -165,7 +165,7 @@ class AppointmentWorkflowTests(RegisteredActorMixin, CurrentBuildTestCase):
         for entity in ('ServiceAppointment', 'Repair', 'RepairEstimate', 'Invoice'):
             self.actor('sa_amy', "SET @app_user_id=2,@context_id=UUID(); "
                 f"CALL sp_ValidateWorkflowTransition('{entity}','Scheduled','Checked In',NULL);", error='VSM_OPERATION_DENIED')
-        self.actor('sa_amy', "INSERT INTO OperationContext VALUES(CONNECTION_ID(),USER(),2,'sp_SetServiceAppointmentStatus',UUID());",
+        self.actor('sa_amy', "INSERT INTO OperationContext(ConnectionID,SessionAccount,UserID,ProcedureName,ContextID) VALUES(CONNECTION_ID(),USER(),2,'sp_SetServiceAppointmentStatus',UUID());",
                    error='ERROR 1142')
         self.assertEqual(self.application_snapshot(), before)
 
@@ -219,13 +219,16 @@ SQL SECURITY DEFINER
 BEGIN
     DECLARE v_Error INT DEFAULT 0;
     DECLARE v_Actor INT;
+    DECLARE v_Reason VARCHAR(500);
     SELECT UserID INTO v_Actor FROM UserAccount WHERE BINARY Username=BINARY SUBSTRING_INDEX(USER(),'@',1);
     START TRANSACTION;
     INSERT INTO WorkflowTransactionProbe VALUES(1);
-    INSERT INTO OperationContext VALUES(CONNECTION_ID(),USER(),v_Actor,p_Operation,UUID());
+    SET v_Reason=IF(p_Operation='sp_OverrideRepairCompletion','Verified override',NULL);
+    INSERT INTO OperationContext(ConnectionID,SessionAccount,UserID,ProcedureName,ContextID,Reason)
+    VALUES(CONNECTION_ID(),USER(),v_Actor,p_Operation,UUID(),v_Reason);
     BEGIN
         DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 v_Error=MYSQL_ERRNO;
-        CALL sp_ValidateWorkflowTransition(p_Entity,p_Source,p_Target,NULL);
+        CALL sp_ValidateWorkflowTransition(p_Entity,p_Source,p_Target,v_Reason);
     END;
     SELECT JSON_ARRAY(v_Error,(SELECT COUNT(*) FROM WorkflowTransactionProbe),
                       (SELECT COUNT(*) FROM OperationContext));
@@ -246,6 +249,12 @@ DELIMITER ;
             ('tech_ben', 'Repair', 'In Progress', 'Open', 'sp_SetRepairStatus', 54002),
             ('tech_ben', 'Repair', 'In Progress', 'Completed', 'sp_SetRepairStatus', 52010),
             ('tech_ben', 'Repair', 'In Progress', 'Completed', 'sp_CompleteRepair', 0),
+            ('mgr_mike', 'Repair', 'In Progress', 'Completed', 'sp_OverrideRepairCompletion', 0),
+            ('mgr_mike', 'Repair', 'Open', 'Completed', 'sp_OverrideRepairCompletion', 54005),
+            ('mgr_mike', 'Repair', 'Completed', 'Completed', 'sp_OverrideRepairCompletion', 54003),
+            ('mgr_mike', 'Repair', 'In Progress', 'Cancelled', 'sp_OverrideRepairCompletion', 54002),
+            ('tech_ben', 'Repair', 'In Progress', 'Completed', 'sp_OverrideRepairCompletion', 52006),
+            ('mgr_mike', 'Repair', 'In Progress', 'Completed', 'sp_SetRepairStatus', 52010),
             ('tech_ben', 'Repair', 'Completed', 'Completed', 'sp_CompleteRepair', 54005),
             ('tech_ben', 'RepairEstimate', 'Draft', 'Pending Approval', 'sp_CompleteRepair', 52006),
             ('sa_amy', 'RepairEstimate', 'Draft', 'Pending Approval', 'sp_SubmitRepairEstimate', 0),

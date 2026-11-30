@@ -1,6 +1,6 @@
 # Procedure-only business operations
 
-The current database exposes 31 business mutation interfaces: 29 typed procedures
+The current database exposes 32 business mutation interfaces: 30 typed procedures
 plus appointment booking and atomic repair completion. Their definitions are in
 [04_procedures.sql](../sql/04_procedures.sql); existing constraints and
 [triggers](../sql/05_triggers_roles.sql) continue to enforce lifecycle, identity,
@@ -22,6 +22,7 @@ technician views have no application INSERT/UPDATE/DELETE grants.
 | Repair creation | A, M | `sp_CreateRepair`; starts Open and locks parent appointment |
 | Repair detail editing | M | `sp_UpdateRepair`; provenance and closed-state protection |
 | Repair status | T, M | Assigned technician only, including no-ops; technician completion uses the completion API |
+| Manager completion override | M | `sp_OverrideRepairCompletion`; required recorded reason, In Progress repair/appointment, no inventory changes |
 | Atomic completion and parts consumption | T, M | `sp_CompleteRepair`; assignment, quantities, captured prices/costs, stock, audit, and history commit together |
 | Estimates and their line items | A, M | Draft editing, submit/expire/finalize, typed line CRUD; manager-only approval/rejection |
 | Invoices and their line items | A, M | Completed-appointment requirement, typed line CRUD, verified finalizer and total checks |
@@ -53,7 +54,8 @@ Updates replace the listed editable fields; NULL is a real SQL NULL, not an impl
 | `sp_SetServiceAppointmentStatus` | `AppointmentID INT`, `Status VARCHAR(20)`, `CancellationReason VARCHAR(500)` | A, M |
 | `sp_CreateRepair` | `AppointmentID INT`, `RepairDateTime DATETIME`, `RepairType VARCHAR(100)`, `RepairDescription VARCHAR(500)`, `LaborHours DECIMAL(5,2)` | A, M |
 | `sp_UpdateRepair` | `RepairID INT`, `RepairDateTime DATETIME`, `RepairType VARCHAR(100)`, `RepairDescription VARCHAR(500)`, `LaborHours DECIMAL(5,2)` | M |
-| `sp_SetRepairStatus` | `RepairID INT`, `Status VARCHAR(20)` | T, M |
+| `sp_SetRepairStatus` | `RepairID INT`, `Status VARCHAR(20)`; completion excluded | T, M |
+| `sp_OverrideRepairCompletion` | `RepairID INT`, `Reason VARCHAR(500)` | M |
 | `sp_CreateRepairEstimate` | `AppointmentID INT`, `EstimateDate DATE`, `TotalAmount DECIMAL(10,2)` | A, M |
 | `sp_UpdateRepairEstimate` | `EstimateID INT`, `EstimateDate DATE`, `TotalAmount DECIMAL(10,2)` | A, M |
 | `sp_FinalizeRepairEstimate` | `EstimateID INT` | A, M |
@@ -72,7 +74,12 @@ Updates replace the listed editable fields; NULL is a real SQL NULL, not an impl
 
 `sp_DecideRepairEstimate` accepts only Approved or Rejected. `sp_FinalizeRepairEstimate` requires a previously approved estimate whose stored total matches its lines. `sp_FinalizeInvoice` likewise verifies its stored total; update that total through its typed API before finalizing. Parent locks serialize line mutation against finalization. Repair creation locks its appointment before the source trigger reads its status.
 
-Manager `sp_SetRepairStatus(..., 'Completed', ...)` retains the previous direct supervisor override, including the assigned technician and verified manager audit identity. It does not invent parts usage or deduct stock; use `sp_CompleteRepair` when the operation includes inventory. Technician completion through the status API remains rejected by the unchanged trigger.
+Manager `sp_OverrideRepairCompletion(RepairID, Reason, ActorUserID)` is the dedicated
+inventory-free override. It requires a nonblank recorded reason and current In
+Progress repair/appointment, records the assigned technician and verified manager,
+and does not create parts usage or deduct stock. Generic `sp_SetRepairStatus`
+completion is rejected for every role. Use `sp_CompleteRepair` for normal completion
+and parts consumption. See [W4](#w4-manager-repair-override).
 
 ## Booking and completion
 
@@ -149,7 +156,7 @@ authorization remain distinct gates. Metadata stores no executable SQL.
 | ServiceAppointment | In Progress | Completed | `sp_SetServiceAppointmentStatus` | A, M; no unfinished repairs |
 | Repair | Open | In Progress, Cancelled | `sp_SetRepairStatus` | T, M; technician must own assignment |
 | Repair | In Progress | Cancelled | `sp_SetRepairStatus` | T, M; technician must own assignment |
-| Repair | In Progress | Completed | `sp_SetRepairStatus` | M; current inventory-free supervisor override |
+| Repair | In Progress | Completed | `sp_OverrideRepairCompletion` | M; required recorded reason, in-progress appointment, inventory-free |
 | Repair | In Progress | Completed | `sp_CompleteRepair` | T, M; in-progress appointment, assigned technician, validated parts and stock |
 | RepairEstimate | Draft | Pending Approval | `sp_SubmitRepairEstimate` | A, M |
 | RepairEstimate | Pending Approval | Approved, Rejected | `sp_DecideRepairEstimate` | M; records verified decision actor/time |
@@ -164,11 +171,11 @@ terminal because finalization remains permitted.
 
 The steps 1–2 baseline initially locked only Finalized financial documents.
 [Approved Estimate Protection below](#approved-estimate-protection) now also locks Approved/Rejected/Expired
-estimates and validates their totals before approval. All existing transitions
-still have `RequiresReason=0`. W4's dedicated manager override with a required
-reason remains deferred.
+estimates and validates their totals before approval. The dedicated manager override
+has `RequiresReason=1`; the other transitions retain `RequiresReason=0`.
+[W4 below](#w4-manager-repair-override) enforces and records the override reason.
 
-Acceptance checkpoints (W1, Approved Estimate Protection, and W3 scheduling/repair/financial concurrency implemented; W4 deferred):
+Acceptance checkpoints (W1, Approved Estimate Protection, and W3 scheduling/repair/financial concurrency, and W4 implemented):
 
 - **W1:** use a controlled, actor-verified, transaction-aware transition procedure;
   changing an allowed edge or role in metadata changes authorization. Preserve
@@ -193,9 +200,10 @@ Acceptance checkpoints (W1, Approved Estimate Protection, and W3 scheduling/repa
 
 Existing characterization tests in `test_procedure_operations.py` cover invalid
 edges, authorized no-ops, concurrent booking and repair creation/closure, financial
-parent locks, decided-estimate protection, and the reason-free manager override.
-Approved Estimate Protection replaced the editable-estimate characterization with immutability assertions;
-the manager override characterization still records the behavior pending W4. `test_workflow_metadata.py` checks the independently
+parent locks, decided-estimate protection, and the dedicated manager override.
+Approved Estimate Protection replaced the editable-estimate characterization with
+immutability assertions; W4 replaced reason-free completion with reason/audit and
+inventory-preservation assertions. `test_workflow_metadata.py` checks the independently
 specified metadata matrix, constraint failures, restricted access, and that
 all four workflows operate through their seeded policy.
 
@@ -258,7 +266,7 @@ policy-edit guarantee is introduced. Callers must continue using a clean
 connection with autocommit and no pending caller transaction. Setup-managed
 workflow metadata still has no mirrored history. Step 3 left estimate editability
 unchanged; Approved Estimate Protection below now seals financial content. W3 lock-order work and the W4
-reason-free supervisor route remain deferred.
+reason-free supervisor route were deferred at Step 3 and are addressed below.
 
 `test_appointment_workflow.py` exercises every seeded edge for advisor/manager,
 forbidden and terminal requests, exact state/edge/operation/role enforcement,
@@ -282,7 +290,7 @@ adds four estimate operations, and Step 4C adds invoice finalization:
 | Entity | Protected operation | Boundary |
 | --- | --- | --- |
 | ServiceAppointment | `sp_SetServiceAppointmentStatus` | Step 3 behavior remains unchanged |
-| Repair | `sp_SetRepairStatus` | Assigned technician or authorized manager; normal completion is excluded for technicians |
+| Repair | `sp_SetRepairStatus` | Assigned technician or authorized manager; generic completion is excluded for all roles |
 | Repair | `sp_CompleteRepair` | In Progress → Completed only; existing parent, technician, parts, and stock checks remain mandatory |
 
 The status setter reads the current status under its existing repair-row lock,
@@ -325,7 +333,7 @@ fails closed with `VSM_REQUIRED_FIELD`. No reasoned override API is introduced.
 
 The manager's existing inventory-free status-completion route remains a distinct,
 manager-only metadata operation with its existing audit/history attribution and
-no fabricated parts usage. It still requires no reason: replacing it is W4 work.
+no fabricated parts usage. At Step 4A it required no reason; W4 below replaces that route with a dedicated reasoned procedure.
 Step 4A did not include estimate/invoice migration, Approved Estimate Protection, W3
 lock-order changes, or broader trigger refactoring. Step 4B below adds estimates.
 Policy edits still have no mirrored history, and public transaction owners still require clean caller connections.
@@ -590,7 +598,7 @@ created repair or incorrectly retain one that has since completed. The repair
 creation trigger also locks and reads current parent state. Raw repair insertion
 requires protected `sp_CreateRepair` context, so direct SQL cannot skip parent
 coordination. The normal completion API, state/role policy, and existing manager
-override remain distinct; the reason-required W4 override is not implemented.
+override were distinct in this increment; W4 below replaces generic manager completion with the dedicated reasoned operation.
 
 `sp_CompleteRepair` still validates and combines JSON entries before use. It now
 locks individual Part rows explicitly in ascending PartID order, independent of
@@ -646,7 +654,80 @@ assertions passed on a private disposable MySQL server. Python syntax, ordered
 inputs, current fingerprints, unchanged grant/entitlement inventories, and
 whitespace checks passed. The complete 292-test suite was not run, as requested.
 
-Fresh builds verify all 280 object definitions, developer definers, and 55 initial
+### W4: Manager Repair Override
+
+`sp_OverrideRepairCompletion(RepairID INT, Reason VARCHAR(500), ActorUserID INT)`
+is the sole manager override interface. The actor is verified from the actual
+registered login or exact service/person delegation. Only Manager receives seeded native
+EXECUTE and procedure/transition entitlements, with an independent manager check
+in both the public procedure and shared validator. Accidental extra grants or
+weakened metadata cannot authorize an advisor or technician.
+
+The procedure rejects NULL, empty, and whitespace-only reasons, trims surrounding
+spaces, and stores the validated reason in protected `OperationContext.Reason`.
+The override edge requires a reason in metadata; mandatory reason checks also
+remain unconditional if an administrator clears that flag. The validator requires
+its reason argument to match the protected value byte for byte. Caller session
+variables cannot supply override authority or alter the reason used by triggers.
+
+Locks follow vehicle → assigned technician → appointment → repair. The appointment
+assignment and repair status are reread under lock; stale assignment returns the
+existing related-state conflict and requires a fresh request. Both repair and
+appointment must currently be In Progress. Open repairs and premature/closed
+appointments fail with `VSM_RELATED_STATE_CONFLICT`; terminal repair requests fail
+with `VSM_FINAL_STATE_IMMUTABLE`. Missing records retain `VSM_RECORD_NOT_FOUND`.
+The provenance trigger records the assigned technician and real UTC completion
+clock, keeping the responsible manager separately in audit/history identity.
+
+`sp_SetRepairStatus` retains its signature and noncompletion operations, but all
+roles now receive `VSM_COMPLETION_ENTRY_REQUIRED` for actual generic completion,
+even if metadata adds that edge back. Completion triggers require protected
+`sp_CompleteRepair` or `sp_OverrideRepairCompletion` context and revalidate the
+metadata transition. Normal completion retains its inventory validation and
+assigned-technician/manager authorization; it cannot fall back to override policy.
+The shared validator remains read-only and never owns a transaction.
+
+An override is explicitly inventory-free: Part, PartsUsage, and their histories
+remain unchanged. Existing usage is not rewritten or reversed. Use normal
+`sp_CompleteRepair` when recording consumed parts; normal completion may also
+legitimately have no parts. Success AuditLog still uses Action=`Complete` and adds
+Reason plus CompletionMode=`Manager Override` to NewValue. The same reason,
+verified manager, session, and ContextID correlate the TemporalEvent, new
+RepairHistory version, and closing history record. Normal repair changes retain
+NULL reasons and no override marker, including subsequent calls on the same
+connection. Failed operations roll back state, success audit/history, and context;
+existing best-effort rejection logging preserves native diagnostics.
+
+The new procedure adds one application object and one manager entitlement:
+281 objects (43 procedures), 56 procedure entitlements, and 32 cataloged business
+mutation APIs. There are still 41 tables, 187 triggers, 18 workflow states,
+16 operation-specific transitions, 29 transition-role rows, and 52 installation
+assertions. OperationContext gains one nullable transient Reason column; existing
+public interfaces continue inserting explicit named columns. Durable reasons reuse
+existing audit JSON, event, and history fields rather than adding a repair column.
+The old generic completion edge is replaced by the dedicated reason-required edge.
+
+`test_manager_override.py` covers mandatory reasons, identity/native/policy gates,
+current source/parent states, generic/direct-SQL bypasses, protected reason matching,
+helper transaction ownership, metadata revocation, inventory preservation,
+concurrent override/normal completion/cancellation, stale assignment, native
+timeouts, late rollback, same-session cleanup, and service delegation. Existing
+supervisor, clock, metadata, role, and transaction tests are updated. W4 changes
+no scheduling or financial workflow rules and does not perform broader trigger
+thinning. Calls still require clean autocommit connections. Existing databases
+need a separately reviewed deployment; historical reason-free completions are not
+rewritten or assigned invented reasons.
+
+W4 local verification on 2026-11-30 passed 55 distinct focused Python tests.
+The first 15 override cases passed in 65.744 seconds; the additional protected
+validator case, strengthened same-session check, two corrected legacy expectations,
+and eight compatibility checks passed in a 12-test run (39.631 seconds). The
+other 29 tests in the earlier 31-test regression run passed. All 52 installation
+SQL assertions, syntax/input/fingerprint checks, native-grant/entitlement
+inventories, and whitespace checks passed. The full 308-test suite was not run,
+as requested. These are local disposable-server results, not hosted CI evidence.
+
+Fresh builds verify all 281 object definitions, developer definers, and 56 initial
 application entitlements. Read-only validation compares current definitions and
 preserves administrator-managed live policy. SQL and JSON expectations are reviewed
 source; they are never regenerated from an untrusted deployed database during

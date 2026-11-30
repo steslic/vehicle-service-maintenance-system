@@ -117,7 +117,7 @@ CREATE PROCEDURE test_MixedEstimateDecision(IN p_ID INT, IN p_Target VARCHAR(20)
 SQL SECURITY DEFINER
 BEGIN
     START TRANSACTION;
-    INSERT INTO OperationContext VALUES(CONNECTION_ID(),USER(),1,
+    INSERT INTO OperationContext(ConnectionID,SessionAccount,UserID,ProcedureName,ContextID) VALUES(CONNECTION_ID(),USER(),1,
         IF(p_Target='Expired','sp_ExpireRepairEstimate','sp_DecideRepairEstimate'),UUID());
     UPDATE RepairEstimate SET TotalAmount=10,Status=p_Target WHERE EstimateID=p_ID;
     DELETE FROM OperationContext WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER();

@@ -231,9 +231,9 @@ class ReferenceIdentityTests(RegisteredActorMixin, support.DisposableMySQLTestCa
         repair = self.open_repair(appointment)
         self.invoke('sp_SetRepairStatus', repair, 'In Progress', user='tech_ben')
         with self.temporary_grants('mgr_mike', 'Repair', 'UPDATE'):
-            self.actor("mgr_mike", f"UPDATE Repair SET Status = 'Completed', CompletedByTechnicianID = 2 WHERE RepairID = {repair};", 'VSM_OPERATION_DENIED')
+            self.actor("mgr_mike", f"UPDATE Repair SET Status = 'Completed', CompletedByTechnicianID = 2 WHERE RepairID = {repair};", 'VSM_COMPLETION_ENTRY_REQUIRED')
         self.actor('mgr_mike', "SET timestamp=946684800; SET time_zone='+12:00'; "
-                   f"CALL sp_SetRepairStatus({repair},'Completed',NULL);")
+                   f"CALL sp_OverrideRepairCompletion({repair},'Supervisor verified completion',NULL);")
         self.assertEqual(self.scalar(f"SELECT CompletedByTechnicianID = 1 AND ABS(TIMESTAMPDIFF(SECOND, CompletionDateTime, UTC_TIMESTAMP())) < 10 "
                                      f"FROM `{self.database}`.Repair WHERE RepairID = {repair};"), "1")
         self.assertEqual(self.scalar(f"SELECT CONCAT(UserID, ':', SessionAccount) FROM `{self.database}`.AuditLog "

@@ -104,6 +104,7 @@ GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_CreateRepair TO 'role_
 GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_UpdateRepair TO 'role_manager';
 GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_SetRepairStatus TO 'role_technician';
 GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_SetRepairStatus TO 'role_manager';
+GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_OverrideRepairCompletion TO 'role_manager';
 GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_CreateRepairEstimate TO 'role_service_advisor';
 GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_CreateRepairEstimate TO 'role_manager';
 GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_UpdateRepairEstimate TO 'role_service_advisor';

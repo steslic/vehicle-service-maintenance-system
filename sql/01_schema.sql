@@ -285,6 +285,7 @@ CREATE TABLE `OperationContext` (
   `UserID` int NOT NULL,
   `ProcedureName` varchar(64) NOT NULL,
   `ContextID` char(36) NOT NULL,
+  `Reason` varchar(500) DEFAULT NULL,
   PRIMARY KEY (`ConnectionID`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
