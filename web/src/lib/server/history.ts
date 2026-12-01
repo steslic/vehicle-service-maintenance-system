@@ -3,7 +3,9 @@ import type { RowDataPacket } from "mysql2/promise";
 import type { HistoryFilters } from "./history-filters";
 import { historySources } from "./history-sources";
 import type { Pagination } from "./pagination";
-import { readSnapshot, safeCount } from "./read-snapshot";
+import { safeCount } from "./read-snapshot";
+import { authorizedReadSnapshot } from "./read-authorization";
+import type { ReadAccess } from "./read-policy";
 
 type HistoryRow = RowDataPacket & {
   historyId: string; version: string; origin: string; timestamp: string;
@@ -40,9 +42,9 @@ function historyId(value: string): string {
 }
 
 /** Version history including observed snapshots and subsequently deleted records. */
-export async function listTemporalHistory(filters: HistoryFilters, { page, pageSize, offset }: Pagination) {
+export async function listTemporalHistory(filters: HistoryFilters, { page, pageSize, offset }: Pagination, access: ReadAccess<"history">) {
   const source = historySources[filters.entityType];
-  return readSnapshot(async (connection) => {
+  return authorizedReadSnapshot("history", access, async (connection) => {
     const keys: readonly string[] = source.keys;
     const where = filters.recordId ? ` WHERE ${keys.map((key) => `h.\`${key}\` = ?`).join(" AND ")}` : "";
     const values = filters.recordId ? keys.map((key) => filters.recordId![key]) : [];

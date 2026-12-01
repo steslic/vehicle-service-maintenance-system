@@ -1,11 +1,12 @@
-# Application service — authenticated workflow actions
+# Application service — authenticated reads and workflow actions
 
-Next.js App Router, TypeScript, Tailwind CSS, and `mysql2/promise`. Includes the
-connection/health, appointments/dashboard, workflow metadata, operational audit,
-and temporal version-history read foundations. Task 2 adds OIDC-authenticated
-workflow actions through existing public procedures. **The five protected read
-routes remain disabled** pending reviewed read authorization and native access.
-No dashboard GUI or provider login UI is implemented.
+Next.js App Router, TypeScript, Tailwind CSS, and `mysql2/promise`. Provides
+OIDC-protected appointments, dashboard metrics, workflow metadata, operational
+audit and temporal version-history reads, plus the existing nine workflow actions.
+The server read policy is implemented and tested against disposable MySQL.
+Deployment still requires real OIDC settings, reviewed subject mappings and
+independently provisioned native service grants. No GUI or provider login UI is
+implemented.
 
 ## Local setup
 
@@ -93,10 +94,122 @@ Before live validation:
 
 No account, grant, delegation, or database SQL was changed by this application.
 The application never uses root, admin, developer, or a demo-person login as a
-fallback. Do not add business/audit SELECT grants just to make later endpoints work;
-their authorization design needs review first.
+fallback. Review the policy and read dependencies below before provisioning read
+grants; health success alone does not authorize business reads.
+
+## Read-authorization policy
+
+[read-policy.json](src/lib/server/read-policy.json) is the versioned, server-only
+role/scope matrix. It follows the existing native role boundaries in
+`sql/08_application_security.sql`: technician assignment views, advisor/manager
+business reads, shared indicator discovery, and manager-only audit access.
+It grants no write authority. Policy changes require source review and deployment;
+there is no browser policy input, runtime enable-all flag, or default role.
+
+| Current database role | Appointments | Dashboard | Workflow metadata | Audit events | Temporal history |
+| --- | --- | --- | --- | --- | --- |
+| Service Advisor | Shop-wide | Shop-wide | Filtered transitions | Denied | Denied |
+| Technician | Assigned technician only | Denied | Filtered transitions | Denied | Denied |
+| Manager | Shop-wide | Shop-wide | Filtered transitions | Shop-wide | Shop-wide |
+| Unknown/unlisted | Denied | Denied | Denied | Denied | Denied |
+
+Every protected read has two independent checks:
+
+1. Verify the OIDC access token and map its exact subject through the server-only
+   subject map. Query parameters, headers, cookies and signed role/user/technician
+   claims cannot select the person or their authority.
+2. In the **same read-only REPEATABLE READ transaction as the data**, resolve the
+   mapped `UserAccount` through `UserRolePolicy` and require the actual SQL
+   `USER()` to be a registered `DatabasePrincipal` of type `Service` with NULL
+   `UserID`. Apply the policy to the canonical database role. Profiles requiring
+   a technician must have a currently active linked technician; other profiles
+   must have NULL `TechnicianID`. Missing, ineligible or unlisted profiles deny.
+
+The functions in `read-access.ts` return an identity context, not a permission
+grant. Every reader requires that context and uses `authorizedReadSnapshot` to
+check its resource and resolve scope before selecting data. There is no database
+role/profile cache. The next request observes committed role/profile changes even
+with the same valid token; an in-flight transaction retains its consistent
+snapshot. Short JWT lifetime and server mapping removal apply separately to
+provider identity revocation; there is no token introspection.
+
+Technician appointment queries bind the resolved technician ID into **both** the
+count and page WHERE clauses. They never accept a browser-selected technician.
+The `USER()`-filtered `vw_MyAppointments` identifies a native person login, so
+querying it as the shared service cannot identify the OIDC person. The explicit
+filter implements its assignment boundary; integration tests compare returned IDs
+and counts against that native view using a separate technician fixture login.
+Shop-wide dashboard metrics remain denied to technicians.
+
+Workflow metadata admits all three roles but intersects transitions with current
+`WorkflowTransitionRole`, `RoleProcedurePermission` and exact service/person/
+procedure `PrincipalDelegation` rows. These mutation delegations restrict action
+discovery; they do **not** independently grant business, audit or history SELECT.
+Missing delegations can yield an empty transition array without revoking otherwise
+authorized reads. Workflow procedures remain authoritative for writes.
+
+### Native service read dependencies
+
+The documented service setup example is EXECUTE-only and does not provision this
+read interface. The database owner must review the matrix and grant `shop_service`
+(or its dedicated default role) SELECT on only the columns actually referenced by
+these readers in the selected schema. The following is a dependency inventory,
+not a request for schema-wide SELECT or human role membership:
+
+| Reader | Required SELECT objects in addition to the common profile check |
+| --- | --- |
+| Common profile check | `UserAccount` (`UserID`, `RoleType`, `TechnicianID`), `UserRolePolicy` (`RoleType`, `RequiresTechnician`), `Technician` (`TechnicianID`, `ActiveStatus`), `DatabasePrincipal` (`SessionAccount`, `PrincipalType`, `UserID`) |
+| Appointments | `ServiceAppointment`: projected IDs, date/time, status, duration; technician predicate column |
+| Dashboard | `ServiceAppointment` date/status; `Repair` date/completion/status; `Part` inventory/minimum columns |
+| Metadata | `WorkflowState`, `WorkflowTransition`, `WorkflowTransitionRole`, `IndicatorValue`, `RoleProcedurePermission`, `PrincipalDelegation`, and the common `UserAccount` columns |
+| Audit | `AuditLog` projected actor/action/time/entity/change columns; `IndicatorValue` catalog lookup |
+| History | The 11 business `<Table>History` tables listed below; version/validity/event-link/actor fields, record keys and the reviewed projections in `history-sources.ts` |
+
+No raw policy table, full user list, SQL account/session details, contact fields,
+free text or arbitrary history/audit JSON is returned. Native SELECT is checked
+independently by MySQL: missing table/column rights yield sanitized `403`, without
+retries under an elevated identity. Existing manager rights on `vw_AuditTrail`
+do not grant the service direct history SELECT. No new schema, SQL routine,
+privileged helper, native grant, user or production data is installed by this
+change. Configure only the read resources intended for the deployment; denied or
+unprovisioned resources stay unavailable.
+
+| Read request state | Response |
+| --- | --- |
+| Missing/unavailable provider configuration | `503 AUTHENTICATION_UNAVAILABLE` |
+| Configured provider, missing/invalid/expired token | `401` with `WWW-Authenticate: Bearer` |
+| Unmapped subject, invalid profile/service registration, denied role/scope, or native read denial | `403 FORBIDDEN` |
+| Malformed policy document | `503 READ_AUTHORIZATION_UNAVAILABLE` |
+| Authorized request with invalid filters/pagination | Structured `400 INVALID_*` |
+| Connection/login/query failure | `503 DATABASE_UNAVAILABLE` |
+| Authorized request with configured native SELECT | `200` with projected data |
+
+OIDC verification precedes all input parsing and database access. Pure syntax
+validation follows verified identity and can return `400` before database role
+resolution. Catalog validation and data queries occur after the snapshot policy
+check. All read responses are uncached. SQL, secrets and internal grant details
+are never serialized or logged.
 
 ## Endpoints
+
+Except for health, examples require a real API access token. To keep it out of
+command arguments, make `WORKFLOW_ACCESS_TOKEN` available through your local secret
+process and use this example from `web/` (change the path/query as needed):
+
+```bash
+node --input-type=module - <<'JS'
+const token = process.env.WORKFLOW_ACCESS_TOKEN;
+if (!token) throw new Error('Supply a real API access token through the environment.');
+const response = await fetch('http://localhost:3000/api/appointments?page=2&pageSize=25', {
+  headers: { Authorization: `Bearer ${token}` },
+});
+console.log(response.status, await response.json());
+JS
+```
+
+The curl examples below illustrate URLs only; without a token they receive `401`
+when authentication is configured, or `503` when it is not. Use HTTPS outside
+local development.
 
 ### `GET /api/health`
 
@@ -125,15 +238,8 @@ actor registration, business authorization, or least-privilege grant correctness
 curl -i 'http://localhost:3000/api/appointments?page=2&pageSize=25'
 ```
 
-Current production behavior is **503**, before any database access, with:
-
-```json
-{"error":{"code":"AUTHENTICATION_UNAVAILABLE","message":"Service temporarily unavailable."}}
-```
-
-The server-side read implementation is ready for an authorized shop-wide scope;
-its success path is exercised only through test-local mocks of the access gate.
-It does not currently expose records to HTTP callers. Its contract is:
+Advisors and managers receive shop-wide records; technicians receive only their
+currently assigned appointments. The success contract is:
 
 | Field | Meaning |
 | --- | --- |
@@ -144,12 +250,12 @@ It does not currently expose records to HTTP callers. Its contract is:
 
 Pagination rejects zero, negative, fractional, empty, nonnumeric, repeated, unsafe
 integer, and overflowing offset values with structured `400 INVALID_PAGINATION`
-**after access is authorized**. An unavailable identity integration always takes
+after identity verification. An unavailable identity integration always takes
 precedence, including for invalid pagination. Pages beyond the total return an
 empty array with the actual total. MySQL applies prepared `LIMIT ? OFFSET ?`;
 ordering is `AppointmentDateTime ASC, AppointmentID ASC`, including a unique tie
 breaker. No complete table is loaded into application memory. Count and page
-queries share one read-only repeatable-read transaction. Separate HTTP requests
+queries share one read-only repeatable-read transaction with the profile check. Separate HTTP requests
 can observe later data changes and shifted offsets; this is not a cursor API.
 
 `appointmentDateTime` preserves the stored MySQL DATETIME string, without inventing
@@ -161,9 +267,9 @@ an offset or converting scheduled wall-clock values.
 curl -i http://localhost:3000/api/dashboard
 ```
 
-Current production behavior is the same **503 AUTHENTICATION_UNAVAILABLE**, with
-no database access. After reviewed authentication and shop-wide read authorization,
-the implemented success contract is:
+Advisors and managers may read these shop-wide metrics. Technicians receive
+`403`; there is no partial dashboard that could leak shop-wide aggregates.
+The success contract is:
 
 | Field | Database definition |
 | --- | --- |
@@ -197,13 +303,10 @@ to the pool. Native table/column/procedure access denials return sanitized
 curl -i http://localhost:3000/api/metadata
 ```
 
-Current production behavior is **503 AUTHENTICATION_UNAVAILABLE**, before any
-database read. The separate metadata gate must eventually return a person ID
-mapped from a verified server-side subject. Query parameters, cookies, role
-headers, and actor assertions never establish that person. There are no supported
-metadata query parameters, and none are used to select a role or user.
-
-The implemented, test-verified success contract is:
+All three supported roles may read this catalog; available transitions are
+filtered to the verified person's current database permissions and delegation.
+There are no supported query parameters, and none select a role or user.
+The success contract is:
 
 | Field | Meaning |
 | --- | --- |
@@ -221,13 +324,13 @@ an eligible person with no matching transitions gets an empty transition array.
 The frontend receives neither the full role matrix nor other users' identity data.
 All reads share one read-only snapshot, and no catalog or identity is cached.
 
-No workflow states, transition edges, or role permissions are hard-coded in the
-API. The metadata query derives relevant indicator domains from the database
+Workflow states and transition edges come from SQL. Read permissions are declared
+in the separate server policy; transition permissions remain database-driven. The metadata query derives relevant indicator domains from the database
 rather than dumping `user_role`, `principal_type`, or all procedure codes. This
 endpoint currently supplies workflow **status** catalogs, not every reference
 domain such as repair types. A frontend can match a record's current state to the
 returned source states, render catalog labels, and request a reason where required.
-Mutation endpoints are outside this task. Discovery is advisory: native EXECUTE,
+The nine workflow actions are documented below. Discovery is advisory: native EXECUTE,
 record ownership/current state, protected procedure context, independent W1–W4
 rules, and business prerequisites must still be checked by the operation. Metadata
 does not prove that a particular action will succeed or authorize a write.
@@ -239,12 +342,8 @@ curl -i 'http://localhost:3000/api/audit?entityType=Repair&entityId=11&page=1&pa
 curl -i 'http://localhost:3000/api/audit?entityType=Part&page=2&pageSize=25'
 ```
 
-Current production behavior is **503 AUTHENTICATION_UNAVAILABLE**, before filters
-or pagination are evaluated and before any database read. Audit has its own closed
-access gate: enabling general business reads must not enable audit reads. The
-existing native audit grants are manager-only. The future gate must establish
-that the verified person has authorized audit scope without trusting browser roles
-or treating the shared service login as a manager.
+This resource requires a current manager profile, separately from business or
+metadata access. A shared service credential alone grants no human audit scope.
 
 This endpoint reads the existing **operational `AuditLog`**, including recorded
 rejected attempts. Its success contract is `records`, `total`, `page`, `pageSize`:
@@ -262,7 +361,7 @@ rejected attempts. Its success contract is `records`, `total`, `page`, `pageSize
 allowlist is hard-coded. `entityId` is optional but requires `entityType`; it must
 be a positive integer up to `2147483647`, matching the operational log's SQL INT.
 Repeated filters, malformed IDs, and unknown entity types return structured
-`400 INVALID_AUDIT_FILTER` after authorization. IDs are interpreted within their
+`400 INVALID_AUDIT_FILTER` after identity verification (catalog membership is checked after authorization). IDs are interpreted within their
 entity type, not as global record keys. Omitting both filters lists the authorized
 operational log. Valid filters with no records return an empty page with total 0.
 Composite temporal identifiers are not accepted by this operational endpoint.
@@ -329,10 +428,9 @@ curl -i --get http://localhost:3000/api/history \
   --data-urlencode 'recordId={"EstimateID":8,"LineNumber":2}'
 ```
 
-Current production behavior is **503 AUTHENTICATION_UNAVAILABLE**, before parsing
-filters or opening a database connection. This route reuses the unchanged closed
-`requireAuditReadAccess` gate and existing error, no-store, pagination, and
-read-only snapshot helpers. It does not accept a browser-supplied role or actor.
+This manager-only resource reuses the verified OIDC identity, resource-specific
+snapshot policy check, error, no-store and pagination helpers. Browser-supplied
+roles and actors cannot grant access.
 
 `entityType` is required and case-sensitive. Supported entities/record keys are:
 
@@ -356,7 +454,7 @@ Composite keys require the complete JSON object with no extra fields. IDs must
 be positive; `LineNumber` accepts the signed SQL INT range because the actual
 schema has no positivity check on that column. Malformed/duplicate parameters,
 unsupported entities, wrong key names/types, excessive input, and incomplete
-composite keys return `400 INVALID_HISTORY_FILTER` **after** access authorization.
+composite keys return `400 INVALID_HISTORY_FILTER` after identity verification.
 Entity names select only fixed, reviewed table/column definitions in
 [history-sources.ts](src/lib/server/history-sources.ts); browser input is never
 interpolated as a SQL identifier. All record-key values and page bounds are bound
@@ -414,8 +512,8 @@ limits: initial snapshots cannot recover pre-observation values, original actors
 or unknown prior validity; there are no mirrored histories for the three workflow
 policy tables; and native account/grant changes are outside the temporal model.
 This endpoint does not fabricate those records or claim a complete security audit.
-It also is not yet usable by an authenticated screen: trusted web identity and an
-approved native history read interface remain unresolved. Current manager grants
+Authenticated reads require the deployment settings and native grants described
+above. Current manager grants
 on `vw_AuditTrail`/`sp_ListAuditTrail` do not grant `shop_service` direct SELECT on
 these history tables. A database owner must review least-privilege access
 separately. No grants, procedures, views, histories, triggers, or production SQL
@@ -437,59 +535,13 @@ bound values. Remote TCP requires certificate verification; socket connections
 use the selected local instance. This is a Node server application, not an Edge
 or static-export application.
 
-Workflow writes now have an OIDC access-token verifier and a reviewed server-side
-subject-to-person mapping. No provider or real user mappings are configured by
-this repository; missing configuration remains closed. A service credential is
-not an authenticated human. Protected read endpoints still need their own verified
-identity and approved resource scope before returning data. Browser actor IDs,
-role headers, and privilege claims cannot establish identity. Native grants,
+Reads and writes use the same verified OIDC subject mapping. Missing configuration
+fails closed. Read authorization is described above; native procedure grants,
 `DatabasePrincipal`, `PrincipalDelegation`, `UserRolePolicy`,
-`RoleProcedurePermission`, and the existing actor/context procedures remain the
-authorization boundaries. Do not call internal resolvers with elevated credentials,
-set actor session variables to impersonate users, or give all users a manager role.
-The `USER()`-filtered technician views cannot scope a shared service connection
-to a human technician.
-
-The scoped `read-access.ts` gates deliberately deny every request; there is no
-environment switch, browser-header shortcut, sample session, or default person.
-Before replacing this gate, integrate a real verified server session, map its
-subject to a database person, and determine authorized read scope from trusted
-database policy. The current queries are **shop-wide** and must never be enabled
-for every authenticated person. Technician-scoped access needs a separate reviewed
-read design; the existing `USER()` views identify native person logins, not people
-behind the shared service pool. `PrincipalDelegation` only bounds named procedure
-calls; it does not authorize direct SELECT on behalf of a person.
-
-An independent blocker is the native read path: the documented service role has
-EXECUTE only. Stage 2 queries read `ServiceAppointment`, `Repair`, and `Part`, but
-no service grants were added. An owner must approve a read interface and its scope,
-then provision least-privilege access separately before deployment. Do not grant
-the service a broad human role or bypass database authorization. Production SQL
-also does not expose workflow-policy tables to application roles, and audit access
-is manager-only. No existing SQL is changed here.
-
-Stage 3 adds independent `requireMetadataReadAccess` and `requireAuditReadAccess`
-gates; both remain closed with no configuration bypass. Metadata reads require
-an approved interface to `WorkflowState`, `WorkflowTransition`,
-`WorkflowTransitionRole`, `IndicatorValue`, `UserAccount`, `UserRolePolicy`,
-`Technician`, `DatabasePrincipal`, `RoleProcedurePermission`, and
-`PrincipalDelegation`. Operational audit reads require `AuditLog` and the
-`audit_entity` catalog lookup. These dependencies describe the implementation,
-not authorization to grant broad SELECT. Native role grants in the current SQL do
-not provide this interface to `shop_service`. The authorized indicator procedure
-alone does not expose workflow policies or scoped action discovery. An owner must
-review a least-privilege read design and authenticate the real person before
-either gate is replaced. Do not grant internal resolver/context routines, read
-system grant tables with elevated credentials, or add manager membership as a
-workaround. Existing actors, delegation, mutation procedures, W1–W4 protections,
-histories, and native grants are unchanged.
-
-`/api/history` shares the existing audit gate and additionally needs an approved
-read interface for the selected business `<Table>History` tables. Its table
-registry is a privacy/source boundary, not an authorization bypass or a request
-to broaden a service role. Returning data through the existing temporal view
-alone would not supply Snapshot/validity information; this direct reader remains
-closed until its native read path has been approved and provisioned separately.
+`RoleProcedurePermission` and the protected actor-context procedures continue to
+authorize writes. The read policy does not replace or weaken any mutation check.
+Do not grant internal resolvers/context routines, impersonate native people, use
+actor session variables, or add manager role membership as a workaround.
 
 ## Task 2 — authenticated workflow actions
 
@@ -647,115 +699,110 @@ The documented service example grants only booking, repair completion, and
 indicator reading, with limited example delegations. It does not grant all nine
 actions. A database owner must independently verify the service registration,
 appropriate native EXECUTEs and exact person/operation delegations, and each
-person's current permissions, for the actions actually intended. This task creates
-no SQL accounts, grants, person records, delegations, migrations, or production
-data. Missing authority produces a denial, never an admin/root/person fallback.
+person's current permissions, for the actions actually intended. Application
+deployment creates no SQL accounts, grants, person records, delegations,
+migrations or production data. Missing authority produces a denial, never an
+admin/root/person fallback.
 
-The existing five read gates are unchanged and still reject requests, even if
-workflow authentication is configured. A verified token alone cannot authorize
-shop-wide appointment/dashboard, metadata, operational audit, or history reads.
-Their reviewed read scopes and native read interfaces remain separate blockers.
-This task does not expose policy tables or enable broad SELECT rights to support
-the action API.
+Read policy is now implemented, but installed service SELECT grants and real
+provider configuration remain deployment prerequisites. No installed database or
+external provider was connected during verification.
 
-Tests use ephemeral signing keys and real JOSE cryptography; only remote key
-transport and SQL execution are mocked. They verify that signatures/claims must
-pass before any SQL connection, role/actor claims have no authority, all nine real
-procedure signatures bind the verified person correctly, invalid bodies and
-cross-site requests are rejected, current database denials survive, connections
-are cleaned up, warnings retain success, and unknown outcomes are never replayed.
-Live provider/MySQL workflow execution is not claimed until the setup above is
-supplied and an explicit live test is authorized against appropriate records.
+## Integration and verification
 
-Task 2 validation under Node 24.22.3: **297 focused tests passed**, TypeScript
-passed, and the production build passed. Production HTTP checks confirmed the
-unconfigured workflow route stays closed even with forged identity claims,
-cross-origin POSTs are denied, GET/PUT/DELETE return `405`, no CORS exposure is
-introduced, and all five existing read gates remain closed. Server authentication
-and database markers were absent from client JavaScript. No live provider/MySQL
-mutations or complete Python database regression suite were run.
+### Reproduce the focused disposable integration suite
 
-## Validation
+Requirements: the recommended Node.js 24 runtime, Python 3, installed MySQL
+client/server binaries, and OpenSSL. Run from `web/`:
 
 ```bash
-npm test             # Focused reads, history, cryptographic authentication and workflow tests
+npm test
+npm run test:integration
 npm run typecheck
 npm run build
-npm run test:db      # Explicit live read-only test; requires configured real service
-npm run start       # Serve the production build locally
 ```
 
-Unit tests exercise configuration validation, administrative-login rejection,
-transport/TLS requirements, pool limits/reuse, real handler response construction,
-query execution, transient recovery, and sanitized failure handling. The opt-in
-live test uses the real driver and configured account; it asserts the selected
-database and original service login, and never creates accounts or test data.
-It fails when setup is missing rather than skipping or inventing credentials.
+`MYSQL_BIN`/`MYSQLD_BIN` can select executable files as in the existing Python
+harness. `VSM_TEST_NODE` can select the Node executable. The integration runner
+does **not** accept a database name, installed socket, production password, or
+reset option. It creates a fresh `/tmp/vsm-tests-*` data directory and a unique
+`vsm_dev_web_*` schema, starts MySQL with networking disabled, and builds the
+unchanged production SQL with the existing contract/assertion gate. It does not
+run Python unittest discovery or make Git commits.
 
-Stage 2 tests cover pagination boundaries, MySQL LIMIT/OFFSET binding, stable
-ordering, count/page snapshots, dashboard response structure and field semantics,
-database-defined status groups, empty results, sanitized errors, transaction
-cleanup, and real-gate rejection of spoofed headers/cookies/actor/role claims.
-Success-path handler tests mock the closed gate **only in the test runner**;
-production has no mock authentication or mock data. No live business reads are
-claimed while identity integration and native service read access are unresolved.
+The existing private-server bootstrap uses root once on that newly initialized
+server, provisions separate fixture admin/developer identities, and immediately
+locks root. Administration is used only for isolated fixture setup/inspection and
+negative tests. Application calls always use the restricted `shop_service`
+identity. Test people receive generated native secrets and the existing native
+roles. The fixture service gets only the nine public workflow EXECUTEs, selected
+test read grants, a Service principal registration, and delegations matching the
+fixture people's current role/procedure policy. It gets no business DML, grant
+options, system-table access, or internal helper EXECUTE.
 
-Stage 3 tests exercise catalog-derived states/labels/flags, bound server subject
-selection, role/procedure/delegation query restrictions, ineligible-person denial,
-empty metadata, audit catalog membership and filters, ID/page boundaries,
-parameter binding, empty pages, actor NULL preservation, privacy projections,
-rejected-payload suppression, native permission/connectivity errors, rollback,
-and real-gate rejection of forged browser claims on all four protected routes.
-As in stage 2, successful identities and SQL results are mocked only in unit tests;
-these checks do not establish that real SQL grants or web authentication exist.
+Database secrets and JWT signing keys remain in process environment or memory;
+no app `.env.local` is generated or printed. The disposable TLS private key is confined to the private
+temporary directory. A local HTTPS JWKS server supplies an ephemeral test signing
+key. TLS certificate verification stays enabled, with a generated test CA trusted
+only by the child test process via `NODE_EXTRA_CA_CERTS`. The test does not disable
+TLS, install a global CA, create a production issuer, or mint production tokens.
+The Node test closes its HTTPS/server/database connections, and the runner stops
+MySQL and removes its temporary data and credentials on exit.
 
-The Node test runner alone aliases `server-only` to an empty module so server code
-can execute outside Next.js; the application build uses the real guard. No full
-Python database regression run is required or performed for this stage.
+### Verification scope and results
 
-The production build uses Next.js's supported Webpack compiler. Turbopack's CSS
-worker required an additional local port that this execution environment denied;
-the Webpack production build passed without database credentials.
+| Layer | Verification | Result |
+| --- | --- | --- |
+| Focused unit tests | Mocked identity or SQL/JWKS transport where documented; real policy and cryptographic tests | **368 passed** |
+| Disposable MySQL integration | Real schema, native grants, all nine stored procedures, production read authorization and projected queries | **42 passed** |
+| Local token verification | Real HTTPS JWKS fetch, trusted test CA, signed JWTs and issuer/audience/time/signature checks | Passed with a local test issuer |
+| Fresh database build | Existing 52 SQL assertions and 281-object schema contract | Passed |
+| TypeScript / production Webpack build | No database or provider credentials required | Passed |
+| External OIDC provider / installed service account | No real settings, subject map or service credentials available | **Not verified** |
 
-Stage 1 validation under Node 24.22.3: **27 focused tests passed**, TypeScript passed,
-and the Webpack production build passed. Production HTTP checks confirmed home
-`200`, unconfigured health `503` with the sanitized JSON/no-store header, and
-unsupported health POST `405`. Server connection markers were absent from client
-JavaScript bundles. The live `test:db` was not run because service credentials and
-the intended instance were not configured; no successful MySQL connection is claimed.
+Integration tests have **no read-authorization substitute** and no SQL-driver,
+stored-procedure or JWT-verifier mock. Route handlers run in process using real
+`Request`/`Response` objects; local HTTPS/JWKS and MySQL connections are real. This
+does not claim external provider login, deployed HTTP/proxy verification, or
+provisioned production grants. Unit tests remain separate from those results.
 
-Stage 2 validation under Node 24.22.3: **92 focused tests passed**, TypeScript passed,
-and the production build passed. Production HTTP checks confirmed both business
-routes reject absent/forged identity claims with sanitized uncached `503`, even
-with invalid pagination; both POSTs returned `405`. Client JavaScript excludes
-server connection/query markers. These checks do not validate live SQL execution:
-the identity integration, native service read grants, and local connection setup
-remain unresolved.
+Read coverage includes all role/resource combinations, ignored signed/browser
+privilege claims, valid/invalid profiles, actual service registration, technician
+assignment/count/page equality with the native view, inactive technicians, role
+changes with a previously issued token, native profile/history SELECT revocation,
+metadata role/procedure/delegation filtering, all 11 mirrored histories,
+Snapshot unknowns, before/after validity, deletion/key reuse, scalar/composite
+filters, ordering ties, LIMIT/OFFSET, exact totals, empty pages, invalid input,
+privacy projections, and database login/permission failures. Authorization and
+data use the same transaction and connection.
 
-Stage 3 validation under Node 24.22.3: **149 focused tests passed**, TypeScript
-passed, and the production build passed. Production HTTP checks verified 10 new
-metadata/audit requests (including forged identity claims and invalid filters)
-return sanitized uncached `503`; unsupported POSTs return `405`. No live database
-reads or SQL regression assertions were run: trusted authentication, approved
-native read interfaces, and local service configuration remain unresolved.
-No production SQL, roles, users, grants, or existing data were modified.
+Workflow coverage retains every permitted action plus independent native EXECUTE,
+delegation, role-entitlement, protected principal, generic-completion and manager
+override denials. It verifies stock effects, mandatory reasons, invalid
+transitions, unchanged versions on rejection, context cleanup and actual actor/
+session/context evidence in audit/history. The nine-procedure API allowlist and
+all production SQL remain unchanged.
 
-Temporal history tests additionally cover the source-column/index contract,
-entity/complete-key validation, composite key searches and renames, SQL pagination
-before payload joins, Snapshot unknowns, update before/after validity, deletion
-closure, key reuse, exact BIGINT strings, privacy redaction, scoped access denial,
-and failure rollback. The real access-gate tests also include `/api/history`;
-successful reads are mocked only in unit tests, and no successful live SQL
-execution is claimed while service setup and authorization remain unresolved.
+## Validation commands and remaining setup
 
-Temporal endpoint validation under Node 24.22.3: **206 focused tests passed**,
-TypeScript passed, and the production build passed. Ten production HTTP requests
-to history/operational audit (including forged identity and invalid input) returned
-sanitized uncached `503`. History POST/PUT/DELETE returned `405`. Server connection
-and temporal-query markers were absent from client JavaScript. No live MySQL
-assertions or Python database regression suite were run, and no production SQL or
-grants were changed. The operational `/api/audit` implementation was preserved.
+```bash
+npm test                 # Focused unit tests; mocked dependencies documented per file
+npm run test:integration  # Fresh isolated MySQL + local HTTPS issuer; production policy
+npm run typecheck
+npm run build
+npm run test:db           # Optional live read-only health test; requires real service config
+npm run start
+```
 
-Framework references: [Next.js App Router setup](https://nextjs.org/docs/app/getting-started/installation),
-[Route Handlers](https://nextjs.org/docs/app/getting-started/route-handlers), and
-[mysql2 pools](https://sidorares.github.io/node-mysql2/docs/examples/connections/create-pool).
+The Node test runner alone aliases `server-only` to an empty module. Next.js uses
+the real boundary for application builds. The build uses the supported Webpack
+compiler. No complete Python database regression suite is run by this task.
+
+Before deployment, configure real issuer/JWKS/API audience and reviewed subject
+mappings, confirm the intended database/socket or TLS connection, and have the
+database owner verify/provision the restricted service registration, referenced
+SELECT columns, public EXECUTEs and exact per-person procedure delegations. Review
+the policy matrix and data projections for that deployment. Missing configuration
+or grants remain errors or denials, without an administrative fallback. No
+production data, schema, native grants or accounts were changed. No GUI is built;
+changes are left uncommitted for review.

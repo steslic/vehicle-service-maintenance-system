@@ -1,24 +1,18 @@
 import "server-only";
-import { ApiError } from "./api-errors";
+import { authenticateWorkflowActor } from "./workflow-auth";
+import type { ReadAccess } from "./read-policy";
 
-/**
- * Deliberately closed until a real server-side identity integration AND an
- * authorized read scope are available. A shared service login is not a person.
- * Replace this gate only with verified authentication and database-backed access
- * decisions; do not add browser claims, default actors, or an environment bypass.
- */
-export async function requireBusinessReadAccess(): Promise<void> {
-  throw new ApiError(503, "AUTHENTICATION_UNAVAILABLE", "Service temporarily unavailable.");
+/** Identity context only; readers enforce policy in their own data snapshot. */
+export async function requireBusinessReadAccess<R extends "appointments" | "dashboard">(request: Request, resource: R): Promise<ReadAccess<R>> {
+  return { ...await authenticateWorkflowActor(request), resource };
 }
 
-export type MetadataReadAccess = Readonly<{ userId: number }>;
+export type MetadataReadAccess = ReadAccess<"metadata">;
 
-/** Must eventually supply a person mapped from a verified server-side subject. */
-export async function requireMetadataReadAccess(): Promise<MetadataReadAccess> {
-  throw new ApiError(503, "AUTHENTICATION_UNAVAILABLE", "Service temporarily unavailable.");
+export async function requireMetadataReadAccess(request: Request): Promise<MetadataReadAccess> {
+  return { ...await authenticateWorkflowActor(request), resource: "metadata" };
 }
 
-/** Separate from general reads: existing native audit access is manager-only. */
-export async function requireAuditReadAccess(): Promise<void> {
-  throw new ApiError(503, "AUTHENTICATION_UNAVAILABLE", "Service temporarily unavailable.");
+export async function requireAuditReadAccess<R extends "audit" | "history">(request: Request, resource: R): Promise<ReadAccess<R>> {
+  return { ...await authenticateWorkflowActor(request), resource };
 }

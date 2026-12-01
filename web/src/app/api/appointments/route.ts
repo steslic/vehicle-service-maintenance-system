@@ -8,9 +8,9 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    await requireBusinessReadAccess();
+    const access = await requireBusinessReadAccess(request, "appointments");
     const pagination = parsePagination(new URL(request.url).searchParams);
-    return jsonResponse(await listAppointments(pagination));
+    return jsonResponse(await listAppointments(pagination, access));
   } catch (error) {
     return errorResponse(error);
   }

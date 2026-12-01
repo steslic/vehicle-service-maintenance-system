@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Successful access exists only in this test. Real closed gates are covered by
-// read-access.test.ts and production HTTP checks, with no identity fallback.
+// Identity verification and SQL responses are mocked; production policy runs normally.
 const access = vi.hoisted(() => ({ metadata: vi.fn(), audit: vi.fn() }));
 vi.mock("../src/lib/server/read-access", () => ({
   requireMetadataReadAccess: access.metadata,
@@ -19,10 +18,12 @@ import { GET as audit } from "../src/app/api/audit/route";
 import { parseAuditFilters } from "../src/lib/server/audit-filters";
 
 beforeEach(() => {
-  access.metadata.mockResolvedValue({ userId: 7 });
-  access.audit.mockResolvedValue(undefined);
+  access.metadata.mockResolvedValue({ userId: 7, resource: "metadata" });
+  access.audit.mockImplementation((_request, resource) => Promise.resolve({ userId: 7, resource }));
   database.getConnection.mockResolvedValue(database);
-  database.query.mockResolvedValue([[], []]);
+  database.query.mockImplementation((options, values) => Promise.resolve([
+    options.sql.includes("FROM UserAccount") ? [{ userId: values[0], roleType: "Manager", technicianId: null }] : [], [],
+  ]));
   database.beginTransaction.mockResolvedValue(undefined);
   database.commit.mockResolvedValue(undefined);
   database.rollback.mockResolvedValue(undefined);
@@ -34,7 +35,6 @@ const auditRequest = (query = "") => new Request(`http://localhost/api/audit${qu
 describe("workflow metadata read foundation", () => {
   it("returns database-defined states, eligible transitions and indicator labels without role matrices", async () => {
     database.execute
-      .mockResolvedValueOnce([[{ UserID: 7 }], []])
       .mockResolvedValueOnce([[
         { entityType: "Repair", status: "Catalog custom state", indicatorName: "repair_status", description: "Updated catalog label",
           displayOrder: 8, isInitial: 0, isTerminal: 1, locksFinancialContent: 1, RoleType: "not-for-clients" },
@@ -46,7 +46,7 @@ describe("workflow metadata read foundation", () => {
       .mockResolvedValueOnce([[
         { indicatorName: "repair_status", valueCode: "Catalog custom state", description: "Updated catalog label", displayOrder: 8 },
       ], []]);
-    const response = await metadata();
+    const response = await metadata(new Request("http://localhost/api/metadata"));
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.json()).toEqual({
@@ -57,13 +57,13 @@ describe("workflow metadata read foundation", () => {
       indicatorValues: [{ indicatorName: "repair_status", valueCode: "Catalog custom state", description: "Updated catalog label", displayOrder: 8 }],
     });
     expect(access.metadata).toHaveBeenCalledBefore(database.getConnection);
-    expect(database.execute).toHaveBeenCalledTimes(4);
-    const [personQuery, personValues] = database.execute.mock.calls[0];
+    expect(database.execute).toHaveBeenCalledTimes(3);
+    const [personQuery, personValues] = database.query.mock.calls[1];
     expect(personValues).toEqual([7]);
     expect(personQuery.sql).toContain("principal.SessionAccount = USER()");
     expect(personQuery.sql).toContain("UserRolePolicy");
     expect(personQuery.sql).toContain("technician.ActiveStatus = 1");
-    const [transitionQuery, transitionValues] = database.execute.mock.calls[2];
+    const [transitionQuery, transitionValues] = database.execute.mock.calls[1];
     expect(transitionValues).toEqual([7]);
     expect(transitionQuery.sql).toContain("JOIN WorkflowTransitionRole");
     expect(transitionQuery.sql).toContain("JOIN UserAccount u ON u.RoleType = r.RoleType AND u.UserID = ?");
@@ -73,32 +73,31 @@ describe("workflow metadata read foundation", () => {
     expect(transitionQuery.sql).toContain("delegation.SessionAccount = USER()");
     expect(transitionQuery.sql).toContain("delegation.ProcedureName = t.ProcedureName");
     expect(transitionQuery.sql).not.toMatch(/Manager|Technician'|Service Advisor|IN \(/);
-    expect(database.execute.mock.calls[3][0].sql).toContain("WHERE EXISTS (SELECT 1 FROM WorkflowState");
+    expect(database.execute.mock.calls[2][0].sql).toContain("WHERE EXISTS (SELECT 1 FROM WorkflowState");
     expect(database.commit).toHaveBeenCalledOnce();
     expect(database.release).toHaveBeenCalledOnce();
   });
 
   it("uses a newly mapped server subject and has no transition fallback when policy yields none", async () => {
-    access.metadata.mockResolvedValueOnce({ userId: 12 });
-    database.execute.mockResolvedValueOnce([[{ UserID: 12 }], []])
-      .mockResolvedValueOnce([[], []]).mockResolvedValueOnce([[], []]).mockResolvedValueOnce([[], []]);
-    expect(await (await metadata()).json()).toEqual({ states: [], transitions: [], indicatorValues: [] });
-    expect(database.execute.mock.calls[0][1]).toEqual([12]);
-    expect(database.execute.mock.calls[2][1]).toEqual([12]);
+    access.metadata.mockResolvedValueOnce({ userId: 12, resource: "metadata" });
+    database.execute.mockResolvedValueOnce([[], []]).mockResolvedValueOnce([[], []]).mockResolvedValueOnce([[], []]);
+    expect(await (await metadata(new Request("http://localhost/api/metadata"))).json()).toEqual({ states: [], transitions: [], indicatorValues: [] });
+    expect(database.query.mock.calls[1][1]).toEqual([12]);
+    expect(database.execute.mock.calls[1][1]).toEqual([12]);
   });
 
   it("denies missing/ineligible person or unregistered service without returning metadata", async () => {
-    database.execute.mockResolvedValueOnce([[], []]);
-    const response = await metadata();
+    database.query.mockResolvedValue([[], []]);
+    const response = await metadata(new Request("http://localhost/api/metadata"));
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: { code: "FORBIDDEN", message: "Access denied." } });
-    expect(database.execute).toHaveBeenCalledOnce();
+    expect(database.execute).not.toHaveBeenCalled();
     expect(database.rollback).toHaveBeenCalledOnce();
   });
 
   it.each([0, -1, 1.5, 2147483648, Number.NaN])("rejects invalid mapped subject %s before database access", async (userId) => {
-    access.metadata.mockResolvedValueOnce({ userId });
-    expect((await metadata()).status).toBe(403);
+    access.metadata.mockResolvedValueOnce({ userId, resource: "metadata" });
+    expect((await metadata(new Request("http://localhost/api/metadata"))).status).toBe(403);
     expect(database.getConnection).not.toHaveBeenCalled();
   });
 });
@@ -223,7 +222,7 @@ describe("audit history read foundation", () => {
 });
 
 describe.each([
-  ["metadata", metadata, access.metadata],
+  ["metadata", () => metadata(new Request("http://localhost/api/metadata")), access.metadata],
   ["audit", () => audit(auditRequest()), access.audit],
 ] as const)("%s security and failure responses", (_name, get, guard) => {
   it("returns 403 when its scoped gate rejects a verified but unauthorized person", async () => {

@@ -3,7 +3,9 @@ import type { RowDataPacket } from "mysql2/promise";
 import { ApiError } from "./api-errors";
 import type { AuditFilters } from "./audit-filters";
 import type { Pagination } from "./pagination";
-import { readSnapshot, safeCount } from "./read-snapshot";
+import { safeCount } from "./read-snapshot";
+import { authorizedReadSnapshot } from "./read-authorization";
+import type { ReadAccess } from "./read-policy";
 
 // Reviewed structured fields emitted by existing operational audit triggers.
 // Free text, financial amounts, personal data, and request/error payloads stay out.
@@ -40,8 +42,8 @@ function changeDetails(value: unknown): Record<string, string | number> | null {
 }
 
 /** Operational log, including rejections; not the separate temporal version trail. */
-export async function listAuditHistory(filters: AuditFilters, { page, pageSize, offset }: Pagination) {
-  return readSnapshot(async (connection) => {
+export async function listAuditHistory(filters: AuditFilters, { page, pageSize, offset }: Pagination, access: ReadAccess<"audit">) {
+  return authorizedReadSnapshot("audit", access, async (connection) => {
     if (filters.entityType !== undefined) {
       const [entities] = await connection.execute<RowDataPacket[]>(
         {

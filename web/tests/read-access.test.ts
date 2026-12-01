@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const openPool = vi.hoisted(() => vi.fn(() => { throw new Error("Database must not be opened"); }));
 vi.mock("../src/lib/server/db", () => ({ getDatabasePool: openPool }));
@@ -9,7 +9,8 @@ import { GET as metadata } from "../src/app/api/metadata/route";
 import { GET as audit } from "../src/app/api/audit/route";
 import { GET as history } from "../src/app/api/history/route";
 
-afterEach(() => vi.clearAllMocks());
+beforeEach(() => vi.stubEnv("WORKFLOW_AUTH_ISSUER", ""));
+afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 const routes: { path: string; get: (request: Request) => Promise<Response> }[] = [
   { path: "appointments", get: appointments },
@@ -35,7 +36,7 @@ describe.each(routes)("real /api/$path access boundary", ({ path, get }) => {
     expect(openPool).not.toHaveBeenCalled();
   });
 
-  it("checks access before parsing even invalid input", async () => {
+  it("verifies identity before parsing even invalid input", async () => {
     const response = await get(new Request(`http://localhost/api/${path}?page=0&pageSize=999`));
     expect(response.status).toBe(503);
     expect(openPool).not.toHaveBeenCalled();

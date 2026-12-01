@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// This test alone simulates a future successful security gate. Production uses
-// the real closed gate, exercised separately in read-access.test.ts.
+// Identity verification is mocked here; production read policy and SQL scope run normally.
 const access = vi.hoisted(() => vi.fn());
 vi.mock("../src/lib/server/read-access", () => ({ requireBusinessReadAccess: access }));
 const database = vi.hoisted(() => ({
@@ -14,9 +13,11 @@ import { GET as appointments } from "../src/app/api/appointments/route";
 import { GET as dashboard } from "../src/app/api/dashboard/route";
 
 beforeEach(() => {
-  access.mockResolvedValue(undefined);
+  access.mockImplementation((_request, resource) => Promise.resolve({ userId: 7, resource }));
   database.getConnection.mockResolvedValue(database);
-  database.query.mockResolvedValue([[], []]);
+  database.query.mockImplementation((options, values) => Promise.resolve([
+    options.sql.includes("FROM UserAccount") ? [{ userId: values[0], roleType: "Manager", technicianId: null }] : [], [],
+  ]));
   database.beginTransaction.mockResolvedValue(undefined);
   database.commit.mockResolvedValue(undefined);
   database.rollback.mockResolvedValue(undefined);
@@ -26,6 +27,20 @@ afterEach(() => vi.resetAllMocks());
 const request = (query = "") => new Request(`http://localhost/api/appointments${query}`);
 
 describe("appointments handler and query foundation", () => {
+  it("binds the authorized technician to BOTH count and page in the same snapshot", async () => {
+    database.query.mockResolvedValueOnce([[], []]).mockResolvedValueOnce([[{ userId: 7, roleType: "Technician", technicianId: 8 }], []]);
+    database.execute.mockResolvedValueOnce([[{ total: 4 }], []]).mockResolvedValueOnce([[], []]);
+    const response = await appointments(request("?page=2&pageSize=2&technicianId=99"));
+    expect(response.status).toBe(200);
+    expect(database.execute.mock.calls[0][0].sql).toContain("WHERE TechnicianID = ?");
+    expect(database.execute.mock.calls[0][1]).toEqual([8]);
+    expect(database.execute.mock.calls[1][0].sql).toContain("WHERE TechnicianID = ?");
+    expect(database.execute.mock.calls[1][1]).toEqual([8, 2, 2]);
+    expect(database.getConnection).toHaveBeenCalledOnce();
+    expect(database.beginTransaction).toHaveBeenCalledOnce();
+    expect(database.commit).toHaveBeenCalledOnce();
+  });
+
   it("counts on the server and fetches only the requested page with a stable tie-breaker", async () => {
     const record = {
       appointmentId: 9, vehicleId: 1, technicianId: 2,
@@ -81,7 +96,7 @@ describe("dashboard handler and query foundation", () => {
 
   it("returns date-bounded activity, database-defined status groups, and low-stock count", async () => {
     results();
-    const response = await dashboard();
+    const response = await dashboard(new Request("http://localhost/api/dashboard"));
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.json()).toEqual({
@@ -110,7 +125,7 @@ describe("dashboard handler and query foundation", () => {
       .mockResolvedValueOnce([[{ date: "2026-11-30" }], []])
       .mockResolvedValueOnce([[{ appointmentsScheduled: "0", repairsDated: "0", repairsCompleted: "0", lowInventoryParts: "0" }], []])
       .mockResolvedValueOnce([[], []]).mockResolvedValueOnce([[], []]);
-    const body = await (await dashboard()).json();
+    const body = await (await dashboard(new Request("http://localhost/api/dashboard"))).json();
     expect(body.daily).toEqual({ appointmentsScheduled: 0, appointmentsByStatus: [], repairsDated: 0, repairsCompleted: 0 });
     expect(body.repairsByStatus).toEqual([]);
     expect(body.lowInventoryParts).toBe(0);
@@ -119,7 +134,7 @@ describe("dashboard handler and query foundation", () => {
 
 describe.each([
   ["appointments", () => appointments(request())],
-  ["dashboard", dashboard],
+  ["dashboard", () => dashboard(new Request("http://localhost/api/dashboard"))],
 ] as const)("%s failure responses", (_name, get) => {
   it.each([
     ["ER_TABLEACCESS_DENIED_ERROR", 403, "FORBIDDEN"],

@@ -16,7 +16,9 @@ export function jsonResponse(body: unknown, status = 200): Response {
 
 export function errorResponse(error: unknown): Response {
   if (error instanceof ApiError) {
-    return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+    const response = jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+    if (error.status === 401) response.headers.set("WWW-Authenticate", "Bearer");
+    return response;
   }
   // Native read authorization is an independent gate. Do not disclose object,
   // account, grant, or driver details in this response or application logs.

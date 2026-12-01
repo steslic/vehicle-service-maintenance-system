@@ -1,7 +1,9 @@
 import "server-only";
 import type { RowDataPacket } from "mysql2/promise";
 import type { Pagination } from "./pagination";
-import { readSnapshot, safeCount } from "./read-snapshot";
+import { safeCount } from "./read-snapshot";
+import { authorizedReadSnapshot } from "./read-authorization";
+import type { ReadAccess } from "./read-policy";
 
 export type Appointment = {
   appointmentId: number;
@@ -12,24 +14,25 @@ export type Appointment = {
   estimatedDuration: number;
 };
 
-/** Shop-wide read foundation; the route must authorize this scope before entry. */
-export async function listAppointments({ page, pageSize, offset }: Pagination) {
-  return readSnapshot(async (connection) => {
+export async function listAppointments({ page, pageSize, offset }: Pagination, access: ReadAccess<"appointments">) {
+  return authorizedReadSnapshot("appointments", access, async (connection, scope) => {
+    const where = scope.scope === "assigned" ? " WHERE TechnicianID = ?" : "";
+    const values = scope.scope === "assigned" ? [scope.technicianId!] : [];
     const [counts] = await connection.execute<(RowDataPacket & { total: number | string })[]>({
-      sql: "SELECT COUNT(*) AS total FROM ServiceAppointment",
+      sql: `SELECT COUNT(*) AS total FROM ServiceAppointment${where}`,
       timeout: 5000,
-    });
+    }, values);
     const [records] = await connection.execute<(RowDataPacket & Appointment)[]>(
       {
         sql: `SELECT AppointmentID AS appointmentId, VehicleID AS vehicleId,
                      TechnicianID AS technicianId, AppointmentDateTime AS appointmentDateTime,
                      Status AS status, EstimatedDuration AS estimatedDuration
-              FROM ServiceAppointment
+              FROM ServiceAppointment${where}
               ORDER BY AppointmentDateTime ASC, AppointmentID ASC
               LIMIT ? OFFSET ?`,
         timeout: 5000,
       },
-      [pageSize, offset],
+      [...values, pageSize, offset],
     );
     return { records, total: safeCount(counts[0].total), page, pageSize };
   });

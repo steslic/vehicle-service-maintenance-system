@@ -15,10 +15,12 @@ import { parseHistoryFilters } from "../src/lib/server/history-filters";
 import { historySources } from "../src/lib/server/history-sources";
 
 beforeEach(() => {
-  // Success is permitted only by a unit-test mock, never a production flag/session.
-  access.mockResolvedValue(undefined);
+  // Mocked identity and SQL responses; production policy and query projections run normally.
+  access.mockImplementation((_request, resource) => Promise.resolve({ userId: 7, resource }));
   database.getConnection.mockResolvedValue(database);
-  database.query.mockResolvedValue([[], []]);
+  database.query.mockImplementation((options, values) => Promise.resolve([
+    options.sql.includes("FROM UserAccount") ? [{ userId: values[0], roleType: "Manager", technicianId: null }] : [], [],
+  ]));
   database.beginTransaction.mockResolvedValue(undefined);
   database.commit.mockResolvedValue(undefined);
   database.rollback.mockResolvedValue(undefined);

@@ -1,8 +1,7 @@
 import "server-only";
 import type { RowDataPacket } from "mysql2/promise";
-import { ApiError } from "./api-errors";
 import type { MetadataReadAccess } from "./read-access";
-import { readSnapshot } from "./read-snapshot";
+import { authorizedReadSnapshot } from "./read-authorization";
 
 type State = RowDataPacket & {
   entityType: string; status: string; indicatorName: string; description: string;
@@ -18,28 +17,7 @@ type Indicator = RowDataPacket & {
 
 /** Advisory policy discovery, never proof that a mutation is currently allowed. */
 export async function getWorkflowMetadata(access: MetadataReadAccess) {
-  if (!Number.isSafeInteger(access.userId) || access.userId < 1 || access.userId > 2147483647) {
-    throw new ApiError(403, "FORBIDDEN", "Access denied.");
-  }
-  return readSnapshot(async (connection) => {
-    // No role comes from the caller. Check the mapped person/profile and the
-    // original service session; do not invoke internal actor-context procedures.
-    const [people] = await connection.execute<RowDataPacket[]>(
-      {
-        sql: `SELECT u.UserID FROM UserAccount u
-              JOIN UserRolePolicy p ON p.RoleType = u.RoleType
-              LEFT JOIN Technician technician ON technician.TechnicianID = u.TechnicianID
-              JOIN DatabasePrincipal principal ON principal.SessionAccount = USER()
-                   AND principal.PrincipalType = 'Service'
-              WHERE u.UserID = ?
-                AND ((p.RequiresTechnician = 0 AND u.TechnicianID IS NULL)
-                  OR (p.RequiresTechnician = 1 AND technician.ActiveStatus = 1))`,
-        timeout: 5000,
-      },
-      [access.userId],
-    );
-    if (people.length !== 1) throw new ApiError(403, "FORBIDDEN", "Access denied.");
-
+  return authorizedReadSnapshot("metadata", access, async (connection) => {
     const [states] = await connection.execute<State[]>({
       sql: `SELECT s.EntityType AS entityType, s.Status AS status, s.StatusIndicator AS indicatorName,
                    i.Description AS description, i.DisplayOrder AS displayOrder,

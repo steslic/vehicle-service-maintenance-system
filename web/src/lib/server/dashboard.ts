@@ -1,6 +1,8 @@
 import "server-only";
 import type { RowDataPacket } from "mysql2/promise";
-import { readSnapshot, safeCount } from "./read-snapshot";
+import { safeCount } from "./read-snapshot";
+import { authorizedReadSnapshot } from "./read-authorization";
+import type { ReadAccess } from "./read-policy";
 
 type StatusCount = RowDataPacket & { status: string; count: number | string };
 type Summary = RowDataPacket & {
@@ -11,8 +13,8 @@ type Summary = RowDataPacket & {
 };
 
 /** Shop-wide metrics only; no hard-coded workflow states or role permissions. */
-export async function getDashboard() {
-  return readSnapshot(async (connection) => {
+export async function getDashboard(access: ReadAccess<"dashboard">) {
+  return authorizedReadSnapshot("dashboard", access, async (connection) => {
     // Capture one UTC day so crossing midnight cannot split the metric queries.
     const [dates] = await connection.execute<(RowDataPacket & { date: string })[]>({
       sql: "SELECT DATE_FORMAT(UTC_DATE(), '%Y-%m-%d') AS date",

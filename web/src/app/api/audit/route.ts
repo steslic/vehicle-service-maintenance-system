@@ -9,9 +9,9 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    await requireAuditReadAccess();
+    const access = await requireAuditReadAccess(request, "audit");
     const params = new URL(request.url).searchParams;
-    return jsonResponse(await listAuditHistory(parseAuditFilters(params), parsePagination(params)));
+    return jsonResponse(await listAuditHistory(parseAuditFilters(params), parsePagination(params), access));
   } catch (error) {
     return errorResponse(error);
   }
