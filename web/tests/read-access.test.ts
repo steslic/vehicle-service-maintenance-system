@@ -5,12 +5,18 @@ vi.mock("../src/lib/server/db", () => ({ getDatabasePool: openPool }));
 // Real production access gate; no successful identity is fabricated in this file.
 import { GET as appointments } from "../src/app/api/appointments/route";
 import { GET as dashboard } from "../src/app/api/dashboard/route";
+import { GET as metadata } from "../src/app/api/metadata/route";
+import { GET as audit } from "../src/app/api/audit/route";
+import { GET as history } from "../src/app/api/history/route";
 
 afterEach(() => vi.clearAllMocks());
 
 const routes: { path: string; get: (request: Request) => Promise<Response> }[] = [
   { path: "appointments", get: appointments },
   { path: "dashboard", get: dashboard },
+  { path: "metadata", get: metadata },
+  { path: "audit", get: audit },
+  { path: "history", get: history },
 ];
 const claims: Record<string, string>[] = [
   {},

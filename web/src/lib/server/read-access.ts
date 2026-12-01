@@ -10,3 +10,15 @@ import { ApiError } from "./api-errors";
 export async function requireBusinessReadAccess(): Promise<void> {
   throw new ApiError(503, "AUTHENTICATION_UNAVAILABLE", "Service temporarily unavailable.");
 }
+
+export type MetadataReadAccess = Readonly<{ userId: number }>;
+
+/** Must eventually supply a person mapped from a verified server-side subject. */
+export async function requireMetadataReadAccess(): Promise<MetadataReadAccess> {
+  throw new ApiError(503, "AUTHENTICATION_UNAVAILABLE", "Service temporarily unavailable.");
+}
+
+/** Separate from general reads: existing native audit access is manager-only. */
+export async function requireAuditReadAccess(): Promise<void> {
+  throw new ApiError(503, "AUTHENTICATION_UNAVAILABLE", "Service temporarily unavailable.");
+}

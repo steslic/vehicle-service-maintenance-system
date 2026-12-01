@@ -1,10 +1,10 @@
-# Application service — review stage 2
+# Application service — review stage 3
 
 Next.js App Router, TypeScript, Tailwind CSS, and `mysql2/promise`. Includes the
-connection/health foundation and appointments/dashboard read foundations.
-**Both business routes remain disabled** until trusted server-side identity and
-authorized database reads are available. No workflow controls, audit history,
-mutations, or dashboard GUI are exposed yet.
+connection/health, appointments/dashboard, workflow metadata, operational audit,
+and temporal version-history read foundations. **All five protected routes remain
+disabled** until trusted server-side identity and authorized database reads are available. No workflow
+mutations or dashboard GUI are implemented.
 
 ## Local setup
 
@@ -178,11 +178,241 @@ with no workflow-state or role-permission lists embedded in the API. Empty data
 produces zero counts and empty status arrays. All metrics share one snapshot;
 no individual repairs, parts, customer details, or financial amounts are returned.
 
-Both business routes disable caching and use the Node runtime. Failed reads roll
+All protected routes disable caching and use the Node runtime. Failed reads roll
 back; a connection whose setup or rollback fails is destroyed rather than returned
 to the pool. Native table/column/procedure access denials return sanitized
 `403 FORBIDDEN`; connection/login/query failures return sanitized
 `503 DATABASE_UNAVAILABLE`. Driver errors are neither serialized nor logged.
+
+### `GET /api/metadata`
+
+```bash
+curl -i http://localhost:3000/api/metadata
+```
+
+Current production behavior is **503 AUTHENTICATION_UNAVAILABLE**, before any
+database read. The separate metadata gate must eventually return a person ID
+mapped from a verified server-side subject. Query parameters, cookies, role
+headers, and actor assertions never establish that person. There are no supported
+metadata query parameters, and none are used to select a role or user.
+
+The implemented, test-verified success contract is:
+
+| Field | Meaning |
+| --- | --- |
+| `states` | Workflow states with `entityType`, `status`, `indicatorName`, catalog `description`/`displayOrder`, and boolean `isInitial`, `isTerminal`, `locksFinancialContent`. Ordered by entity, catalog display order, then status. |
+| `transitions` | Eligible policy edges with `entityType`, `fromStatus`, `toStatus`, `procedureName`, catalog `description`, and boolean `requiresReason`. Ordered by entity, source, destination, procedure. |
+| `indicatorValues` | `indicatorName`, `valueCode`, `description`, and `displayOrder` from the status domains referenced by `WorkflowState.StatusIndicator`. Ordered by indicator, display order, then code. |
+
+States and status-domain values are descriptive catalogs; transitions are filtered
+to the mapped person's database role. A profile check uses `UserRolePolicy` and
+active technician requirements, and verifies the original SQL session is a
+registered service. Transition discovery intersects `WorkflowTransitionRole`,
+`UserAccount`, `RoleProcedurePermission`, and the exact service/person/procedure
+`PrincipalDelegation`. An ineligible person or unregistered service gets `403`;
+an eligible person with no matching transitions gets an empty transition array.
+The frontend receives neither the full role matrix nor other users' identity data.
+All reads share one read-only snapshot, and no catalog or identity is cached.
+
+No workflow states, transition edges, or role permissions are hard-coded in the
+API. The metadata query derives relevant indicator domains from the database
+rather than dumping `user_role`, `principal_type`, or all procedure codes. This
+endpoint currently supplies workflow **status** catalogs, not every reference
+domain such as repair types. A frontend can match a record's current state to the
+returned source states, render catalog labels, and request a reason where required.
+Mutation endpoints are outside this task. Discovery is advisory: native EXECUTE,
+record ownership/current state, protected procedure context, independent W1–W4
+rules, and business prerequisites must still be checked by the operation. Metadata
+does not prove that a particular action will succeed or authorize a write.
+
+### `GET /api/audit`
+
+```bash
+curl -i 'http://localhost:3000/api/audit?entityType=Repair&entityId=11&page=1&pageSize=25'
+curl -i 'http://localhost:3000/api/audit?entityType=Part&page=2&pageSize=25'
+```
+
+Current production behavior is **503 AUTHENTICATION_UNAVAILABLE**, before filters
+or pagination are evaluated and before any database read. Audit has its own closed
+access gate: enabling general business reads must not enable audit reads. The
+existing native audit grants are manager-only. The future gate must establish
+that the verified person has authorized audit scope without trusting browser roles
+or treating the shared service login as a manager.
+
+This endpoint reads the existing **operational `AuditLog`**, including recorded
+rejected attempts. Its success contract is `records`, `total`, `page`, `pageSize`:
+
+| Record field | Meaning |
+| --- | --- |
+| `auditId` | Existing `AuditLogID`. |
+| `actor` | `{ "userId": <verified stored UserID> }`, or NULL when attribution is unknown/unverified. No actor is inferred from request payloads or sessions. |
+| `action`, `timestamp` | Stored operation and database UTC DATETIME string. |
+| `entityType`, `entityId` | Stored `AffectedEntity` and `AffectedRecordID`; record ID can be NULL when unknown. |
+| `previousValue`, `newValue` | Limited change projection, or NULL for absent payloads/rejected attempts. |
+
+`entityType` is optional; when supplied it must be a nonblank value of at most
+100 characters and exist in `IndicatorValue`'s `audit_entity` domain. No entity
+allowlist is hard-coded. `entityId` is optional but requires `entityType`; it must
+be a positive integer up to `2147483647`, matching the operational log's SQL INT.
+Repeated filters, malformed IDs, and unknown entity types return structured
+`400 INVALID_AUDIT_FILTER` after authorization. IDs are interpreted within their
+entity type, not as global record keys. Omitting both filters lists the authorized
+operational log. Valid filters with no records return an empty page with total 0.
+Composite temporal identifiers are not accepted by this operational endpoint.
+
+Pagination uses the shared defaults (`page=1`, `pageSize=25`), maximum page size
+100, positive safe integers, overflow checks, and structured validation errors.
+Filters are bound parameters in both the MySQL count and page queries. Data rows
+use `LIMIT ? OFFSET ?`, ordered by `Timestamp DESC, AuditLogID DESC` with a unique
+tie breaker. Count and page share one read-only repeatable-read snapshot; no full
+log is loaded before pagination. Independent requests can observe new records and
+shifted offsets. The existing entity/record/time index is preserved; unfiltered
+counts and deep offsets can still be costly. No new indexes or SQL changes are made.
+
+Change fields are restricted to the existing structured audit keys `Status`,
+`AppointmentDateTime`, `EstimatedDuration`, `CompletionDateTime`, `QuantityOnHand`,
+`QuantityUsed`, and `CompletionMode`. SQL projects only these keys, then the server
+enforces the same response field boundary. Unavailable/NULL keys are omitted;
+an existing payload with no permitted fields becomes `{}`. This is a partial
+projection and does not distinguish missing fields from fields cleared to NULL.
+All details for action `Rejected` are suppressed because request values may be
+unvalidated. No customer contacts, names, login/session identifiers, free-text
+descriptions/reasons, financial values, diagnostic messages, request bodies, or
+arbitrary JSON properties are returned. Raw evidence remains in the database.
+
+The separate [temporal audit reader](../docs/temporal-audit.md#denormalized-read-interface-and-pagination)
+(`sp_ListAuditTrail`) returns successful row-version changes with composite JSON
+keys and cursor pagination. It is intentionally not merged with operational log
+entries, initial observations, or rejected attempts. This endpoint does not provide
+complete temporal history, point-in-time reconstruction, or a full security audit.
+
+### Audit Trail requirements review
+
+Against the professor's requirements supplied for this task, `/api/audit` alone
+is insufficient: it reports operational/security events rather than the mirrored
+record versions required for the Audit Trail screen. It remains available for
+that operational purpose. The new `/api/history` is the separate data foundation
+for the temporal Audit Trail screen; no GUI is built by this change.
+
+| Requirement | Existing database evidence and endpoint behavior |
+| --- | --- |
+| Mirrored core business records | The SQL has 17 `<Table>History` tables preserving original source columns. `/api/history` reads 11 core business histories, not `AuditLog`. |
+| Preserved record versions | `HistoryID`, `HistoryVersion`, `HistoryOrigin`, and start/end event links identify observed or changed versions. The endpoint returns versions, including initial snapshots and subsequently deleted records. |
+| Validity periods | Each history has nullable `HistoryValidFrom`, nullable `HistoryValidTo`, and required `HistoryRecordedAt`. All are preserved without inventing unknown initial validity. |
+| Actor/timestamp | Version opening and closing person IDs and timestamps are returned when stored. Unknown/system person attribution stays NULL. Private SQL login/session details are withheld. |
+| Previous/new values | Prior and current history rows provide limited before/after values, linked through actual event IDs. NULL-valued fields remain NULL, so an explicit cleared value is distinguishable from an omitted private field. |
+| Search and server pagination | Required entity type, optional complete record key, SQL count and bounded page in one read-only snapshot. |
+
+The inspected `vw_AuditTrail` already denormalizes successful temporal events into
+before/after payloads, and `sp_ListAuditTrail` paginates those events. They do not
+expose version-validity columns or initial observation rows. Selecting the mirror
+tables directly lets this endpoint return both without creating a new view, table,
+procedure, or migration. The event view's raw payloads also contain personal data,
+so it must not simply be serialized into a web response.
+
+### `GET /api/history`
+
+```bash
+curl -i 'http://localhost:3000/api/history?entityType=Repair&recordId=11&page=1&pageSize=25'
+# Browse an entity's recorded versions without restricting the record key:
+curl -i 'http://localhost:3000/api/history?entityType=Part&page=1&pageSize=25'
+# A composite key requires all components, not just its parent estimate ID:
+curl -i --get http://localhost:3000/api/history \
+  --data-urlencode 'entityType=EstimateLineItem' \
+  --data-urlencode 'recordId={"EstimateID":8,"LineNumber":2}'
+```
+
+Current production behavior is **503 AUTHENTICATION_UNAVAILABLE**, before parsing
+filters or opening a database connection. This route reuses the unchanged closed
+`requireAuditReadAccess` gate and existing error, no-store, pagination, and
+read-only snapshot helpers. It does not accept a browser-supplied role or actor.
+
+`entityType` is required and case-sensitive. Supported entities/record keys are:
+
+| Entity | Record key |
+| --- | --- |
+| `Customer` | `CustomerID` |
+| `Vehicle` | `VehicleID` |
+| `Technician` | `TechnicianID` |
+| `Part` | `PartID` |
+| `ServiceAppointment` | `AppointmentID` |
+| `Repair` | `RepairID` |
+| `RepairEstimate` | `EstimateID` |
+| `EstimateLineItem` | `{EstimateID, LineNumber}` |
+| `Invoice` | `InvoiceID` |
+| `InvoiceLineItem` | `InvoiceLineItemID` |
+| `PartsUsage` | `PartsUsageID` |
+
+`recordId` is optional. Single-column keys accept a positive SQL INT up to
+`2147483647` or a JSON object containing exactly that key and a numeric value.
+Composite keys require the complete JSON object with no extra fields. IDs must
+be positive; `LineNumber` accepts the signed SQL INT range because the actual
+schema has no positivity check on that column. Malformed/duplicate parameters,
+unsupported entities, wrong key names/types, excessive input, and incomplete
+composite keys return `400 INVALID_HISTORY_FILTER` **after** access authorization.
+Entity names select only fixed, reviewed table/column definitions in
+[history-sources.ts](src/lib/server/history-sources.ts); browser input is never
+interpolated as a SQL identifier. All record-key values and page bounds are bound
+parameters. This registry describes schema and privacy scope, not role permissions.
+
+The success envelope is `records`, `total`, `page`, and `pageSize`. The existing
+defaults are page 1/size 25, with maximum size 100 and safe-integer/overflow checks.
+`total` counts **versions**, not operations or distinct business records. A
+missing record or page beyond the result set returns an empty array with the
+actual total. Record fields are:
+
+| Field | Stored meaning |
+| --- | --- |
+| `entityType`, `recordId` | Business entity and complete stored primary-key object. |
+| `historyId`, `version`, `origin` | Mirrored version ID, per-key version number, and `Snapshot`/`Insert`/`Update` origin. BIGINT values are decimal strings to preserve precision. |
+| `actor`, `timestamp` | `{userId}` from `HistoryUserID`, or NULL; timestamp is the stored `HistoryRecordedAt` UTC DATETIME(6) string. For Snapshot this is an observation time, not a fabricated creation event. |
+| `validFrom`, `validTo`, `isCurrent` | Stored half-open validity bounds and current-version flag. NULL `validFrom` is unknown; NULL `validTo` means the version has not been closed. |
+| `startEventId`, `endEventId` | Available temporal event links as decimal strings, or NULL. No context/session identifiers are returned. |
+| `previousVersion` | Prior history ID, version, and validity bounds if an actual event-linked predecessor exists; otherwise NULL. |
+| `previousValue`, `newValue` | Privacy-limited predecessor and stored version contents. Initial observations and insertions have no predecessor. SQL NULL column values are preserved in the selected fields. |
+| `closure` | NULL while open; otherwise stored closing operation, `HistoryValidTo` timestamp, and closing `{userId}` or NULL. |
+
+The endpoint returns a **version timeline**, not one row per mutation event.
+Deletion closes the last version rather than inserting a synthetic empty version:
+its contents remain in `newValue`, `isCurrent` becomes false, and
+`closure.operation` is `Delete` with the available deleting actor/time. An update
+can close an earlier Snapshot without inventing that Snapshot's original actor
+or start time. An insertion after deletion has no predecessor even when its
+version number continues the old key's sequence. Before/after links use
+`previous.HistoryEndEventID = current.HistoryStartEventID`, rather than assuming
+version minus one or joining by the current primary key; this preserves evidence
+when a key changes. Key filters match the stored key exactly. A search spanning a
+rename should consider both keys; the response does not automatically follow an
+entire renamed-key lineage.
+
+SQL first counts matching versions, then selects at most `pageSize` history IDs
+using `HistoryRecordedAt DESC, HistoryID DESC`. Only that bounded page is joined
+to the mirrored rows and their indexed predecessors. All queries use one
+read-only repeatable-read transaction. Independent requests can observe later
+changes and shifted offsets; entity-wide sorting and deep offsets can still cost
+database work. This does not materialize the full history in application memory
+or sort the full denormalized UNION view to serve a page.
+
+Privacy projections cover business keys, relevant state/date/quantity fields,
+vehicle make/model/year, and repair category/labor hours. The exact projection
+is in `history-sources.ts`, checked against the authoritative SQL by focused tests.
+Contacts, names, VINs, personal login information, free-text descriptions/reasons,
+financial amounts, and arbitrary JSON fields are not selected into payloads or
+returned. Customer values therefore show only their record key; other changes
+remain redacted. User/security/reference histories are intentionally outside this
+endpoint's current scope; they are not missing from the database.
+
+The database supports the described core temporal requirement, with explicit
+limits: initial snapshots cannot recover pre-observation values, original actors,
+or unknown prior validity; there are no mirrored histories for the three workflow
+policy tables; and native account/grant changes are outside the temporal model.
+This endpoint does not fabricate those records or claim a complete security audit.
+It also is not yet usable by an authenticated screen: trusted web identity and an
+approved native history read interface remain unresolved. Current manager grants
+on `vw_AuditTrail`/`sp_ListAuditTrail` do not grant `shop_service` direct SELECT on
+these history tables. A database owner must review least-privilege access
+separately. No grants, procedures, views, histories, triggers, or production SQL
+were changed to make the endpoint work.
 
 ## Connection and security boundaries
 
@@ -212,7 +442,7 @@ set actor session variables to impersonate users, or give all users a manager ro
 The `USER()`-filtered technician views cannot scope a shared service connection
 to a human technician.
 
-The stage 2 `read-access.ts` gate deliberately denies every request; there is no
+The scoped `read-access.ts` gates deliberately deny every request; there is no
 environment switch, browser-header shortcut, sample session, or default person.
 Before replacing this gate, integrate a real verified server session, map its
 subject to a database person, and determine authorized read scope from trusted
@@ -228,12 +458,35 @@ no service grants were added. An owner must approve a read interface and its sco
 then provision least-privilege access separately before deployment. Do not grant
 the service a broad human role or bypass database authorization. Production SQL
 also does not expose workflow-policy tables to application roles, and audit access
-is manager-only; those remain stage 3 concerns. No existing SQL is changed here.
+is manager-only. No existing SQL is changed here.
+
+Stage 3 adds independent `requireMetadataReadAccess` and `requireAuditReadAccess`
+gates; both remain closed with no configuration bypass. Metadata reads require
+an approved interface to `WorkflowState`, `WorkflowTransition`,
+`WorkflowTransitionRole`, `IndicatorValue`, `UserAccount`, `UserRolePolicy`,
+`Technician`, `DatabasePrincipal`, `RoleProcedurePermission`, and
+`PrincipalDelegation`. Operational audit reads require `AuditLog` and the
+`audit_entity` catalog lookup. These dependencies describe the implementation,
+not authorization to grant broad SELECT. Native role grants in the current SQL do
+not provide this interface to `shop_service`. The authorized indicator procedure
+alone does not expose workflow policies or scoped action discovery. An owner must
+review a least-privilege read design and authenticate the real person before
+either gate is replaced. Do not grant internal resolver/context routines, read
+system grant tables with elevated credentials, or add manager membership as a
+workaround. Existing actors, delegation, mutation procedures, W1–W4 protections,
+histories, and native grants are unchanged.
+
+`/api/history` shares the existing audit gate and additionally needs an approved
+read interface for the selected business `<Table>History` tables. Its table
+registry is a privacy/source boundary, not an authorization bypass or a request
+to broaden a service role. Returning data through the existing temporal view
+alone would not supply Snapshot/validity information; this direct reader remains
+closed until its native read path has been approved and provisioned separately.
 
 ## Validation
 
 ```bash
-npm test             # Focused config/pool/health/pagination/metrics/access tests
+npm test             # Focused health, pagination, metrics, metadata, audit/history, access tests
 npm run typecheck
 npm run build
 npm run test:db      # Explicit live read-only test; requires configured real service
@@ -254,6 +507,15 @@ cleanup, and real-gate rejection of spoofed headers/cookies/actor/role claims.
 Success-path handler tests mock the closed gate **only in the test runner**;
 production has no mock authentication or mock data. No live business reads are
 claimed while identity integration and native service read access are unresolved.
+
+Stage 3 tests exercise catalog-derived states/labels/flags, bound server subject
+selection, role/procedure/delegation query restrictions, ineligible-person denial,
+empty metadata, audit catalog membership and filters, ID/page boundaries,
+parameter binding, empty pages, actor NULL preservation, privacy projections,
+rejected-payload suppression, native permission/connectivity errors, rollback,
+and real-gate rejection of forged browser claims on all four protected routes.
+As in stage 2, successful identities and SQL results are mocked only in unit tests;
+these checks do not establish that real SQL grants or web authentication exist.
 
 The Node test runner alone aliases `server-only` to an empty module so server code
 can execute outside Next.js; the application build uses the real guard. No full
@@ -277,6 +539,30 @@ with invalid pagination; both POSTs returned `405`. Client JavaScript excludes
 server connection/query markers. These checks do not validate live SQL execution:
 the identity integration, native service read grants, and local connection setup
 remain unresolved.
+
+Stage 3 validation under Node 24.22.3: **149 focused tests passed**, TypeScript
+passed, and the production build passed. Production HTTP checks verified 10 new
+metadata/audit requests (including forged identity claims and invalid filters)
+return sanitized uncached `503`; unsupported POSTs return `405`. No live database
+reads or SQL regression assertions were run: trusted authentication, approved
+native read interfaces, and local service configuration remain unresolved.
+No production SQL, roles, users, grants, or existing data were modified.
+
+Temporal history tests additionally cover the source-column/index contract,
+entity/complete-key validation, composite key searches and renames, SQL pagination
+before payload joins, Snapshot unknowns, update before/after validity, deletion
+closure, key reuse, exact BIGINT strings, privacy redaction, scoped access denial,
+and failure rollback. The real access-gate tests also include `/api/history`;
+successful reads are mocked only in unit tests, and no successful live SQL
+execution is claimed while service setup and authorization remain unresolved.
+
+Temporal endpoint validation under Node 24.22.3: **206 focused tests passed**,
+TypeScript passed, and the production build passed. Ten production HTTP requests
+to history/operational audit (including forged identity and invalid input) returned
+sanitized uncached `503`. History POST/PUT/DELETE returned `405`. Server connection
+and temporal-query markers were absent from client JavaScript. No live MySQL
+assertions or Python database regression suite were run, and no production SQL or
+grants were changed. The operational `/api/audit` implementation was preserved.
 
 Framework references: [Next.js App Router setup](https://nextjs.org/docs/app/getting-started/installation),
 [Route Handlers](https://nextjs.org/docs/app/getting-started/route-handlers), and
