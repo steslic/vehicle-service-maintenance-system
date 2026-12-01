@@ -1,10 +1,11 @@
-# Application service — review stage 3
+# Application service — authenticated workflow actions
 
 Next.js App Router, TypeScript, Tailwind CSS, and `mysql2/promise`. Includes the
 connection/health, appointments/dashboard, workflow metadata, operational audit,
-and temporal version-history read foundations. **All five protected routes remain
-disabled** until trusted server-side identity and authorized database reads are available. No workflow
-mutations or dashboard GUI are implemented.
+and temporal version-history read foundations. Task 2 adds OIDC-authenticated
+workflow actions through existing public procedures. **The five protected read
+routes remain disabled** pending reviewed read authorization and native access.
+No dashboard GUI or provider login UI is implemented.
 
 ## Local setup
 
@@ -19,8 +20,10 @@ npm run dev
 ```
 
 Open `http://localhost:3000`. Environment files containing credentials are ignored
-by Git. Do not put secrets in command arguments, browser requests, or variables
-prefixed with `NEXT_PUBLIC_`. Restart the server after changing configuration.
+by Git. Never send MySQL credentials to the browser or put secrets in command
+arguments or `NEXT_PUBLIC_` variables. Workflow API callers send an issuer-provided
+access token in the Authorization header; tokens must not be logged or placed in
+URLs. Restart the server after changing configuration.
 
 | Variable | Meaning |
 | --- | --- |
@@ -32,6 +35,10 @@ prefixed with `NEXT_PUBLIC_`. Restart the server after changing configuration.
 | `MYSQL_PORT` | TCP port, default `3306`; leave empty for a socket. |
 | `MYSQL_SSL_CA` | PEM CA certificate for verified TLS; required for non-loopback TCP, optional for loopback, empty for a socket. Use a quoted multiline value in the env file. |
 | `MYSQL_POOL_SIZE` | Optional maximum per process: `1`–`20`, default `5`. Account for all worker processes/replicas when sizing MySQL capacity. |
+| `WORKFLOW_AUTH_ISSUER` | Exact trusted HTTPS issuer for workflow API access tokens. No discovery from browser/token URLs. |
+| `WORKFLOW_AUTH_AUDIENCE` | Dedicated API audience issued by that provider, not an interactive login client ID. |
+| `WORKFLOW_AUTH_JWKS_URL` | Reviewed HTTPS public signing-key endpoint from the provider's configuration. |
+| `WORKFLOW_AUTH_SUBJECTS_JSON` | Server-only JSON object mapping exact verified `sub` strings to reviewed existing integer `UserAccount.UserID` values. No default subjects or fixture identities. Empty object maps nobody. |
 
 The repository's [installation instructions](../README.md#fresh-installation)
 select a Unix socket explicitly. They do not establish a universal socket path or
@@ -430,10 +437,11 @@ bound values. Remote TCP requires certificate verification; socket connections
 use the selected local instance. This is a Node server application, not an Edge
 or static-export application.
 
-There is **no web authentication integration in the existing repository**. A
-service credential is not an authenticated human. Before business endpoints can
-return protected data, a trusted server-side session/identity provider must verify
-the user and map that subject to a reviewed database person. Browser actor IDs,
+Workflow writes now have an OIDC access-token verifier and a reviewed server-side
+subject-to-person mapping. No provider or real user mappings are configured by
+this repository; missing configuration remains closed. A service credential is
+not an authenticated human. Protected read endpoints still need their own verified
+identity and approved resource scope before returning data. Browser actor IDs,
 role headers, and privilege claims cannot establish identity. Native grants,
 `DatabasePrincipal`, `PrincipalDelegation`, `UserRolePolicy`,
 `RoleProcedurePermission`, and the existing actor/context procedures remain the
@@ -483,10 +491,194 @@ to broaden a service role. Returning data through the existing temporal view
 alone would not supply Snapshot/validity information; this direct reader remains
 closed until its native read path has been approved and provisioned separately.
 
+## Task 2 — authenticated workflow actions
+
+### `POST /api/workflow/actions`
+
+This is a backend API for an existing OIDC provider's JWT access tokens. It does
+not create an issuer, implement a login/password store, mint tokens, or treat the
+fictional MySQL demo people as web sessions. The provider's login flow remains
+responsible for authenticating the end user and obtaining an API access token.
+There is no unauthenticated workflow bypass, token query parameter, or cookie
+authentication fallback.
+
+Set the four `WORKFLOW_AUTH_*` variables only from your real provider and a reviewed
+subject-to-person registration. The issuer and public key endpoint must be HTTPS,
+without URL credentials, query strings, or fragments. Verification uses JOSE with
+an explicit RS256/ES256 algorithm allowlist, exact issuer and API audience,
+required `sub`/`iat`/`exp`, token type `at+jwt`, maximum age 15 minutes, expiration
+and not-before checks, and five seconds of clock tolerance. The `at+jwt` header is
+required to distinguish this access-token profile from ID tokens. If your provider
+does not issue this profile, its integration needs explicit review; do not disable
+signature/type/audience checks just to accept a token. The implementation follows
+[JOSE verification options](https://github.com/panva/jose/blob/main/docs/jwt/verify/interfaces/JWTVerifyOptions.md),
+[trusted remote key resolution](https://github.com/panva/jose/blob/main/docs/jwks/remote/functions/createRemoteJWKSet.md),
+and [JWT audience/algorithm guidance](https://www.rfc-editor.org/rfc/rfc8725.html).
+
+The key resolver uses only the configured URL, with a five-second fetch timeout,
+30-second refresh cooldown, and five-minute key cache. No token-provided issuer,
+`jku`, role, group, `userId`, or actor claim selects keys or grants authority.
+Only the signed, verified subject is mapped, within the single configured issuer,
+to the server's reviewed person ID. Usernames/emails are not implicit fallback
+identifiers. A valid but unmapped subject gets `403`. JWTs are bearer credentials:
+the app stores neither tokens nor private signing keys, and does not provide
+immediate provider-side revocation/introspection. Short token age, mapping removal,
+and current database delegation/permission checks bound continuing access. Treat
+tokens as secrets and serve the deployed API over HTTPS.
+
+The JSON request contract is:
+
+```json
+{
+  "entityType": "Repair",
+  "recordId": 11,
+  "procedureName": "sp_SetRepairStatus",
+  "parameters": { "status": "In Progress" }
+}
+```
+
+IDs in examples identify request shape, not records installed by this task.
+The top-level object accepts only `entityType`, `recordId`, `procedureName`, and
+optional `parameters`. IDs must be positive SQL INTs. The procedure is a requested
+action, not a permission claim: it must match one of the fixed typed adapters below
+and the matching entity. Arbitrary routine/table/column dispatch is forbidden.
+Actor IDs, roles, captured prices, and SQL supplied in the body are rejected,
+including extra fields inside `parameters` or parts entries.
+
+| Entity | Procedure | Parameters |
+| --- | --- | --- |
+| `ServiceAppointment` | `sp_SetServiceAppointmentStatus` | `status` (nonblank, max 20), optional `cancellationReason` (NULL or nonblank, max 500) |
+| `Repair` | `sp_SetRepairStatus` | `status` (nonblank, max 20) |
+| `Repair` | `sp_CompleteRepair` | `technicianId`, optional `parts` (NULL or array of `{partId, qty}`); maximum 100 entries, positive integer IDs/quantities |
+| `Repair` | `sp_OverrideRepairCompletion` | `reason` (nonblank, max 500) |
+| `RepairEstimate` | `sp_SubmitRepairEstimate` | No parameters |
+| `RepairEstimate` | `sp_ExpireRepairEstimate` | No parameters |
+| `RepairEstimate` | `sp_DecideRepairEstimate` | `decision` (nonblank, max 20) |
+| `RepairEstimate` | `sp_FinalizeRepairEstimate` | No parameters |
+| `Invoice` | `sp_FinalizeInvoice` | No parameters |
+
+The adapter registry is an interface/signature boundary, not a hard-coded
+workflow-state, transition, or role-permission matrix. Status and decision codes
+are checked by the database's existing indicator/workflow policy, and the public
+procedure remains authoritative. Duplicate part entries stay intact for the
+procedure's validation, aggregation, locking, price capture, and stock deduction.
+`technicianId` is a claimed business assignment, not authenticated identity: the
+database verifies it against the current assignment and the responsible person.
+Generic repair status completion still fails; normal completion and reasoned
+manager override retain their dedicated paths and all W1–W4 checks.
+
+Example request without placing the access token in process arguments or printing
+it: make `WORKFLOW_ACCESS_TOKEN` available through your local secret process, then
+run from `web/` while the app is serving. For nonlocal use, use the HTTPS app URL.
+
+```bash
+node --input-type=module - <<'JS'
+const token = process.env.WORKFLOW_ACCESS_TOKEN;
+if (!token) throw new Error('Supply a real API access token through the environment.');
+const response = await fetch('http://localhost:3000/api/workflow/actions', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ entityType: 'Repair', recordId: 11,
+    procedureName: 'sp_SetRepairStatus', parameters: { status: 'In Progress' } }),
+});
+console.log(response.status, await response.json());
+JS
+```
+
+The endpoint authenticates before reading/parsing the body or opening MySQL.
+Only JSON is accepted, and the streamed body is bounded to 16 KiB regardless of
+claimed Content-Length. Cross-site browser requests or a mismatching Origin are
+denied; no credentialed CORS or cookie fallback is enabled. Nonbrowser requests
+without Origin still require a valid bearer token. Responses use `no-store`.
+
+Each authorized action opens a **fresh `shop_service` connection**, sets session
+autocommit=1, completion_type=0, and UTC, then executes exactly one fixed,
+parameterized public `CALL`. The mapped person is supplied in the procedure's
+actual actor parameter position, including the distinct repair-completion
+signature. The application does not begin/commit its own transaction, set actor
+session variables, write context/business tables directly, or call internal
+resolvers. Native EXECUTE, exact service `DatabasePrincipal` registration,
+`PrincipalDelegation`, current `RoleProcedurePermission`/profile, protected
+OperationContext, ownership, and workflow/business checks remain in the database.
+
+Write connections are separate from the existing read pool, with concurrent
+write sessions bounded per Node process by `MYSQL_POOL_SIZE`. Budget for both
+read-pool and write-session limits across workers/replicas. Setup has a five-second
+query timeout; the one CALL has a 30-second timeout. Success closes the fresh
+session; failure destroys it, so no user hint or uncertain transaction state can
+return to a shared pool. Cleanup errors do not overwrite the known operation
+result. No action is automatically retried.
+
+A `200` response contains `status: "completed"`, `entityType`, `recordId`,
+`procedureName`, and boolean `warnings`. Here `completed` means the procedure
+returned its expected record ID; it is not a fabricated business workflow state.
+Nonfatal server warnings retain success with `warnings: true`; raw diagnostics
+are not returned. Never replay a completed action just to clear a warning.
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Invalid request/parameters, invalid indicator or business data. |
+| `401` | With configured authentication, missing/invalid/expired/wrong-profile access token; includes a Bearer challenge. |
+| `403` | Unmapped person, cross-site request, native EXECUTE/delegation/role/ownership denial, or protected-entry violation. |
+| `404` | A required business record no longer exists. |
+| `409` | Current lifecycle, schedule, stock, financial-total, lock, or other published conflict. Refresh and resolve before resubmitting. |
+| `413` / `415` | Oversized body / non-JSON content type. |
+| `500` | Published internal consistency failure, with no internal details exposed. |
+| `503` | Missing/unavailable provider setup, unavailable database/capacity, or an unconfirmed mutation outcome. |
+
+Connection loss, timeout, unexpected CALL output, and other unclassified failures
+after CALL begins return `WORKFLOW_OUTCOME_UNCONFIRMED`. The database may already
+have committed. Refresh/reconcile the record before any resubmission; there is no
+idempotency key or exactly-once execution guarantee. Even a numeric conflict is
+not an instruction for automatic replay. Public errors contain neither SQL,
+credentials, tokens, actor context, server messages, nor grant details.
+
+### Remaining Task 2 setup and validation limits
+
+No real provider endpoints, access-token audience/profile, reviewed subject map,
+service credentials, or target records were supplied/configured locally. The
+default new POST therefore remains `503 AUTHENTICATION_UNAVAILABLE`; configuring
+real issuer/mapping values enables actual verification rather than a hard-coded
+successful identity. Review and set the four auth variables through server-only
+deployment configuration. Do not use test signing keys, test tokens, sample
+subjects, or fixture actor IDs as production authentication.
+
+The documented service example grants only booking, repair completion, and
+indicator reading, with limited example delegations. It does not grant all nine
+actions. A database owner must independently verify the service registration,
+appropriate native EXECUTEs and exact person/operation delegations, and each
+person's current permissions, for the actions actually intended. This task creates
+no SQL accounts, grants, person records, delegations, migrations, or production
+data. Missing authority produces a denial, never an admin/root/person fallback.
+
+The existing five read gates are unchanged and still reject requests, even if
+workflow authentication is configured. A verified token alone cannot authorize
+shop-wide appointment/dashboard, metadata, operational audit, or history reads.
+Their reviewed read scopes and native read interfaces remain separate blockers.
+This task does not expose policy tables or enable broad SELECT rights to support
+the action API.
+
+Tests use ephemeral signing keys and real JOSE cryptography; only remote key
+transport and SQL execution are mocked. They verify that signatures/claims must
+pass before any SQL connection, role/actor claims have no authority, all nine real
+procedure signatures bind the verified person correctly, invalid bodies and
+cross-site requests are rejected, current database denials survive, connections
+are cleaned up, warnings retain success, and unknown outcomes are never replayed.
+Live provider/MySQL workflow execution is not claimed until the setup above is
+supplied and an explicit live test is authorized against appropriate records.
+
+Task 2 validation under Node 24.22.3: **297 focused tests passed**, TypeScript
+passed, and the production build passed. Production HTTP checks confirmed the
+unconfigured workflow route stays closed even with forged identity claims,
+cross-origin POSTs are denied, GET/PUT/DELETE return `405`, no CORS exposure is
+introduced, and all five existing read gates remain closed. Server authentication
+and database markers were absent from client JavaScript. No live provider/MySQL
+mutations or complete Python database regression suite were run.
+
 ## Validation
 
 ```bash
-npm test             # Focused health, pagination, metrics, metadata, audit/history, access tests
+npm test             # Focused reads, history, cryptographic authentication and workflow tests
 npm run typecheck
 npm run build
 npm run test:db      # Explicit live read-only test; requires configured real service
