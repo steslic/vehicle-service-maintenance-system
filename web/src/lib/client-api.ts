@@ -1,6 +1,6 @@
 export class ReadError extends Error {
   constructor(readonly status: number, readonly code: string) {
-    super(status === 401 ? "Your access token is invalid or expired. Disconnect and connect with a fresh token."
+    super(status === 401 ? "Your session is invalid or expired. Sign in again."
       : status === 403 ? "Your current permissions do not allow this view. Assigned appointments may still be available."
       : status === 400 ? "These filters or page settings are invalid. Clear the filters and try again."
       : code === "AUTHENTICATION_UNAVAILABLE" ? "Identity provider settings are unavailable. Ask the administrator to configure authentication."
@@ -8,9 +8,9 @@ export class ReadError extends Error {
   }
 }
 
-export async function fetchRead<T>(path: string, token: string, signal?: AbortSignal): Promise<T> {
+export async function fetchRead<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, {
-    headers: { Authorization: `Bearer ${token}` }, cache: "no-store", credentials: "omit", signal,
+    cache: "no-store", credentials: "same-origin", signal,
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);

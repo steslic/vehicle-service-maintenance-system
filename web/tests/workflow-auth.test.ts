@@ -127,7 +127,7 @@ describe("real JWT cryptography and trusted subject mapping", () => {
     await expect(authenticateWorkflowActor(request(signed))).rejects.toMatchObject({ status: 403 });
   });
 
-  it("does not authenticate cookies or identity headers", async () => {
+  it("does not trust user/role cookies or identity headers", async () => {
     await expect(authenticateWorkflowActor(request(undefined, { Cookie: "userId=7; role=Manager", "X-User-ID": "7" })))
       .rejects.toMatchObject({ status: 401, code: "AUTHENTICATION_REQUIRED" });
     expect(jwks.resolve).not.toHaveBeenCalled();

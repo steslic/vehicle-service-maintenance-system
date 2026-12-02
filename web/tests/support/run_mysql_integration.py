@@ -7,8 +7,10 @@ Uses the repository's private-server bootstrap, not its full regression suite.
 from pathlib import Path
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -24,6 +26,38 @@ def main():
     fixture = WebFixture
     try:
         fixture.setUpClass()
+        redis_binary = os.environ.get("REDIS_SERVER_BIN") or shutil.which("redis-server")
+        if not redis_binary or not Path(redis_binary).is_file():
+            raise RuntimeError("Set REDIS_SERVER_BIN to an installed Redis 6.2+ executable")
+        with socket.socket() as candidate:
+            candidate.bind(("127.0.0.1", 0))
+            redis_port = candidate.getsockname()[1]
+        redis_password = uuid.uuid4().hex
+        redis_log = open(fixture.server_dir / "redis.log", "w+")
+        fixture.addClassCleanup(redis_log.close)
+        redis = subprocess.Popen([redis_binary, "-"], stdin=subprocess.PIPE, stdout=redis_log, stderr=subprocess.STDOUT, text=True)
+        def stop_redis():
+            if redis.poll() is None:
+                redis.terminate()
+                try:
+                    redis.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    redis.kill()
+                    redis.wait(timeout=5)
+        fixture.addClassCleanup(stop_redis)
+        # Generated test secret goes through stdin, never command-line arguments.
+        redis.stdin.write(f"bind 127.0.0.1\nport {redis_port}\nprotected-mode yes\nrequirepass {redis_password}\nsave \"\"\nappendonly no\ndir {fixture.server_dir}\n")
+        redis.stdin.close()
+        for attempt in range(100):
+            if redis.poll() is not None:
+                raise RuntimeError("Private Redis exited")
+            try:
+                with socket.create_connection(("127.0.0.1", redis_port), timeout=0.1):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise RuntimeError("Private Redis did not become ready")
         database = "vsm_dev_web_" + uuid.uuid4().hex[:12]
         fixture.grant_database(database)
         env = os.environ.copy()
@@ -95,7 +129,7 @@ def main():
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         key.chmod(0o600)
         env = {key: value for key, value in os.environ.items()
-               if not key.startswith(("MYSQL_", "WORKFLOW_AUTH_", "VSM_ADMIN_"))}
+               if not key.startswith(("MYSQL_", "WORKFLOW_AUTH_", "OIDC_", "VSM_ADMIN_"))}
         env.update({
             "VSM_WEB_PRIVATE_FIXTURE": "1", "MYSQL_USER": "shop_service", "MYSQL_PASSWORD": service_password,
             "MYSQL_DATABASE": database, "MYSQL_SOCKET_PATH": fixture.socket,
@@ -103,8 +137,10 @@ def main():
             "VSM_FIXTURE_MANAGER_PASSWORD": manager_password,
             "VSM_FIXTURE_TECHNICIAN_PASSWORD": technician_password,
             "VSM_FIXTURE_TLS_CERT": str(cert), "VSM_FIXTURE_TLS_KEY": str(key), "NODE_EXTRA_CA_CERTS": str(cert),
+            "OIDC_REDIS_URL": f"redis://default:{redis_password}@127.0.0.1:{redis_port}/0",
+            "OIDC_SESSION_SECRET": uuid.uuid4().hex + uuid.uuid4().hex,
         })
-        print("Integration scope: real MySQL + local HTTPS JWKS/test-issued JWTs; production read policy, no external OIDC login.", flush=True)
+        print("Integration scope: real MySQL + private Redis + local HTTPS OIDC code/PKCE flow; no external provider account.", flush=True)
         node = os.environ.get("VSM_TEST_NODE") or shutil.which("node")
         if not node:
             raise RuntimeError("Node.js is required")

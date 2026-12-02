@@ -44,7 +44,7 @@ describe("dashboard presentation and drill-down navigation", () => {
     expect(html).toContain('aria-disabled="true"');
   });
   it.each([
-    [false, undefined, "Connect to view operations"],
+    [false, undefined, "Sign in to view operations"],
     [true, undefined, "Loading operations"],
     [true, new ReadError(401, "INVALID_AUTHENTICATION"), "invalid or expired"],
     [true, new ReadError(403, "FORBIDDEN"), "Access restricted"],
@@ -55,25 +55,25 @@ describe("dashboard presentation and drill-down navigation", () => {
     expect(html).toContain(message);
     expect(html).not.toContain("Daily revenue");
   });
-  it("starts disconnected with a masked token field", () => {
+  it("offers provider sign in without a token field", () => {
     const html = renderToStaticMarkup(<AccessProvider><p>Workspace</p></AccessProvider>);
-    expect(html).toContain('type="password"');
-    expect(html).toContain('autoComplete="off"');
-    expect(html).toContain("Kept in memory");
+    expect(html).toContain('action="/api/auth/login"');
+    expect(html).toContain("Sign In");
+    expect(html).not.toContain('type="password"');
   });
 });
 
 describe("authenticated client reads and decimal display", () => {
-  it("sends the token only in a bearer header on the protected API request", async () => {
+  it("uses the server-managed same-origin session without a browser token", async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json(data));
     vi.stubGlobal("fetch", fetch);
     const signal = new AbortController().signal;
-    expect(await fetchRead("/api/dashboard", "provider-token", signal)).toEqual(data);
-    expect(fetch).toHaveBeenCalledWith("/api/dashboard", { headers: { Authorization: "Bearer provider-token" }, cache: "no-store", credentials: "omit", signal });
+    expect(await fetchRead("/api/dashboard", signal)).toEqual(data);
+    expect(fetch).toHaveBeenCalledWith("/api/dashboard", { cache: "no-store", credentials: "same-origin", signal });
   });
   it("does not display raw server errors", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: { code: "FORBIDDEN", message: "private SQL sentinel" } }, { status: 403 })));
-    await expect(fetchRead("/api/parts", "token")).rejects.toThrow("current permissions");
+    await expect(fetchRead("/api/parts")).rejects.toThrow("current permissions");
   });
   it.each([["0.00", "0.00"], ["0", "0.00"], ["0.1", "0.10"], ["1234.56", "1,234.56"], ["9007199254740993.01", "9,007,199,254,740,993.01"]])("formats exact decimal %s", (input, output) => {
     expect(formatAmount(input)).toBe(output);

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import type { Dashboard, Page, View } from "@/lib/operational-contract";
-import { useAccessToken } from "./access-provider";
+import { useAccessSession } from "./access-provider";
 import { DashboardSummary } from "./dashboard-summary";
 import {
   ListFilters,
@@ -22,14 +22,16 @@ const titles: Record<View, string> = {
 };
 
 export function OperationalApp({ view }: { view: View }) {
-  const token = useAccessToken();
+  const session = useAccessSession();
   const params = useSearchParams();
   const [revision, refresh] = useState(0);
   const path = `/api/${view}${view === "dashboard" ? "" : `?${params}`}`;
   const result = useProtectedRead<Dashboard | Page<OperationalRecord>>(
     path,
-    token,
+    session.authenticated,
+    session.generation,
     revision,
+    session.expire,
   );
   return (
     <>
@@ -65,7 +67,7 @@ export function OperationalApp({ view }: { view: View }) {
                 : "Browse current records and narrow your view with filters."}
             </p>
           </div>
-          {token && (
+          {session.authenticated && (
             <button
               className="button-secondary"
               onClick={() => refresh((value) => value + 1)}
@@ -75,9 +77,9 @@ export function OperationalApp({ view }: { view: View }) {
           )}
         </div>
         {view !== "dashboard" && <ListFilters view={view} />}
-        {!token || !result || result.error ? (
+        {!session.authenticated || !result || result.error ? (
           <ReadState
-            connected={Boolean(token)}
+            connected={session.authenticated}
             error={result?.error}
             retry={() => refresh((value) => value + 1)}
           />

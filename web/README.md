@@ -6,8 +6,9 @@ audit and temporal version-history reads, plus the existing nine workflow action
 The server read policy is implemented and tested against disposable MySQL.
 Deployment still requires real OIDC settings, reviewed subject mappings and
 independently provisioned native service grants. Day 4 adds a responsive operational
-dashboard and filtered read-only lists. Provider login UI is not configured; the
-workspace accepts an existing provider-issued API access token in memory.
+dashboard and filtered read-only lists. Sign In / Sign Out use Authorization Code
+Flow with S256 PKCE through `openid-client`, with encrypted server-side Redis
+sessions. Provider credentials and Redis must be configured before browser login.
 
 ## Local setup
 
@@ -17,11 +18,13 @@ From this directory:
 ```bash
 npm ci
 cp .env.example .env.local
-# Edit .env.local with your confirmed database settings and existing service secret.
-npm run dev
+# Fill the server-only MySQL, OIDC and Redis variables described below.
+npm run dev -- --experimental-https
 ```
 
-Open `http://localhost:3000`. Environment files containing credentials are ignored
+Open `https://localhost:3000` with a locally trusted development certificate.
+HTTPS is required for browser login even in development; cookies always use
+Secure. Environment files containing credentials are ignored
 by Git. Never send MySQL credentials to the browser or put secrets in command
 arguments or `NEXT_PUBLIC_` variables. Workflow API callers send an issuer-provided
 access token in the Authorization header; tokens must not be logged or placed in
@@ -41,11 +44,158 @@ URLs. Restart the server after changing configuration.
 | `WORKFLOW_AUTH_AUDIENCE` | Dedicated API audience issued by that provider, not an interactive login client ID. |
 | `WORKFLOW_AUTH_JWKS_URL` | Reviewed HTTPS public signing-key endpoint from the provider's configuration. |
 | `WORKFLOW_AUTH_SUBJECTS_JSON` | Server-only JSON object mapping exact verified `sub` strings to reviewed existing integer `UserAccount.UserID` values. No default subjects or fixture identities. Empty object maps nobody. |
+| `OIDC_CLIENT_ID` | Confidential/Regular Web Application client ID, separate from the API audience. |
+| `OIDC_CLIENT_SECRET` | That application’s existing client secret, used only server-side with `client_secret_basic`. |
+| `OIDC_APP_URL` | Canonical HTTPS origin, e.g. `https://localhost:3000`; no path, credentials, query or fragment. |
+| `OIDC_REDIS_URL` | Dedicated Redis 6.2+ connection URL. `rediss://` is required off loopback; `redis://` is accepted only for localhost/127.0.0.1/::1. No query options. |
+| `OIDC_SESSION_SECRET` | Unique 32-byte encryption key as exactly 64 hexadecimal characters. Generate with `openssl rand -hex 32` and store through your secret manager. Share across replicas; rotation invalidates sessions. |
 
 The repository's [installation instructions](../README.md#fresh-installation)
 select a Unix socket explicitly. They do not establish a universal socket path or
 confirm a locally installed database. `localhost` in the TCP setting means TCP;
 mysql2 uses a socket only when `MYSQL_SOCKET_PATH` is set.
+
+## Browser OIDC provider setup (external steps you must complete)
+
+The provider remains responsible for passwords, MFA, account recovery, and login
+policy. The application uses the maintained
+[openid-client library](https://github.com/panva/openid-client) in Node.js App Router
+handlers, not a browser OAuth client. The five `OIDC_*` variables above are needed
+in addition to the existing four `WORKFLOW_AUTH_*` variables. There is no default
+provider, generated production identity, or token-entry field.
+
+For **Auth0**, use the tenant dashboard with these settings:
+
+1. Under **Applications → APIs**, create/select the shop API and record its exact
+   Identifier as `WORKFLOW_AUTH_AUDIENCE`. Use **RS256** signing. Set the API’s
+   access-token expiration and browser-flow expiration to **900 seconds or less**.
+   The existing API verifier requires `typ=at+jwt`, `sub`, `iat`, `exp`, the exact
+   issuer/audience, and a maximum age of 15 minutes. Select the **IETF JWT Profile
+   for OAuth 2.0 Access Tokens (RFC 9068)** in the tenant **Settings → Advanced →
+   Access Token Profile** controls (or the equivalent API profile control exposed
+   by your tenant). Verify that your API actually issues `at+jwt`; the default
+   Auth0 `JWT` profile is rejected. This is a provider change, not an application
+   verification exception. See [Auth0’s profile instructions](https://support.auth0.com/center/s/article/receive-the-client-id-claim-instead-of-the-azp-claim-in-an-auth0-access-token).
+2. Under **Applications → Applications**, create/select a **Regular Web
+   Application**. Enable the **Authorization Code** grant. Under the application’s
+   **Credentials / Application Authentication** settings select **Client Secret
+   (Basic)** (`client_secret_basic`). Configure RS256 ID tokens. Copy its Client
+   ID and Client Secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` using your
+   server secret-management process. This application requests `openid` plus the
+   configured API audience; it always sends S256 PKCE, state, and nonce. It does
+   not request offline access or store refresh tokens.
+3. Enable the intended database/enterprise/social connection for that web
+   application and create/authorize your actual demo users at the provider.
+   Record each person’s exact provider subject (`sub`, including its prefix) and
+   map it to that person’s existing `UserAccount.UserID` in
+   `WORKFLOW_AUTH_SUBJECTS_JSON`. Usernames, email addresses, provider roles and
+   groups do not grant application roles. Review database profiles and existing
+   procedure delegations separately; this change provisions none of them.
+4. Set `WORKFLOW_AUTH_ISSUER` to the exact HTTPS issuer, including its trailing
+   slash when published. Review its `/.well-known/openid-configuration` metadata
+   and set `WORKFLOW_AUTH_JWKS_URL` to that metadata’s exact `jwks_uri` (commonly
+   `https://YOUR_TENANT.auth0.com/.well-known/jwks.json`). The discovered issuer
+   and JWKS must match configured values. Use the same tenant/custom-domain
+   convention for discovery and access tokens.
+5. Set `OIDC_APP_URL` to your canonical HTTPS origin and register the exact URLs
+   below in the web application. Do not use wildcards. Add production URLs only
+   for the actual production origin. This server-rendered flow needs no
+   browser-to-provider token endpoint CORS or credentialed cross-origin API access.
+6. Make sure discovery publishes `end_session_endpoint` and configure its
+   RP-Initiated Logout redirect allowlist. The app uses `client_id` and the fixed
+   post-logout URI; no ID/access token is put in the logout URL. Auth0 may ask for
+   logout confirmation without an `id_token_hint`; complete that prompt. See
+   [Auth0 OIDC logout](https://support.auth0.com/center/s/article/OIDC-vs-V2-Logout-Whats-the-difference).
+
+| Provider setting | Local HTTPS demonstration | Production example (replace origin) |
+| --- | --- | --- |
+| App origin / `OIDC_APP_URL` | `https://localhost:3000` | `https://shop.example.com` |
+| Allowed Callback URLs | `https://localhost:3000/api/auth/callback` | `https://shop.example.com/api/auth/callback` |
+| Allowed Logout URLs / post-logout redirect URIs | `https://localhost:3000/signed-out` | `https://shop.example.com/signed-out` |
+
+For another OIDC provider, register the same confidential-client code flow,
+`client_secret_basic`, S256 PKCE and RS256 ID-token profile; publish HTTPS
+discovery/JWKS and an RP-Initiated Logout endpoint. It must accept the API
+`audience` authorization parameter and issue the existing RFC 9068 API-token
+profile. Providers using a different resource-selection convention need a
+reviewed integration change; do not weaken token verification to make them fit.
+
+### Redis and HTTPS setup
+
+Provision a dedicated, private **Redis 6.2+** session store before enabling browser
+login. Redis is separate from MySQL: no production SQL, tables or grants change.
+Use Redis authentication/ACLs, verified TLS for any non-loopback connection, and
+network access restricted to app instances. The app needs `GET`, `GETDEL`, `SET`
+with expiry, and `DEL` on `vsm:oidc:v1:*` keys (and normal client connection
+handshake commands). It does not require Redis administration or MySQL access.
+Review the Redis account with the infrastructure owner rather than copying broad
+admin permissions. Set its URL only in `OIDC_REDIS_URL`, and a fresh encryption
+key in `OIDC_SESSION_SECRET`. Redis records contain encrypted tokens/PKCE secrets;
+keys contain hashes of the origin and random browser identifiers. Use a separate
+store/credentials/key per environment. There is no in-memory fallback: an
+unavailable store denies session-authenticated access with a sanitized `503`.
+
+For local HTTPS, prepare a trusted localhost certificate and run
+`npm run dev -- --experimental-https`. You can pass your own certificate/key with
+`--experimental-https-cert /absolute/localhost.pem` and
+`--experimental-https-key /absolute/localhost-key.pem`. See the
+[Next.js HTTPS CLI documentation](https://nextjs.org/docs/app/api-reference/cli/next#using-https-during-development).
+Keep keys/env files ignored. In production terminate HTTPS at the trusted hosting
+edge/reverse proxy, preserve the canonical request origin, forward the proper
+external host/scheme, and set `OIDC_APP_URL` to that external origin. Session
+requests must match it; arbitrary Host/forwarding/returnTo values cannot choose
+callback or logout destinations. Restart the app after changing environment.
+
+### Session and API behavior
+
+- **Sign In:** same-origin `POST /api/auth/login` redirects to the provider.
+  A 10-minute encrypted server transaction holds state, nonce and the verifier;
+  the HttpOnly transaction cookie holds only a random opaque ID. The provider
+  returns a code to `GET /api/auth/callback`. `openid-client` validates the
+  response and performs the PKCE exchange with client authentication. ID-token
+  signatures/issuer/client audience/time/nonce are checked, then the existing
+  API verifier validates the access JWT and subject mapping. Subjects in the ID
+  and access tokens must agree. An unmapped user gets an access-denied page.
+- **Session:** successful login revokes any old application session, rotates its
+  identifier and redirects to `/dashboard`. Both `__Host-vsm-session` and
+  `__Host-vsm-oidc` use **HttpOnly, Secure, SameSite=Lax, Path=/** with no Domain.
+  Redis holds AES-256-GCM encrypted records; the browser holds only an opaque
+  256-bit random identifier. Transactions are consumed atomically with `GETDEL`.
+  Sessions expire at the earlier of access-token expiry, `iat + 15 minutes`, or
+  15 minutes from callback. There is no sliding expiry or silent token refresh;
+  expired users select Sign In again. Redis TTL and encrypted-record expiry are
+  both enforced. Encryption-key rotation invalidates old sessions/transactions.
+- **Protected APIs:** every request still performs the original JWT verification
+  and subject mapping. Cookie sessions resolve the token on the server; no token,
+  credentials, raw claims, role or user ID are returned by
+  `GET /api/auth/session` (only authenticated status and expiry). Existing
+  explicit bearer clients remain supported. An invalid explicit Authorization
+  header cannot fall back to cookies. Database role/profile and read scope still
+  resolve in the same data snapshot, and stored procedures still enforce service
+  delegation and action permissions. No role/permission is cached in a session.
+- **CSRF:** login/logout accept POST only and require the exact configured Origin.
+  Cookie-authenticated workflow writes also require that Origin plus the existing
+  JSON/body and cross-site checks. SameSite cookies are an additional layer;
+  bearer-only nonbrowser clients retain their existing behavior. No credentialed
+  cross-origin API access is enabled.
+- **Sign Out:** same-origin `POST /api/auth/logout` deletes the Redis session and
+  pending transaction and clears both cookies before redirecting to the discovered
+  provider logout endpoint. A copied old cookie can no longer authenticate.
+  The provider returns to `/signed-out`, which does not automatically sign in.
+  If provider logout is unavailable, local logout succeeds and the page explains
+  that the provider session may still be active. Redis revocation failure is
+  reported as an error, not a successful logout. Provider logout does not promise
+  logout from upstream identity providers, other apps, or revocation of separately
+  held API tokens; those retain their existing expiry/verification boundaries.
+
+Access tokens, ID tokens, secrets and code verifiers are never placed in browser
+storage, frontend state, URLs, props or logs. The client aborts old requests and
+hides old results on session/identity/filter changes, rechecks sessions on focus
+and page restoration, and clears its view at expiry or API `401`. `403` preserves
+the distinction between sign-in and shop authorization. Configure infrastructure
+logs to redact callback query strings, Authorization/Cookie headers and Set-Cookie;
+authorization codes appear in the standard callback URL. Error pages expose only
+fixed messages, never provider error descriptions or driver details.
 
 ## Service account and current setup blocker
 
@@ -117,8 +267,9 @@ there is no browser policy input, runtime enable-all flag, or default role.
 Every protected read has two independent checks:
 
 1. Verify the OIDC access token and map its exact subject through the server-only
-   subject map. Query parameters, headers, cookies and signed role/user/technician
-   claims cannot select the person or their authority.
+   subject map. For browser requests the server resolves the access token from
+   the opaque session cookie first. Raw user/role cookies, query parameters,
+   identity headers and signed role/user/technician claims cannot select authority.
 2. In the **same read-only REPEATABLE READ transaction as the data**, resolve the
    mapped `UserAccount` through `UserRolePolicy` and require the actual SQL
    `USER()` to be a registered `DatabasePrincipal` of type `Service` with NULL
@@ -358,38 +509,29 @@ captured report date. Filters are kept in the URL, pagination preserves them,
 and applying filters resets to page one. A Refresh button reads current data;
 there is no automatic polling. Changes between requests may alter totals/pages.
 
-The UI fetches only protected same-origin APIs with `Authorization: Bearer` and
-`cache: no-store`. It never imports server/database modules. Tokens are masked
-at entry, kept in React memory, and discarded on disconnect/reload; they are
-never put into URLs, local/session storage, cookies or logs. Navigation through
-Next links preserves the in-memory connection. Loading/filter/refresh/identity
-changes hide old results; outstanding requests are aborted on change. The
-workspace includes disconnected, loading, zero/empty, 401, 403, unavailable and
-retry states. Technicians can select Appointments after dashboard access denial.
-Tables scroll horizontally on narrow screens; navigation, cards and filters wrap.
+The UI fetches protected same-origin APIs using the server-managed session and
+`cache: no-store`. It never imports database/server modules or holds access tokens.
+Loading/filter/refresh/session changes hide old results and abort outstanding
+requests. The workspace includes signed-out, loading, zero/empty, 401, 403,
+unavailable and retry states. Technicians can select Appointments after dashboard
+access denial. Tables scroll on narrow screens; navigation, cards and filters wrap.
 
 For a real demonstration:
 
-1. Configure the real server-only OIDC and MySQL variables above and have the
-   owner review the exact SELECT dependencies, including the new Invoice read.
-2. Start with `npm run dev` (or build/start), open `/dashboard`, and obtain a
-   short-lived API access token through the configured provider's existing login
-   or token tooling. It must meet the existing `at+jwt`, API audience, signature,
-   subject-mapping and maximum-age requirements. An ID token is not sufficient.
-3. Paste that API access token into Connect. Select cards/statuses to inspect
-   matching lists, use pagination, change filters, and Refresh after existing
-   workflows change real records. Zero daily activity is valid; the UI does not
-   replace it with demonstration numbers.
-4. Disconnect and use a technician token to demonstrate denied shop metrics and
-   assignment-scoped appointments. Reload clears the connection.
+1. Complete the provider/Redis/HTTPS setup above and configure the existing
+   server-only MySQL credentials and reviewed subject mappings.
+2. Open `/dashboard`, select **Sign In**, and authenticate at the provider. The
+   successful callback returns automatically to the dashboard.
+3. Select cards/statuses, paginate, change filters, and Refresh after existing
+   workflows change real records. Zero daily activity is valid; no demo numbers
+   replace it. Reload preserves the server session until it expires.
+4. Select **Sign Out** and complete any provider logout confirmation. Sign in with
+   a technician account to demonstrate denied shop metrics and assigned appointments.
 
-The existing service exposes bearer verification, not an interactive provider
-login/callback or refresh-token session. No provider login client/redirect flow
-has been invented. Real provider configuration, subject mappings, service
-credentials/registration and reviewed SELECT grants remain deployment
-prerequisites; there is no app env file in this checkout. Test-issued tokens
-work only against the disposable integration fixture. Day 5 metadata forms and
-Day 6 audit/history GUI remain out of scope.
+External provider configuration, Redis, subject mappings and the installed service
+identity/grants remain deployment prerequisites. Test provider identities work
+only inside the disposable integration fixture. Day 5 metadata forms and Day 6
+audit/history GUI remain out of scope.
 
 ### `GET /api/metadata`
 
@@ -641,12 +783,10 @@ actor session variables, or add manager role membership as a workaround.
 
 ### `POST /api/workflow/actions`
 
-This is a backend API for an existing OIDC provider's JWT access tokens. It does
-not create an issuer, implement a login/password store, mint tokens, or treat the
-fictional MySQL demo people as web sessions. The provider's login flow remains
-responsible for authenticating the end user and obtaining an API access token.
-There is no unauthenticated workflow bypass, token query parameter, or cookie
-authentication fallback.
+This API accepts a verified provider JWT from an explicit bearer client or the
+server-managed browser session described above. It creates no issuer/password
+store, mints no production tokens, and never treats fictional MySQL demo people
+as web identities. Both request paths use the same verifier and user mapping.
 
 Set the four `WORKFLOW_AUTH_*` variables only from your real provider and a reviewed
 subject-to-person registration. The issuer and public key endpoint must be HTTPS,
@@ -667,8 +807,9 @@ The key resolver uses only the configured URL, with a five-second fetch timeout,
 Only the signed, verified subject is mapped, within the single configured issuer,
 to the server's reviewed person ID. Usernames/emails are not implicit fallback
 identifiers. A valid but unmapped subject gets `403`. JWTs are bearer credentials:
-the app stores neither tokens nor private signing keys, and does not provide
-immediate provider-side revocation/introspection. Short token age, mapping removal,
+the browser holds no tokens or private signing keys. Server sessions hold
+encrypted access tokens in Redis; no private provider signing key is stored. The
+app does not provide immediate provider-side token revocation/introspection. Short token age, mapping removal,
 and current database delegation/permission checks bound continuing access. Treat
 tokens as secrets and serve the deployed API over HTTPS.
 
@@ -734,8 +875,9 @@ JS
 The endpoint authenticates before reading/parsing the body or opening MySQL.
 Only JSON is accepted, and the streamed body is bounded to 16 KiB regardless of
 claimed Content-Length. Cross-site browser requests or a mismatching Origin are
-denied; no credentialed CORS or cookie fallback is enabled. Nonbrowser requests
-without Origin still require a valid bearer token. Responses use `no-store`.
+denied; no credentialed CORS is enabled. Session-authenticated writes require an
+explicit same-origin Origin. Nonbrowser requests without Origin still require a
+valid bearer token. Responses use `no-store`.
 
 Each authorized action opens a **fresh `shop_service` connection**, sets session
 autocommit=1, completion_type=0, and UTC, then executes exactly one fixed,
@@ -807,7 +949,7 @@ external provider was connected during verification.
 ### Reproduce the focused disposable integration suite
 
 Requirements: the recommended Node.js 24 runtime, Python 3, installed MySQL
-client/server binaries, and OpenSSL. Run from `web/`:
+client/server binaries, Redis 6.2+ (`redis-server`), and OpenSSL. Run from `web/`:
 
 ```bash
 npm test
@@ -817,7 +959,8 @@ npm run build
 ```
 
 `MYSQL_BIN`/`MYSQLD_BIN` can select executable files as in the existing Python
-harness. `VSM_TEST_NODE` can select the Node executable. The integration runner
+harness. `VSM_TEST_NODE` can select the Node executable. `REDIS_SERVER_BIN` can select an
+installed Redis executable (it is not a connection URL). The integration runner
 does **not** accept a database name, installed socket, production password, or
 reset option. It creates a fresh `/tmp/vsm-tests-*` data directory and a unique
 `vsm_dev_web_*` schema, starts MySQL with networking disabled, and builds the
@@ -836,19 +979,22 @@ options, system-table access, or internal helper EXECUTE.
 
 Database secrets and JWT signing keys remain in process environment or memory;
 no app `.env.local` is generated or printed. The disposable TLS private key is confined to the private
-temporary directory. A local HTTPS JWKS server supplies an ephemeral test signing
-key. TLS certificate verification stays enabled, with a generated test CA trusted
+temporary directory. A local HTTPS test provider supplies discovery, one-time
+authorization codes, PKCE validation, authenticated token exchange, JWKS and logout
+using ephemeral signing keys. A fresh password-protected Redis server on loopback
+holds actual encrypted session records. Its generated password is supplied through
+stdin and child environment, never command arguments. No installed Redis is used. TLS certificate verification stays enabled, with a generated test CA trusted
 only by the child test process via `NODE_EXTRA_CA_CERTS`. The test does not disable
 TLS, install a global CA, create a production issuer, or mint production tokens.
 The Node test closes its HTTPS/server/database connections, and the runner stops
-MySQL and removes its temporary data and credentials on exit.
+MySQL/Redis and removes temporary data and credentials on exit.
 
 ### Verification scope and results
 
 | Layer | Verification | Result |
 | --- | --- | --- |
-| Focused unit tests | Mocked identity or SQL/JWKS transport where documented; real policy and cryptographic tests | **441 passed** |
-| Disposable MySQL integration | Real schema, native grants, all nine stored procedures, production read authorization and projected queries | **50 passed** |
+| Focused unit tests | Mocked identity or SQL/JWKS transport where documented; real policy and cryptographic tests | **482 passed** |
+| Disposable integration | Real MySQL schema/grants/procedures/policy, Redis session store and HTTPS OIDC code flow | **63 passed** |
 | Local token verification | Real HTTPS JWKS fetch, trusted test CA, signed JWTs and issuer/audience/time/signature checks | Passed with a local test issuer |
 | Fresh database build | Existing 52 SQL assertions and 281-object schema contract | Passed |
 | TypeScript / production Webpack build | No database or provider credentials required | Passed |
@@ -856,7 +1002,7 @@ MySQL and removes its temporary data and credentials on exit.
 
 Integration tests have **no read-authorization substitute** and no SQL-driver,
 stored-procedure or JWT-verifier mock. Route handlers run in process using real
-`Request`/`Response` objects; local HTTPS/JWKS and MySQL connections are real. This
+`Request`/`Response` objects; local HTTPS OIDC/JWKS, Redis and MySQL connections are real. This
 does not claim external provider login, deployed HTTP/proxy verification, or
 provisioned production grants. Unit tests remain separate from those results.
 
@@ -896,8 +1042,9 @@ The Node test runner alone aliases `server-only` to an empty module. Next.js use
 the real boundary for application builds. The build uses the supported Webpack
 compiler. No complete Python database regression suite is run by this task.
 
-Before deployment, configure real issuer/JWKS/API audience and reviewed subject
-mappings, confirm the intended database/socket or TLS connection, and have the
+Before deployment, complete the confidential OIDC web-client setup, HTTPS callback/
+logout allowlists, Redis/encryption-key configuration, real issuer/JWKS/API audience
+and reviewed subject mappings. Confirm the database/socket or TLS connection and have the
 database owner verify/provision the restricted service registration, referenced
 SELECT columns, public EXECUTEs and exact per-person procedure delegations. Review
 the policy matrix and data projections for that deployment. Missing configuration

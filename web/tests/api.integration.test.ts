@@ -13,6 +13,13 @@ import { GET as metadata } from "../src/app/api/metadata/route";
 import { GET as history } from "../src/app/api/history/route";
 import { GET as audit } from "../src/app/api/audit/route";
 import { POST as workflow } from "../src/app/api/workflow/actions/route";
+import { POST as login } from "../src/app/api/auth/login/route";
+import { GET as callback } from "../src/app/api/auth/callback/route";
+import { POST as logout } from "../src/app/api/auth/logout/route";
+import { GET as sessionStatus } from "../src/app/api/auth/session/route";
+import { SESSION_COOKIE, TRANSACTION_COOKIE, cookieId, loadRecord, saveRecord } from "../src/lib/server/session-store";
+import * as oidc from "openid-client";
+import { oidcClient } from "../src/lib/server/oidc-client";
 import { getDatabasePool, closeDatabasePool } from "../src/lib/server/db";
 import { historySources } from "../src/lib/server/history-sources";
 import { administrator, apiRequest, book, issuer, manager, native, scalar, startFixture, stopFixture, technician, token } from "./support/api-fixture";
@@ -559,5 +566,181 @@ describe("Day 4 operational metrics and drill-downs against real MySQL", () => {
       await administrator.query(`GRANT SELECT ON \`${process.env.MYSQL_DATABASE}\`.Invoice TO 'shop_service'@'localhost'`);
       await closeDatabasePool();
     }
+  });
+});
+
+// Login/callback handlers execute the real openid-client implementation, real
+// HTTPS discovery/token/JWKS, encrypted Redis records, and the production verifier.
+function cookieFrom(response: Response, name: string) {
+  const match = response.headers.getSetCookie().join(", ").match(new RegExp(`(?:^|,\\s*)${name}=([^;]*)`));
+  if (!match?.[1]) throw new Error("Fixture cookie was not returned");
+  return `${name}=${match[1]}`;
+}
+function sessionRequest(path: string, cookie = "", body?: unknown, origin: string | null = "https://app.example.invalid") {
+  return new Request(`https://app.example.invalid/api/${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { Cookie: cookie, ...(origin ? { Origin: origin } : {}), "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+async function startLogin(subject = "advisor", mode = "") {
+  const start = await login(sessionRequest("auth/login", "", {}));
+  expect(start.status).toBe(303);
+  const cookie = cookieFrom(start, TRANSACTION_COOKIE);
+  const authorization = new URL(start.headers.get("Location")!);
+  authorization.searchParams.set("fixture_subject", subject);
+  if (mode) authorization.searchParams.set("fixture_mode", mode);
+  const provider = await fetch(authorization, { redirect: "manual" });
+  expect(provider.status).toBe(302);
+  return { start, cookie, authorization, callbackUrl: provider.headers.get("Location")! };
+}
+async function browserLogin(subject = "advisor", mode = "") {
+  const flow = await startLogin(subject, mode);
+  const response = await callback(new Request(flow.callbackUrl, { headers: { Cookie: flow.cookie } }));
+  return { ...flow, response };
+}
+
+describe("server-managed OIDC login and session integration", () => {
+  it("validates the local provider code response", async () => {
+    const flow = await startLogin();
+    const id = cookieId(new Request("https://app.example.invalid", { headers: { Cookie: flow.cookie } }), TRANSACTION_COOKIE)!;
+    const transaction = await loadRecord("transaction", id);
+    expect(transaction).toBeDefined();
+    try {
+      const tokens = await oidc.authorizationCodeGrant(await oidcClient(), new URL(flow.callbackUrl), {
+        pkceCodeVerifier: transaction!.verifier, expectedNonce: transaction!.nonce, expectedState: transaction!.state, idTokenExpected: true,
+      });
+      expect(tokens.claims()?.sub).toBe("advisor");
+    } catch (error) {
+      const e = error as { name?: string; code?: string; error_description?: string; cause?: { name?: string; code?: string; message?: string } };
+      throw new Error(`Local provider exchange: ${e.name} ${e.code} ${e.error_description}; ${e.cause?.name} ${e.cause?.code}`);
+    }
+  });
+  it("uses S256 PKCE/state/nonce and HttpOnly Secure SameSite cookies without exposing tokens", async () => {
+    const { start, authorization, cookie, response } = await browserLogin();
+    expect(authorization.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authorization.searchParams.get("response_type")).toBe("code");
+    expect(authorization.searchParams.get("audience")).toBe("private-vsm-api");
+    expect(authorization.searchParams.get("state")).toBeTruthy();
+    expect(authorization.searchParams.get("nonce")).toBeTruthy();
+    expect(authorization.searchParams.has("code_verifier")).toBe(false);
+    for (const result of [start, response]) {
+      const cookies = result.headers.getSetCookie().join(";");
+      expect(cookies).toContain("HttpOnly");
+      expect(cookies).toContain("Secure");
+      expect(cookies).toMatch(/SameSite=lax/i);
+      expect(cookies).not.toContain("Domain=");
+      expect(cookies).not.toContain("eyJ");
+      expect(result.headers.get("Cache-Control")).toBe("no-store");
+    }
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe("https://app.example.invalid/dashboard");
+    const sessionCookie = cookieFrom(response, SESSION_COOKIE);
+    const status = await sessionStatus(sessionRequest("auth/session", sessionCookie));
+    expect(status.status).toBe(200);
+    const body = await status.json();
+    expect(body.authenticated).toBe(true);
+    expect(Object.keys(body).sort()).toEqual(["authenticated", "expiresAt"]);
+    expect((await dashboard(sessionRequest("dashboard", sessionCookie))).status).toBe(200);
+    const transactionId = cookieId(new Request("https://app.example.invalid", { headers: { Cookie: cookie } }), TRANSACTION_COOKIE)!;
+    expect(await loadRecord("transaction", transactionId)).toBeUndefined();
+  });
+
+  it.each(["wrong_nonce", "wrong_pkce", "invalid_access", "expired_access"])("rejects %s during a real code exchange", async (mode) => {
+    const { response } = await browserLogin("advisor", mode);
+    expect(response.headers.get("Location")).toBe("https://app.example.invalid/auth/error?reason=sign_in_failed");
+    expect(response.headers.getSetCookie().join(";")).not.toContain(`${SESSION_COOKIE}=`);
+  });
+
+  it("rejects unmapped provider subjects without issuing an application session", async () => {
+    const { response } = await browserLogin("unmapped");
+    expect(response.headers.get("Location")).toBe("https://app.example.invalid/auth/error?reason=access_denied");
+    expect(response.headers.getSetCookie().join(";")).not.toContain(`${SESSION_COOKIE}=`);
+  });
+
+  it("rejects state mismatch, missing browser binding, and replayed callbacks", async () => {
+    const flow = await startLogin();
+    const changed = new URL(flow.callbackUrl);
+    changed.searchParams.set("state", "attacker-state");
+    const bad = await callback(new Request(changed, { headers: { Cookie: flow.cookie } }));
+    expect(bad.headers.get("Location")).toContain("reason=sign_in_failed");
+    const replay = await callback(new Request(flow.callbackUrl, { headers: { Cookie: flow.cookie } }));
+    expect(replay.headers.get("Location")).toContain("reason=sign_in_failed");
+    const missing = await callback(new Request((await startLogin()).callbackUrl));
+    expect(missing.headers.get("Location")).toContain("reason=sign_in_failed");
+  });
+
+  it("preserves role restrictions and assignment-scoped appointment totals through sessions", async () => {
+    const flow = await browserLogin("technician");
+    const cookie = cookieFrom(flow.response, SESSION_COOKIE);
+    for (const [path, get] of [["dashboard", dashboard], ["repairs", repairs], ["parts", parts], ["invoices", invoices], ["audit", audit], ["history?entityType=Repair", history]] as const) {
+      expect((await get(sessionRequest(path, cookie))).status, path).toBe(403);
+    }
+    const response = await appointments(sessionRequest("appointments?pageSize=2&technicianId=2&role=Manager", cookie));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.total).toBe(Number(await scalar("SELECT COUNT(*) FROM ServiceAppointment WHERE TechnicianID=1")));
+    expect(body.records.every((row: { technicianId: number }) => row.technicianId === 1)).toBe(true);
+    const managerFlow = await browserLogin("manager");
+    const managerCookie = cookieFrom(managerFlow.response, SESSION_COOKIE);
+    expect((await audit(sessionRequest("audit", managerCookie))).status).toBe(200);
+  });
+
+  it("rechecks subject mappings and token validity on every session-authenticated request", async () => {
+    const flow = await browserLogin("advisor");
+    const cookie = cookieFrom(flow.response, SESSION_COOKIE);
+    const mappings = process.env.WORKFLOW_AUTH_SUBJECTS_JSON;
+    process.env.WORKFLOW_AUTH_SUBJECTS_JSON = JSON.stringify({ manager: 1, technician: 3 });
+    try { expect((await dashboard(sessionRequest("dashboard", cookie))).status).toBe(403); }
+    finally { process.env.WORKFLOW_AUTH_SUBJECTS_JSON = mappings; }
+    const now = Math.floor(Date.now() / 1000);
+    const id = await saveRecord("session", { accessToken: await token("advisor", { exp: now - 60 }), subject: "advisor", expiresAt: now + 60 }, 60);
+    expect((await dashboard(sessionRequest("dashboard", `${SESSION_COOKIE}=${id}`))).status).toBe(401);
+    const expired = await saveRecord("session", { accessToken: await token(), subject: "advisor", expiresAt: now - 1 }, 60);
+    expect((await sessionStatus(sessionRequest("auth/session", `${SESSION_COOKIE}=${expired}`))).status).toBe(401);
+    const short = await saveRecord("session", { accessToken: await token(), subject: "advisor", expiresAt: now + 30 }, 1);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    expect((await appointments(sessionRequest("appointments", `${SESSION_COOKIE}=${short}`))).status).toBe(401);
+  });
+
+  it("requires an explicit same-origin request for session-authenticated workflow writes", async () => {
+    const flow = await browserLogin("advisor");
+    const cookie = cookieFrom(flow.response, SESSION_COOKIE);
+    const id = await book();
+    const command = { entityType: "ServiceAppointment", recordId: id, procedureName: "sp_SetServiceAppointmentStatus", parameters: { status: "Checked In" } };
+    expect((await workflow(sessionRequest("workflow/actions", cookie, command, null))).status).toBe(403);
+    expect((await workflow(sessionRequest("workflow/actions", cookie, command, "https://evil.example.invalid"))).status).toBe(403);
+    expect((await workflow(sessionRequest("workflow/actions", cookie, command))).status).toBe(200);
+    expect(await scalar("SELECT UserID FROM AuditLog WHERE AffectedEntity='ServiceAppointment' AND AffectedRecordID=? ORDER BY AuditLogID DESC LIMIT 1", [id])).toBe(2);
+  });
+
+  it("revokes the session before provider logout and rejects cookie replay", async () => {
+    const flow = await browserLogin("advisor");
+    const cookie = cookieFrom(flow.response, SESSION_COOKIE);
+    expect((await logout(sessionRequest("auth/logout", cookie, {}, "https://evil.example.invalid"))).status).toBe(403);
+    expect((await logout(sessionRequest("auth/logout", cookie, {}, null))).status).toBe(403);
+    expect((await dashboard(sessionRequest("dashboard", cookie))).status).toBe(200);
+    const result = await logout(sessionRequest("auth/logout", cookie, {}));
+    expect(result.status).toBe(303);
+    expect(result.headers.getSetCookie().join(";")).toContain("Max-Age=0");
+    const providerUrl = new URL(result.headers.get("Location")!);
+    expect(providerUrl.origin).toBe(new URL(issuer).origin);
+    expect(providerUrl.pathname).toBe("/oidc/logout");
+    expect(providerUrl.searchParams.get("post_logout_redirect_uri")).toBe("https://app.example.invalid/signed-out");
+    expect(providerUrl.searchParams.has("id_token_hint")).toBe(false);
+    const provider = await fetch(providerUrl, { redirect: "manual" });
+    expect(provider.headers.get("Location")).toBe("https://app.example.invalid/signed-out");
+    expect((await dashboard(sessionRequest("dashboard", cookie))).status).toBe(401);
+    expect((await sessionStatus(sessionRequest("auth/session"))).status).toBe(200);
+    expect(await (await sessionStatus(sessionRequest("auth/session"))).json()).toEqual({ authenticated: false });
+  });
+
+  it("denies forged cookies and does not let an invalid explicit bearer fall back to a valid session", async () => {
+    expect((await dashboard(sessionRequest("dashboard", `${SESSION_COOKIE}=${"a".repeat(43)}`))).status).toBe(401);
+    const flow = await browserLogin("advisor");
+    const cookie = cookieFrom(flow.response, SESSION_COOKIE);
+    const request = sessionRequest("dashboard", cookie);
+    request.headers.set("Authorization", "Bearer invalid");
+    expect((await dashboard(request)).status).toBe(401);
   });
 });
