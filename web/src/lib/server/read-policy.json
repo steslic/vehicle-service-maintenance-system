@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "roles": {
+    "Service Advisor": {
+      "appointments": "shop",
+      "dashboard": "shop",
+      "metadata": "workflow"
+    },
+    "Technician": {
+      "appointments": "assigned",
+      "metadata": "workflow"
+    },
+    "Manager": {
+      "appointments": "shop",
+      "dashboard": "shop",
+      "metadata": "workflow",
+      "audit": "shop",
+      "history": "shop"
+    }
+  }
+}

@@ -1,0 +1,412 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { RowDataPacket } from "mysql2/promise";
+
+// Real SQL, production read policy and real JWT verification against a local HTTPS
+// issuer. No authentication, authorization, SQL driver or stored procedure mocks.
+import { GET as appointments } from "../src/app/api/appointments/route";
+import { GET as dashboard } from "../src/app/api/dashboard/route";
+import { GET as metadata } from "../src/app/api/metadata/route";
+import { GET as history } from "../src/app/api/history/route";
+import { GET as audit } from "../src/app/api/audit/route";
+import { POST as workflow } from "../src/app/api/workflow/actions/route";
+import { getDatabasePool, closeDatabasePool } from "../src/lib/server/db";
+import { historySources } from "../src/lib/server/history-sources";
+import { administrator, apiRequest, book, issuer, native, scalar, startFixture, stopFixture, technician, token } from "./support/api-fixture";
+
+beforeAll(startFixture, 30000);
+afterAll(stopFixture, 15000);
+
+async function action(procedureName: string, entityType: string, recordId: number, parameters = {}, subject = "advisor") {
+  return workflow(await apiRequest("workflow/actions", subject, { procedureName, entityType, recordId, parameters }));
+}
+async function applied(procedure: string, entity: string, id: number, parameters = {}, subject = "advisor") {
+  const response = await action(procedure, entity, id, parameters, subject);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: "completed", recordId: id });
+}
+async function openRepair() {
+  const appointment = await book();
+  await applied("sp_SetServiceAppointmentStatus", "ServiceAppointment", appointment, { status: "Checked In" });
+  await applied("sp_SetServiceAppointmentStatus", "ServiceAppointment", appointment, { status: "In Progress" });
+  const repair = await native("CALL sp_CreateRepair(?,UTC_TIMESTAMP(),'Diagnostic','Private API fixture',1,NULL)", [appointment]);
+  await applied("sp_SetRepairStatus", "Repair", repair, { status: "In Progress" }, "technician");
+  return { appointment, repair };
+}
+
+describe("real MySQL stored procedures and protected identity", () => {
+  it("uses a registered restricted service without DML, grant options or internal EXECUTE", async () => {
+    const [grants] = await getDatabasePool().query<RowDataPacket[]>("SHOW GRANTS");
+    const text = grants.map((row) => Object.values(row).join(" ")).join("\n");
+    expect(text).not.toMatch(/ALL PRIVILEGES|WITH GRANT OPTION|GRANT (?:INSERT|UPDATE|DELETE)|sp_ResolveActor|sp_ActorForWrite|sp_ValidateWorkflowTransition/);
+    expect(await scalar("SELECT PrincipalType FROM DatabasePrincipal WHERE SessionAccount='shop_service@localhost'" )).toBe("Service");
+    await expect(getDatabasePool().query("CALL sp_ResolveActor(1,'sp_CompleteRepair',@actor)")).rejects.toMatchObject({ errno: 1370 });
+    await expect(getDatabasePool().query("UPDATE Part SET QuantityOnHand=QuantityOnHand WHERE PartID=1")).rejects.toMatchObject({ errno: 1142 });
+    expect(await scalar("SELECT COUNT(*) FROM OperationContext")).toBe(0);
+  });
+
+  it("completes repair/stock, estimate approval/finalization, invoice finalization and expiration through real APIs", async () => {
+    const { appointment, repair } = await openRepair();
+    const stock = Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"));
+    await applied("sp_CompleteRepair", "Repair", repair, { technicianId: 1, parts: [{ partId: 1, qty: 1 }] }, "technician");
+    expect(await scalar("SELECT Status FROM Repair WHERE RepairID=?", [repair])).toBe("Completed");
+    expect(Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"))).toBe(stock - 1);
+    expect(await scalar("SELECT HistoryUserID FROM RepairHistory WHERE RepairID=? AND HistoryIsCurrent=1", [repair])).toBe(3);
+    expect(await scalar("SELECT SessionAccount FROM AuditLog WHERE AffectedEntity='Repair' AND AffectedRecordID=? AND Action='Complete' ORDER BY AuditLogID DESC LIMIT 1", [repair])).toBe("shop_service@localhost");
+    expect(await scalar("SELECT COUNT(*) FROM AuditLog a JOIN RepairHistory h ON h.HistoryContextID=a.ContextID WHERE a.AffectedEntity='Repair' AND a.AffectedRecordID=? AND a.Action='Complete' AND a.UserID=3 AND h.RepairID=? AND h.HistoryUserID=3", [repair, repair])).toBe(1);
+    await applied("sp_SetServiceAppointmentStatus", "ServiceAppointment", appointment, { status: "Completed" });
+    const estimate = await native("CALL sp_CreateRepairEstimate(?,UTC_DATE(),25,NULL)", [appointment]);
+    await native("CALL sp_CreateEstimateLineItem(?,1,'Private fixture line',1,25,NULL)", [estimate]);
+    await applied("sp_SubmitRepairEstimate", "RepairEstimate", estimate);
+    await applied("sp_DecideRepairEstimate", "RepairEstimate", estimate, { decision: "Approved" }, "manager");
+    await applied("sp_FinalizeRepairEstimate", "RepairEstimate", estimate);
+    const invoice = await native("CALL sp_CreateInvoice(?,UTC_DATE(),25,NULL)", [appointment]);
+    await native("CALL sp_CreateInvoiceLineItem(?,'Private fixture line',1,25,NULL)", [invoice]);
+    await applied("sp_FinalizeInvoice", "Invoice", invoice);
+    const expiredAppointment = await book();
+    const expired = await native("CALL sp_CreateRepairEstimate(?,UTC_DATE(),25,NULL)", [expiredAppointment]);
+    await native("CALL sp_CreateEstimateLineItem(?,1,'Private fixture line',1,25,NULL)", [expired]);
+    await applied("sp_SubmitRepairEstimate", "RepairEstimate", expired);
+    await applied("sp_ExpireRepairEstimate", "RepairEstimate", expired);
+    expect(await scalar("SELECT Status FROM RepairEstimate WHERE EstimateID=?", [estimate])).toBe("Finalized");
+    expect(await scalar("SELECT Status FROM Invoice WHERE InvoiceID=?", [invoice])).toBe("Finalized");
+    expect(await scalar("SELECT Status FROM RepairEstimate WHERE EstimateID=?", [expired])).toBe("Expired");
+    expect(await scalar("SELECT COUNT(*) FROM OperationContext")).toBe(0);
+    expect(await scalar("SELECT COUNT(*) FROM TemporalWriteContext")).toBe(0);
+  });
+
+  it("enforces generic-completion denial, mandatory override reason and manager-only override", async () => {
+    const { repair } = await openRepair();
+    expect((await action("sp_SetRepairStatus", "Repair", repair, { status: "Completed" }, "technician")).status).toBe(403);
+    expect((await action("sp_OverrideRepairCompletion", "Repair", repair, { reason: " " }, "manager")).status).toBe(400);
+    expect((await action("sp_OverrideRepairCompletion", "Repair", repair, { reason: "Unprivileged request" }, "technician")).status).toBe(403);
+    const stock = await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1");
+    await applied("sp_OverrideRepairCompletion", "Repair", repair, { reason: "Verified private fixture override" }, "manager");
+    expect(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1")).toBe(stock);
+    expect(await scalar("SELECT HistoryUserID FROM RepairHistory WHERE RepairID=? AND HistoryIsCurrent=1", [repair])).toBe(1);
+    expect(await scalar("SELECT HistoryReason FROM RepairHistory WHERE RepairID=? AND HistoryIsCurrent=1", [repair])).toBe("Verified private fixture override");
+    expect(await scalar("SELECT COUNT(*) FROM OperationContext")).toBe(0);
+  });
+
+  it("rejects invalid transitions without changing version history", async () => {
+    const id = await book();
+    const versions = await scalar("SELECT COUNT(*) FROM ServiceAppointmentHistory WHERE AppointmentID=?", [id]);
+    expect((await action("sp_SetServiceAppointmentStatus", "ServiceAppointment", id, { status: "Completed" })).status).toBe(409);
+    expect(await scalar("SELECT COUNT(*) FROM ServiceAppointmentHistory WHERE AppointmentID=?", [id])).toBe(versions);
+    expect(await scalar("SELECT Status FROM ServiceAppointment WHERE AppointmentID=?", [id])).toBe("Scheduled");
+  });
+
+  it("rechecks service delegation for every call instead of trusting a valid token", async () => {
+    const id = await book();
+    await administrator.execute("DELETE FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost' AND UserID=2 AND ProcedureName='sp_SetServiceAppointmentStatus'");
+    try {
+      expect((await action("sp_SetServiceAppointmentStatus", "ServiceAppointment", id, { status: "Checked In" })).status).toBe(403);
+      expect(await scalar("SELECT Status FROM ServiceAppointment WHERE AppointmentID=?", [id])).toBe("Scheduled");
+    } finally {
+      await administrator.execute("INSERT INTO PrincipalDelegation (SessionAccount,UserID,ProcedureName) VALUES ('shop_service@localhost',2,'sp_SetServiceAppointmentStatus')");
+    }
+  });
+
+  it("preserves native EXECUTE denial independently of delegation", async () => {
+    const id = await book();
+    await administrator.query(`REVOKE EXECUTE ON PROCEDURE \`${process.env.MYSQL_DATABASE}\`.sp_SetServiceAppointmentStatus FROM 'shop_service'@'localhost'`);
+    try {
+      expect((await action("sp_SetServiceAppointmentStatus", "ServiceAppointment", id, { status: "Checked In" })).status).toBe(403);
+    } finally {
+      await administrator.query(`GRANT EXECUTE ON PROCEDURE \`${process.env.MYSQL_DATABASE}\`.sp_SetServiceAppointmentStatus TO 'shop_service'@'localhost'`);
+    }
+  });
+
+  it("enforces current role entitlement even when native EXECUTE and delegation still exist", async () => {
+    const id = await book();
+    await administrator.execute("DELETE FROM RoleProcedurePermission WHERE RoleType='Service Advisor' AND ProcedureName='sp_SetServiceAppointmentStatus'");
+    try {
+      expect((await action("sp_SetServiceAppointmentStatus", "ServiceAppointment", id, { status: "Checked In" })).status).toBe(403);
+    } finally {
+      await administrator.execute("INSERT INTO RoleProcedurePermission (RoleType,ProcedureName) VALUES ('Service Advisor','sp_SetServiceAppointmentStatus')");
+    }
+  });
+
+  it("rejects a misregistered service principal rather than treating it as a human fallback", async () => {
+    const id = await book();
+    await administrator.execute("UPDATE DatabasePrincipal SET PrincipalType='Person',UserID=1 WHERE SessionAccount='shop_service@localhost'");
+    try {
+      expect((await action("sp_SetServiceAppointmentStatus", "ServiceAppointment", id, { status: "Checked In" }, "manager")).status).toBe(403);
+      expect((await metadata(await apiRequest("metadata", "manager"))).status).toBe(403);
+    } finally {
+      await administrator.execute("UPDATE DatabasePrincipal SET PrincipalType='Service',UserID=NULL WHERE SessionAccount='shop_service@localhost'");
+    }
+  });
+
+  it("keeps the verified mapped actor despite signed role/user claims and caller session hints", async () => {
+    const id = await book();
+    const response = await workflow(await apiRequest("workflow/actions", "advisor", {
+      entityType: "ServiceAppointment", recordId: id, procedureName: "sp_SetServiceAppointmentStatus", parameters: { status: "Checked In" },
+    }, { userId: 1, actorId: 1, role: "Manager" }));
+    expect(response.status).toBe(200);
+    const connection = await getDatabasePool().getConnection();
+    try {
+      await connection.query("SET @app_user_id=1");
+      await connection.execute("CALL sp_SetServiceAppointmentStatus(?,'In Progress',NULL,2)", [id]);
+    } finally { connection.destroy(); }
+    expect(await scalar("SELECT UserID FROM AuditLog WHERE AffectedEntity='ServiceAppointment' AND AffectedRecordID=? ORDER BY AuditLogID DESC LIMIT 1", [id])).toBe(2);
+    expect(await scalar("SELECT COUNT(*) FROM OperationContext")).toBe(0);
+  });
+
+  it("never expands the nine-procedure API allowlist", async () => {
+    expect((await action("sp_CreateRepair", "Repair", 1)).status).toBe(400);
+    expect((await action("sp_ResolveActor", "Repair", 1)).status).toBe(400);
+  });
+});
+
+describe("real JWT verification against local HTTPS JWKS, not an external OIDC login", () => {
+  it.each([
+    ["advisor", { aud: "wrong-api" }, 401], ["advisor", { exp: 1 }, 401],
+    ["unmapped", {}, 403],
+  ] as const)("rejects subject %s with invalid claims or mapping", async (subject, claims, status) => {
+    const response = await workflow(await apiRequest("workflow/actions", subject, {}, claims));
+    expect(response.status).toBe(status);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("challenges missing credentials on reads and writes when authentication is configured", async () => {
+    const response = await workflow(new Request("https://app.example.invalid/api/workflow/actions", { method: "POST" }));
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe("Bearer");
+  });
+
+  it("rejects a tampered signature using the real remote JWKS verifier", async () => {
+    const parts = (await token()).split(".");
+    parts[2] = (parts[2][0] === "A" ? "B" : "A") + parts[2].slice(1);
+    const response = await workflow(new Request("https://app.example.invalid/api/workflow/actions", {
+      method: "POST", headers: { Authorization: `Bearer ${parts.join(".")}` },
+    }));
+    expect(response.status).toBe(401);
+  });
+
+  it("returns a sanitized provider failure without attempting a workflow", async () => {
+    process.env.WORKFLOW_AUTH_JWKS_URL = issuer + "unavailable";
+    try {
+      const response = await workflow(await apiRequest("workflow/actions", "advisor", {}));
+      expect(response.status).toBe(503);
+      expect((await response.json()).error.code).toBe("AUTHENTICATION_UNAVAILABLE");
+    } finally { process.env.WORKFLOW_AUTH_JWKS_URL = issuer + "jwks"; }
+  });
+
+  it("reports a real database login failure without exposing credentials", async () => {
+    const original = process.env.MYSQL_PASSWORD;
+    await closeDatabasePool();
+    process.env.MYSQL_PASSWORD = "deliberately-invalid-private-fixture-password";
+    try {
+      const response = await action("sp_SetRepairStatus", "Repair", 1, { status: "In Progress" }, "technician");
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: { code: "DATABASE_UNAVAILABLE", message: "Service temporarily unavailable." } });
+      expect((await metadata(await apiRequest("metadata", "manager"))).status).toBe(503);
+    } finally { process.env.MYSQL_PASSWORD = original; await closeDatabasePool(); }
+  });
+
+  it("requires a verified bearer token on every protected read", async () => {
+    for (const get of [appointments, dashboard, metadata, audit, history]) {
+      expect((await get(new Request("https://app.example.invalid/api/read?entityType=Repair"))).status).toBe(401);
+    }
+  });
+});
+
+describe("real MySQL reads under the production authorization policy", () => {
+  it("matches technician native-view visibility for both page rows and total, ignoring signed scope claims", async () => {
+    const excluded = await book(2);
+    await book(1);
+    const [reference] = await technician.query<RowDataPacket[]>(
+      "SELECT AppointmentID FROM vw_MyAppointments ORDER BY AppointmentDateTime ASC, AppointmentID ASC",
+    );
+    expect(reference.length).toBeGreaterThan(2);
+    expect(reference.map((row) => row.AppointmentID)).not.toContain(excluded);
+    const response = await appointments(await apiRequest("appointments?page=2&pageSize=2&technicianId=2&role=Manager", "technician", undefined,
+      { role: "Manager", userId: 1, technicianId: 2 }));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.total).toBe(reference.length);
+    expect(body.records.map((row: { appointmentId: number }) => row.appointmentId)).toEqual(reference.slice(2, 4).map((row) => row.AppointmentID));
+    expect(body.records.every((row: { technicianId: number }) => row.technicianId === 1)).toBe(true);
+    const empty = await (await appointments(await apiRequest("appointments?page=999&pageSize=1", "technician"))).json();
+    expect(empty.records).toEqual([]);
+    expect(empty.total).toBe(reference.length);
+  });
+
+  it("enforces every role/resource combination using production policy", async () => {
+    const reads = [["appointments", appointments], ["dashboard", dashboard], ["metadata", metadata],
+      ["audit", audit], ["history?entityType=Repair", history]] as const;
+    for (const [subject, allowed] of [["advisor", [200, 200, 200, 403, 403]],
+      ["technician", [200, 403, 200, 403, 403]], ["manager", [200, 200, 200, 200, 200]]] as const) {
+      for (let index = 0; index < reads.length; index++) {
+        const [path, get] = reads[index];
+        expect((await get(await apiRequest(path, subject))).status, `${subject} ${path}`).toBe(allowed[index]);
+      }
+    }
+  });
+
+  it("rechecks database role changes even with the same previously issued manager token", async () => {
+    const bearer = await token("manager");
+    const req = () => new Request("https://app.example.invalid/api/audit", { headers: { Authorization: `Bearer ${bearer}` } });
+    expect((await audit(req())).status).toBe(200);
+    await administrator.execute("UPDATE UserAccount SET RoleType='Service Advisor' WHERE UserID=1");
+    try {
+      expect((await audit(req())).status).toBe(403);
+      expect((await history(await apiRequest("history?entityType=Repair", "manager"))).status).toBe(403);
+      expect((await appointments(await apiRequest("appointments", "manager"))).status).toBe(200);
+    } finally {
+      await administrator.execute("UPDATE UserAccount SET RoleType='Manager' WHERE UserID=1");
+    }
+    expect((await audit(req())).status).toBe(200);
+  });
+
+  it("denies inactive technicians before metadata or assigned appointment reads", async () => {
+    await administrator.execute("UPDATE Technician SET ActiveStatus=0 WHERE TechnicianID=1");
+    try {
+      expect((await metadata(await apiRequest("metadata", "technician"))).status).toBe(403);
+      expect((await appointments(await apiRequest("appointments", "technician"))).status).toBe(403);
+    } finally { await administrator.execute("UPDATE Technician SET ActiveStatus=1 WHERE TechnicianID=1"); }
+  });
+
+  it("requires native SELECT on authorization profiles independently of JWT and application grants", async () => {
+    await administrator.query(`REVOKE SELECT ON \`${process.env.MYSQL_DATABASE}\`.UserAccount FROM 'shop_service'@'localhost'`);
+    try {
+      for (const [path, get] of [["appointments", appointments], ["dashboard", dashboard], ["metadata", metadata],
+        ["audit", audit], ["history?entityType=Repair", history]] as const) {
+        const response = await get(await apiRequest(path, "manager"));
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({ error: { code: "FORBIDDEN", message: "Access denied." } });
+      }
+    } finally {
+      await administrator.query(`GRANT SELECT ON \`${process.env.MYSQL_DATABASE}\`.UserAccount TO 'shop_service'@'localhost'`);
+    }
+  });
+
+  it("filters metadata by the mapped person's current role/procedure/delegation policy", async () => {
+    const tech = await metadata(await apiRequest("metadata", "technician"));
+    expect(tech.status).toBe(200);
+    const body = await tech.json();
+    expect(body.states.length).toBe(Number(await scalar("SELECT COUNT(*) FROM WorkflowState")));
+    expect(body.transitions.some((row: { procedureName: string }) => row.procedureName === "sp_CompleteRepair")).toBe(true);
+    expect(body.transitions.some((row: { procedureName: string }) => row.procedureName === "sp_OverrideRepairCompletion")).toBe(false);
+    expect(body.transitions.some((row: { procedureName: string }) => row.procedureName === "sp_DecideRepairEstimate")).toBe(false);
+    const manager = await (await metadata(await apiRequest("metadata", "manager"))).json();
+    expect(manager.transitions.some((row: { procedureName: string }) => row.procedureName === "sp_OverrideRepairCompletion")).toBe(true);
+  });
+
+  it("does not cache a revoked workflow permission in metadata", async () => {
+    await administrator.execute("DELETE FROM RoleProcedurePermission WHERE RoleType='Technician' AND ProcedureName='sp_SetRepairStatus'");
+    try {
+      const body = await (await metadata(await apiRequest("metadata", "technician"))).json();
+      expect(body.transitions.some((row: { procedureName: string }) => row.procedureName === "sp_SetRepairStatus")).toBe(false);
+    } finally {
+      await administrator.execute("INSERT INTO RoleProcedurePermission (RoleType,ProcedureName) VALUES ('Technician','sp_SetRepairStatus')");
+    }
+  });
+
+  it("executes real MySQL LIMIT/OFFSET, ordering and exact total counts", async () => {
+    const [reference] = await administrator.query<RowDataPacket[]>("SELECT AppointmentID,AppointmentDateTime FROM ServiceAppointment");
+    reference.sort((a, b) => String(a.AppointmentDateTime).localeCompare(String(b.AppointmentDateTime)) || a.AppointmentID - b.AppointmentID);
+    const response = await appointments(await apiRequest("appointments?page=2&pageSize=3"));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.total).toBe(reference.length);
+    expect(body.records.map((row: { appointmentId: number }) => row.appointmentId)).toEqual(reference.slice(3, 6).map((row) => row.AppointmentID));
+    expect(body.page).toBe(2);
+    expect(body.pageSize).toBe(3);
+    const empty = await (await appointments(await apiRequest("appointments?page=999&pageSize=1"))).json();
+    expect(empty.records).toEqual([]);
+    expect(empty.total).toBe(reference.length);
+    expect((await appointments(await apiRequest("appointments?pageSize=101"))).status).toBe(400);
+    expect((await dashboard(await apiRequest("dashboard", "manager"))).status).toBe(200);
+  });
+
+  it.each(Object.keys(historySources))("reads existing %s mirrored versions with validity/actor metadata", async (entityType) => {
+    const response = await history(await apiRequest(`history?entityType=${entityType}&pageSize=2`, "manager"));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    const source = historySources[entityType as keyof typeof historySources];
+    expect(body.total).toBe(Number(await scalar(`SELECT COUNT(*) FROM \`${source.table}\``)));
+    expect(body.records.length).toBeLessThanOrEqual(2);
+    for (const row of body.records) {
+      expect(typeof row.historyId).toBe("string");
+      expect(typeof row.version).toBe("string");
+      expect(row).toHaveProperty("validFrom");
+      expect(row).toHaveProperty("validTo");
+      expect(row).toHaveProperty("actor");
+      expect(row).toHaveProperty("timestamp");
+    }
+  });
+
+  it("filters and orders real temporal versions, preserves Snapshot unknowns and projects old/new state", async () => {
+    const { repair } = await openRepair();
+    await applied("sp_OverrideRepairCompletion", "Repair", repair, { reason: "Private history check" }, "manager");
+    const body = await (await history(await apiRequest(`history?entityType=Repair&recordId=${repair}&pageSize=1&page=1`, "manager"))).json();
+    expect(body.total).toBe(3);
+    expect(body.records[0]).toMatchObject({ recordId: { RepairID: repair }, version: "3", actor: { userId: 1 },
+      previousValue: { Status: "In Progress" }, newValue: { Status: "Completed" } });
+    expect(body.records[0].previousVersion.validTo).toBe(body.records[0].validFrom);
+    const initial = await (await history(await apiRequest(`history?entityType=Repair&recordId=${repair}&pageSize=1&page=3`, "manager"))).json();
+    expect(initial.records[0].origin).toBe("Insert");
+    expect(initial.records[0].previousValue).toBeNull();
+    const snapshot = await (await history(await apiRequest("history?entityType=Customer&recordId=1", "manager"))).json();
+    expect(snapshot.records[0]).toMatchObject({ origin: "Snapshot", actor: null, validFrom: null, previousValue: null });
+    expect(snapshot.records[0].newValue).toEqual({ CustomerID: 1 });
+    expect(JSON.stringify(snapshot)).not.toMatch(/Phone|Email|Name|SessionAccount/);
+  });
+
+  it("filters operational audit in MySQL and denies nonmanager fixture reads", async () => {
+    const id = Number(await scalar("SELECT MAX(AffectedRecordID) FROM AuditLog WHERE AffectedEntity='Repair'"));
+    const body = await (await audit(await apiRequest(`audit?entityType=Repair&entityId=${id}&pageSize=1`, "manager"))).json();
+    expect(body.total).toBe(Number(await scalar("SELECT COUNT(*) FROM AuditLog WHERE AffectedEntity='Repair' AND AffectedRecordID=?", [id])));
+    expect(body.records).toHaveLength(1);
+    expect(body.records[0]).toMatchObject({ entityType: "Repair", entityId: id });
+    expect((await history(await apiRequest("history?entityType=Repair", "technician"))).status).toBe(403);
+    expect((await history(await apiRequest("history?entityType=Repair&recordId=0", "manager"))).status).toBe(400);
+  });
+
+  it("searches complete composite history keys and orders equal snapshot timestamps deterministically", async () => {
+    const [lines] = await administrator.query<RowDataPacket[]>("SELECT EstimateID,LineNumber FROM EstimateLineItemHistory ORDER BY HistoryID LIMIT 1");
+    const key = { EstimateID: lines[0].EstimateID, LineNumber: lines[0].LineNumber };
+    const body = await (await history(await apiRequest(`history?entityType=EstimateLineItem&recordId=${encodeURIComponent(JSON.stringify(key))}`, "manager"))).json();
+    expect(body.total).toBe(Number(await scalar("SELECT COUNT(*) FROM EstimateLineItemHistory WHERE EstimateID=? AND LineNumber=?", [key.EstimateID, key.LineNumber])));
+    expect(body.records.length).toBeGreaterThan(0);
+    for (const row of body.records) expect(row.recordId).toEqual(key);
+    const [snapshots] = await administrator.query<RowDataPacket[]>("SELECT HistoryID,HistoryRecordedAt FROM CustomerHistory");
+    snapshots.sort((a, b) => String(b.HistoryRecordedAt).localeCompare(String(a.HistoryRecordedAt))
+      || (BigInt(a.HistoryID) < BigInt(b.HistoryID) ? 1 : -1));
+    const page = await (await history(await apiRequest("history?entityType=Customer&page=2&pageSize=2", "manager"))).json();
+    expect(page.records.map((row: { historyId: string }) => row.historyId)).toEqual(snapshots.slice(2, 4).map((row) => String(row.HistoryID)));
+    expect(page.total).toBe(snapshots.length);
+  });
+
+  it("retains real deleted versions and does not invent a predecessor when their key is reused", async () => {
+    const appointment = await book();
+    const estimate = await native("CALL sp_CreateRepairEstimate(?,UTC_DATE(),25,NULL)", [appointment]);
+    await native("CALL sp_CreateEstimateLineItem(?,1,'Delete fixture',1,25,NULL)", [estimate]);
+    await native("CALL sp_DeleteEstimateLineItem(?,1,NULL)", [estimate]);
+    const key = encodeURIComponent(JSON.stringify({ EstimateID: estimate, LineNumber: 1 }));
+    const path = `history?entityType=EstimateLineItem&recordId=${key}`;
+    const deleted = await (await history(await apiRequest(path, "manager"))).json();
+    expect(deleted.total).toBe(1);
+    expect(deleted.records[0]).toMatchObject({ origin: "Insert", version: "1", isCurrent: false,
+      actor: { userId: 2 }, newValue: { EstimateID: estimate, LineNumber: 1, Quantity: 1 },
+      closure: { operation: "Delete", actor: { userId: 2 } } });
+    expect(deleted.records[0].validTo).not.toBeNull();
+    await native("CALL sp_CreateEstimateLineItem(?,1,'Recreated fixture',1,25,NULL)", [estimate]);
+    const recreated = await (await history(await apiRequest(path, "manager"))).json();
+    expect(recreated.total).toBe(2);
+    expect(recreated.records[0]).toMatchObject({ origin: "Insert", version: "2", isCurrent: true,
+      previousValue: null, previousVersion: null, closure: null });
+  });
+
+  it("preserves native SELECT denial even when the test-only read scope permits a manager", async () => {
+    await administrator.query(`REVOKE SELECT ON \`${process.env.MYSQL_DATABASE}\`.RepairHistory FROM 'shop_service'@'localhost'`);
+    await closeDatabasePool();
+    try {
+      expect((await history(await apiRequest("history?entityType=Repair", "manager"))).status).toBe(403);
+    } finally {
+      await administrator.query(`GRANT SELECT ON \`${process.env.MYSQL_DATABASE}\`.RepairHistory TO 'shop_service'@'localhost'`);
+      await closeDatabasePool();
+    }
+  });
+});
