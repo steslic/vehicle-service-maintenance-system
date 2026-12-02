@@ -8,6 +8,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "auth:check": "node scripts/check-auth.mjs",
     "test": "vitest run --exclude '**/*.integration.test.ts'",
     "test:db": "vitest run tests/db.integration.test.ts",
     "test:integration": "python3 -B tests/support/run_mysql_integration.py"

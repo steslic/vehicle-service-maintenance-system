@@ -1,0 +1,326 @@
+{
+  "version": 1,
+  "common": {
+    "UserAccount": [
+      "UserID",
+      "RoleType",
+      "TechnicianID"
+    ],
+    "UserRolePolicy": [
+      "RoleType",
+      "RequiresTechnician"
+    ],
+    "Technician": [
+      "TechnicianID",
+      "ActiveStatus"
+    ],
+    "DatabasePrincipal": [
+      "SessionAccount",
+      "PrincipalType",
+      "UserID"
+    ]
+  },
+  "profiles": {
+    "operations": {
+      "ServiceAppointment": [
+        "AppointmentID",
+        "VehicleID",
+        "TechnicianID",
+        "AppointmentDateTime",
+        "Status",
+        "EstimatedDuration"
+      ],
+      "Repair": [
+        "RepairID",
+        "AppointmentID",
+        "RepairDateTime",
+        "CompletionDateTime",
+        "Status"
+      ],
+      "Part": [
+        "PartID",
+        "PartNumber",
+        "PartName",
+        "QuantityOnHand",
+        "MinimumInventoryLevel",
+        "ActiveStatus"
+      ],
+      "Invoice": [
+        "InvoiceID",
+        "AppointmentID",
+        "InvoiceDate",
+        "Status",
+        "TotalAmount"
+      ]
+    },
+    "metadata": {
+      "WorkflowState": [
+        "EntityType",
+        "Status",
+        "StatusIndicator",
+        "IsInitial",
+        "IsTerminal",
+        "LocksFinancialContent"
+      ],
+      "IndicatorValue": [
+        "IndicatorName",
+        "ValueCode",
+        "Description",
+        "DisplayOrder"
+      ],
+      "WorkflowTransition": [
+        "EntityType",
+        "FromStatus",
+        "ToStatus",
+        "ProcedureName",
+        "ProcedureIndicator",
+        "RequiresReason"
+      ],
+      "WorkflowTransitionRole": [
+        "EntityType",
+        "FromStatus",
+        "ToStatus",
+        "ProcedureName",
+        "RoleType"
+      ],
+      "RoleProcedurePermission": [
+        "RoleType",
+        "ProcedureName"
+      ],
+      "PrincipalDelegation": [
+        "SessionAccount",
+        "UserID",
+        "ProcedureName"
+      ]
+    },
+    "audit": {
+      "AuditLog": [
+        "AuditLogID",
+        "UserID",
+        "Action",
+        "Timestamp",
+        "AffectedEntity",
+        "AffectedRecordID",
+        "PreviousValue",
+        "NewValue"
+      ],
+      "IndicatorValue": [
+        "IndicatorName",
+        "ValueCode"
+      ]
+    },
+    "history": {
+      "CustomerHistory": [
+        "CustomerID",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "VehicleHistory": [
+        "VehicleID",
+        "Make",
+        "Model",
+        "Year",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "TechnicianHistory": [
+        "TechnicianID",
+        "ActiveStatus",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "PartHistory": [
+        "PartID",
+        "QuantityOnHand",
+        "MinimumInventoryLevel",
+        "ActiveStatus",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "ServiceAppointmentHistory": [
+        "AppointmentID",
+        "VehicleID",
+        "TechnicianID",
+        "AppointmentDateTime",
+        "Status",
+        "EstimatedDuration",
+        "CancellationDate",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "RepairHistory": [
+        "RepairID",
+        "AppointmentID",
+        "RepairDateTime",
+        "RepairType",
+        "LaborHours",
+        "Status",
+        "CompletionDateTime",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "RepairEstimateHistory": [
+        "EstimateID",
+        "AppointmentID",
+        "EstimateDate",
+        "Status",
+        "ApprovalDateTime",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "EstimateLineItemHistory": [
+        "EstimateID",
+        "LineNumber",
+        "Quantity",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "InvoiceHistory": [
+        "InvoiceID",
+        "AppointmentID",
+        "InvoiceDate",
+        "Status",
+        "FinalizationDateTime",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "InvoiceLineItemHistory": [
+        "InvoiceLineItemID",
+        "InvoiceID",
+        "Quantity",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ],
+      "PartsUsageHistory": [
+        "PartsUsageID",
+        "RepairID",
+        "PartID",
+        "QuantityUsed",
+        "RecordedDateTime",
+        "HistoryID",
+        "HistoryVersion",
+        "HistoryOrigin",
+        "HistoryRecordedAt",
+        "HistoryUserID",
+        "HistoryValidFrom",
+        "HistoryValidTo",
+        "HistoryIsCurrent",
+        "HistoryStartEventID",
+        "HistoryEndEventID",
+        "HistoryClosedByUserID",
+        "HistoryCloseOperation"
+      ]
+    }
+  },
+  "publicProcedures": [
+    "sp_SetServiceAppointmentStatus",
+    "sp_SetRepairStatus",
+    "sp_CompleteRepair",
+    "sp_OverrideRepairCompletion",
+    "sp_SubmitRepairEstimate",
+    "sp_ExpireRepairEstimate",
+    "sp_DecideRepairEstimate",
+    "sp_FinalizeRepairEstimate",
+    "sp_FinalizeInvoice"
+  ]
+}

@@ -188,6 +188,24 @@ transaction. See [procedure interfaces](docs/procedure-operations.md),
 [identity and reference values](docs/reference-and-identity.md),
 [temporal history](docs/temporal-audit.md), and [error diagnostics](docs/error-handling.md).
 
+## Provision the web service in an existing database
+
+The local operational GUI uses `vsm_dev_operational` on the existing MySQL server
+at `/tmp/mysql.sock`. Its private service configuration is in ignored
+`web/.env.local`; no second MySQL instance is required.
+
+Use the separate [service provisioner](scripts/provision_service.py), starting with
+`--plan` and selecting `--read-profile operations` for the dashboard. Explicit
+`--apply` creates the restricted `shop_service` login/default role, exact SELECT
+column grants, and service registration. Workflow EXECUTEs/delegations require a
+separately approved manifest of actual database user IDs. Passwords come from
+private input; reruns preserve existing credentials and refuse conflicts.
+
+See [local commands, private password configuration, optional profiles and
+recovery](docs/build-accounts.md#separate-service-provisioning). This does not
+rebuild the database, change the build/migration path, or alter the existing
+`--provision-security` command. The application never provisions accounts itself.
+
 ## Live demonstration
 
 After the fresh demo-enabled build above:

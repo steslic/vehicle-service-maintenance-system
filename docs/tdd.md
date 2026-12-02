@@ -601,6 +601,17 @@ LineTotal and document TotalAmount are intentionally stored financial values che
 
 ## 10. Database objects and SQL design
 
+The separate [service provisioning command](build-accounts.md#separate-service-provisioning)
+validates an existing schema, plans read-only by default, and applies explicitly.
+It reuses the current native roles/public procedure gates, protected service
+registration and exact person/procedure delegations. Its dedicated default role
+receives reviewed column SELECTs and only explicitly approved public EXECUTEs.
+Credentials remain private; reruns preserve passwords and refuse conflicting or
+broader authority. It does not invoke the build/reset path or change migrations,
+production SQL, or existing `--provision-security` behavior. Disposable provisioning
+and API integration tests verify the actual restricted grants and role policy.
+
+
 | Object type      | Object name                                  | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Related requirements                            |
 | ---------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
 | View             | `vw_VehicleServiceHistory`                   | Displays completed repairs and parts used for a selected vehicle.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | FR-04, RQ-02                                    |

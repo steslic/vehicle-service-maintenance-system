@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import type { RowDataPacket } from "mysql2/promise";
 
 // Real SQL, production read policy and real JWT verification against a local HTTPS
@@ -23,6 +24,14 @@ import { oidcClient } from "../src/lib/server/oidc-client";
 import { getDatabasePool, closeDatabasePool } from "../src/lib/server/db";
 import { historySources } from "../src/lib/server/history-sources";
 import { administrator, apiRequest, book, issuer, manager, native, scalar, startFixture, stopFixture, technician, token } from "./support/api-fixture";
+
+const servicePolicy = JSON.parse(readFileSync(new URL("../../scripts/service-access-policy.json", import.meta.url), "utf8")) as {
+  common: Record<string, string[]>; profiles: Record<string, Record<string, string[]>>;
+};
+function serviceColumns(table: string) {
+  const columns = new Set([servicePolicy.common, ...Object.values(servicePolicy.profiles)].flatMap((profile) => profile[table] ?? []));
+  return [...columns].map((column) => "`" + column + "`").join(",");
+}
 
 beforeAll(startFixture, 30000);
 afterAll(stopFixture, 15000);
@@ -119,11 +128,11 @@ describe("real MySQL stored procedures and protected identity", () => {
 
   it("preserves native EXECUTE denial independently of delegation", async () => {
     const id = await book();
-    await administrator.query(`REVOKE EXECUTE ON PROCEDURE \`${process.env.MYSQL_DATABASE}\`.sp_SetServiceAppointmentStatus FROM 'shop_service'@'localhost'`);
+    await administrator.query(`REVOKE EXECUTE ON PROCEDURE \`${process.env.MYSQL_DATABASE}\`.sp_SetServiceAppointmentStatus FROM 'shop_service_calls'@'%'`);
     try {
       expect((await action("sp_SetServiceAppointmentStatus", "ServiceAppointment", id, { status: "Checked In" })).status).toBe(403);
     } finally {
-      await administrator.query(`GRANT EXECUTE ON PROCEDURE \`${process.env.MYSQL_DATABASE}\`.sp_SetServiceAppointmentStatus TO 'shop_service'@'localhost'`);
+      await administrator.query(`GRANT EXECUTE ON PROCEDURE \`${process.env.MYSQL_DATABASE}\`.sp_SetServiceAppointmentStatus TO 'shop_service_calls'@'%'`);
     }
   });
 
@@ -279,7 +288,7 @@ describe("real MySQL reads under the production authorization policy", () => {
   });
 
   it("requires native SELECT on authorization profiles independently of JWT and application grants", async () => {
-    await administrator.query(`REVOKE SELECT ON \`${process.env.MYSQL_DATABASE}\`.UserAccount FROM 'shop_service'@'localhost'`);
+    await administrator.query(`REVOKE SELECT (${serviceColumns("UserAccount")}) ON \`${process.env.MYSQL_DATABASE}\`.UserAccount FROM 'shop_service_calls'@'%'`);
     try {
       for (const [path, get] of [["appointments", appointments], ["dashboard", dashboard], ["metadata", metadata],
         ["audit", audit], ["history?entityType=Repair", history]] as const) {
@@ -288,7 +297,7 @@ describe("real MySQL reads under the production authorization policy", () => {
         expect(await response.json()).toEqual({ error: { code: "FORBIDDEN", message: "Access denied." } });
       }
     } finally {
-      await administrator.query(`GRANT SELECT ON \`${process.env.MYSQL_DATABASE}\`.UserAccount TO 'shop_service'@'localhost'`);
+      await administrator.query(`GRANT SELECT (${serviceColumns("UserAccount")}) ON \`${process.env.MYSQL_DATABASE}\`.UserAccount TO 'shop_service_calls'@'%'`);
     }
   });
 
@@ -411,12 +420,12 @@ describe("real MySQL reads under the production authorization policy", () => {
   });
 
   it("preserves native SELECT denial even when the test-only read scope permits a manager", async () => {
-    await administrator.query(`REVOKE SELECT ON \`${process.env.MYSQL_DATABASE}\`.RepairHistory FROM 'shop_service'@'localhost'`);
+    await administrator.query(`REVOKE SELECT (${serviceColumns("RepairHistory")}) ON \`${process.env.MYSQL_DATABASE}\`.RepairHistory FROM 'shop_service_calls'@'%'`);
     await closeDatabasePool();
     try {
       expect((await history(await apiRequest("history?entityType=Repair", "manager"))).status).toBe(403);
     } finally {
-      await administrator.query(`GRANT SELECT ON \`${process.env.MYSQL_DATABASE}\`.RepairHistory TO 'shop_service'@'localhost'`);
+      await administrator.query(`GRANT SELECT (${serviceColumns("RepairHistory")}) ON \`${process.env.MYSQL_DATABASE}\`.RepairHistory TO 'shop_service_calls'@'%'`);
       await closeDatabasePool();
     }
   });
@@ -554,7 +563,7 @@ describe("Day 4 operational metrics and drill-downs against real MySQL", () => {
   });
 
   it("keeps native Invoice SELECT independent from a valid token and dashboard policy", async () => {
-    await administrator.query(`REVOKE SELECT ON \`${process.env.MYSQL_DATABASE}\`.Invoice FROM 'shop_service'@'localhost'`);
+    await administrator.query(`REVOKE SELECT (${serviceColumns("Invoice")}) ON \`${process.env.MYSQL_DATABASE}\`.Invoice FROM 'shop_service_calls'@'%'`);
     await closeDatabasePool();
     try {
       for (const [path, get] of [["dashboard", dashboard], ["invoices", invoices]] as const) {
@@ -563,7 +572,7 @@ describe("Day 4 operational metrics and drill-downs against real MySQL", () => {
         expect(await response.json()).toEqual({ error: { code: "FORBIDDEN", message: "Access denied." } });
       }
     } finally {
-      await administrator.query(`GRANT SELECT ON \`${process.env.MYSQL_DATABASE}\`.Invoice TO 'shop_service'@'localhost'`);
+      await administrator.query(`GRANT SELECT (${serviceColumns("Invoice")}) ON \`${process.env.MYSQL_DATABASE}\`.Invoice TO 'shop_service_calls'@'%'`);
       await closeDatabasePool();
     }
   });
@@ -601,6 +610,22 @@ async function browserLogin(subject = "advisor", mode = "") {
 }
 
 describe("server-managed OIDC login and session integration", () => {
+  it("keeps browser login closed with a local error redirect when required setup is missing", async () => {
+    const appUrl = process.env.OIDC_APP_URL;
+    delete process.env.OIDC_APP_URL;
+    try {
+      const request = sessionRequest("auth/login", "", {});
+      request.headers.set("Accept", "text/html");
+      const response = await login(request);
+      expect(response.status).toBe(303);
+      expect(response.headers.get("Location")).toBe("/auth/error?reason=unavailable");
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    } finally {
+      if (appUrl === undefined) delete process.env.OIDC_APP_URL;
+      else process.env.OIDC_APP_URL = appUrl;
+    }
+  });
   it("validates the local provider code response", async () => {
     const flow = await startLogin();
     const id = cookieId(new Request("https://app.example.invalid", { headers: { Cookie: flow.cookie } }), TRANSACTION_COOKIE)!;

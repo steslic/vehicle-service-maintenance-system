@@ -61,6 +61,44 @@ describe("OIDC route boundaries", () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: { code: "AUTHENTICATION_UNAVAILABLE", message: "Service temporarily unavailable." } });
   });
+  it("shows the browser error page when all setup is missing, without choosing a Host or returnTo redirect", async () => {
+    for (const name of ["OIDC_APP_URL", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIS_URL", "OIDC_SESSION_SECRET",
+      "WORKFLOW_AUTH_ISSUER", "WORKFLOW_AUTH_AUDIENCE", "WORKFLOW_AUTH_JWKS_URL", "WORKFLOW_AUTH_SUBJECTS_JSON"]) vi.stubEnv(name, "");
+    const response = await login(post("login?returnTo=https://attacker.invalid", { Accept: "text/html", Host: "attacker.invalid", Origin: "https://app.example.invalid" }));
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe("/auth/error?reason=unavailable");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(client).not.toHaveBeenCalled();
+    expect(store.save).not.toHaveBeenCalled();
+  });
+  it("shows the browser error page on provider/Redis unavailability without exposing the cause", async () => {
+    store.save.mockRejectedValueOnce(new ApiError(503, "AUTHENTICATION_UNAVAILABLE", "private-secret-sentinel"));
+    const response = await login(post("login", { Origin: "https://app.example.invalid", Accept: "text/html,application/xhtml+xml" }));
+    expect(response.headers.get("Location")).toBe("/auth/error?reason=unavailable");
+    expect(await response.text()).not.toContain("private-secret-sentinel");
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+  it("preserves structured 503 responses when the caller refuses HTML", async () => {
+    vi.stubEnv("OIDC_CLIENT_SECRET", "");
+    const response = await login(post("login", { Origin: "https://app.example.invalid", Accept: "text/html;q=0,application/json" }));
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe("AUTHENTICATION_UNAVAILABLE");
+  });
+  it("preserves the origin check for browser form submissions", async () => {
+    const response = await login(post("login", { Origin: "https://evil.invalid", Accept: "text/html" }));
+    expect(response.status).toBe(403);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(client).not.toHaveBeenCalled();
+  });
+  it("shows the callback error page if configuration disappears during a browser login", async () => {
+    vi.stubEnv("OIDC_APP_URL", "");
+    const response = await callback(new Request("https://app.example.invalid/api/auth/callback?code=private-code", { headers: { Accept: "text/html" } }));
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe("/auth/error?reason=unavailable");
+    expect(store.load).not.toHaveBeenCalled();
+  });
   it("rejects an expired transaction before exchanging a code", async () => {
     const response = await callback(new Request("https://app.example.invalid/api/auth/callback?code=old&state=old", { headers: { Cookie: `${TRANSACTION_COOKIE}=${id}` } }));
     expect(response.headers.get("Location")).toContain("reason=sign_in_failed");

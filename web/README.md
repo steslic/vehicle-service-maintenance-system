@@ -70,16 +70,18 @@ For **Auth0**, use the tenant dashboard with these settings:
    Identifier as `WORKFLOW_AUTH_AUDIENCE`. Use **RS256** signing. Set the API’s
    access-token expiration and browser-flow expiration to **900 seconds or less**.
    The existing API verifier requires `typ=at+jwt`, `sub`, `iat`, `exp`, the exact
-   issuer/audience, and a maximum age of 15 minutes. Select the **IETF JWT Profile
-   for OAuth 2.0 Access Tokens (RFC 9068)** in the tenant **Settings → Advanced →
-   Access Token Profile** controls (or the equivalent API profile control exposed
-   by your tenant). Verify that your API actually issues `at+jwt`; the default
-   Auth0 `JWT` profile is rejected. This is a provider change, not an application
-   verification exception. See [Auth0’s profile instructions](https://support.auth0.com/center/s/article/receive-the-client-id-claim-instead-of-the-azp-claim-in-an-auth0-access-token).
+   issuer/audience, and a maximum age of 15 minutes. For the selected API, open
+   **Access Token Settings → JSON Web Token (JWT) Profile**, select **RFC 9068**,
+   and save. Its token dialect is `rfc9068_profile` (or `rfc9068_profile_authz`
+   when including provider permissions). Verify that the API issues `at+jwt`;
+   the default Auth0 `JWT` profile is rejected. This is a provider setting, not an
+   application verification exception. See [Configure Access Token Profile](https://auth0.com/docs/get-started/apis/configure-access-token-profile)
+   and [profile differences](https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles).
 2. Under **Applications → Applications**, create/select a **Regular Web
    Application**. Enable the **Authorization Code** grant. Under the application’s
    **Credentials / Application Authentication** settings select **Client Secret
-   (Basic)** (`client_secret_basic`). Configure RS256 ID tokens. Copy its Client
+   (Basic)** (`client_secret_basic`), then save. See [Credential Settings](https://auth0.com/docs/get-started/applications/credentials).
+   Configure RS256 ID tokens. Copy its Client
    ID and Client Secret into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` using your
    server secret-management process. This application requests `openid` plus the
    configured API audience; it always sends S256 PKCE, state, and nonce. It does
@@ -119,6 +121,77 @@ discovery/JWKS and an RP-Initiated Logout endpoint. It must accept the API
 `audience` authorization parameter and issue the existing RFC 9068 API-token
 profile. Providers using a different resource-selection convention need a
 reviewed integration change; do not weaken token verification to make them fit.
+
+### Sign-in troubleshooting
+
+`AUTHENTICATION_UNAVAILABLE` is a fail-closed response, not a provider login
+rejection by itself. With no env file or inherited authentication variables,
+`POST /api/auth/login` first calls `sessionConfiguration()`: missing
+`OIDC_APP_URL` fails its HTTPS URL check before provider discovery, Redis,
+PKCE/callback handling, JWT verification or database access. All nine auth
+variables are required; setting only the web-client ID/secret is insufficient.
+No provider is selected when the issuer is absent, so provider compatibility
+cannot be inferred from this response.
+
+From **web/** run:
+
+```bash
+npm run auth:check
+# For next build/start environment-file selection:
+npm run auth:check -- --production
+```
+
+The command uses Next.js env-file loading for the current working directory and
+selected mode. Inherited variables take precedence, followed by the matching
+`.env.development.local`/`.env.production.local`, `.env.local`, mode-specific env
+file, then `.env`. In test mode Next.js omits `.env.local`. The checker reports
+only known variable names, status, and fixed guidance; no values, subjects,
+credentials or raw parser errors are printed. Exit code 1 means a required value
+is missing or invalid. Exit code 0 validates syntax only, not the provider's
+client credentials, token profile, Redis availability or database permissions.
+It makes no network requests and writes no files.
+
+To complete an unconfigured installation:
+
+1. If absent, copy `web/.env.example` to **web/.env.local**, not the repository
+   root. Fill the values locally through your normal secret-management process;
+   do not paste secrets into chat. The complete authentication variable set is:
+   `OIDC_APP_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIS_URL`,
+   `OIDC_SESSION_SECRET`, `WORKFLOW_AUTH_ISSUER`, `WORKFLOW_AUTH_AUDIENCE`,
+   `WORKFLOW_AUTH_JWKS_URL`, and `WORKFLOW_AUTH_SUBJECTS_JSON`.
+2. Complete the Auth0 web-application/API steps above, using **Client Secret
+   (Basic)**, RS256 ID tokens and the API's **RFC 9068** access-token profile.
+   Set the API Identifier as `WORKFLOW_AUTH_AUDIENCE`; the web application’s
+   Client ID is a different setting. Use the exact issuer and its reviewed
+   discovery `jwks_uri`. Configure the actual provider subjects to existing
+   reviewed UserAccount IDs; an empty mapping object denies every user.
+3. For a local demo set `OIDC_APP_URL=https://localhost:3000`. Register exactly
+   `https://localhost:3000/api/auth/callback` in **Allowed Callback URLs**, and
+   `https://localhost:3000/signed-out` in **Allowed Logout URLs**. Match scheme,
+   hostname and port; do not mix localhost and 127.0.0.1 during the flow.
+4. Supply a reachable dedicated Redis 6.2+ URL and a fresh 64-hex-character
+   session encryption key. See Redis/HTTPS setup below. Do not change MySQL
+   accounts/grants to address an authentication-configuration failure.
+5. Run `npm run auth:check`, stop/restart Next.js with
+   `npm run dev -- --experimental-https`, trust the local certificate, and open
+   **https://localhost:3000/dashboard**. Starting the app using plain
+   `npm run dev` does not enable HTTPS. In production use the actual canonical
+   HTTPS origin and a correctly configured trusted proxy.
+
+| Where it fails | What to check after local syntax passes |
+| --- | --- |
+| Before the provider redirect | Exact HTTPS issuer/JWKS metadata, network/TLS reachability, and Redis connection/ACLs. A syntax check does not test these services. |
+| Provider rejects the login request | Confidential Regular Web Application, enabled Authorization Code grant/connection, correct client ID, API audience and exact callback registration. |
+| Browser returns from provider but sign-in fails | Correct client secret and Basic method; HTTPS cookies and identical origin throughout the flow; shared Redis/encryption key across instances; unexpired state/nonce/PKCE transaction. Start a fresh Sign In after an expired/consumed callback. |
+| Access-token verification fails | RS256/ES256 API access token with `typ=at+jwt`, exact issuer/API audience, valid `sub`/`iat`/`exp`, maximum age 15 minutes. An ID token or Auth0's default `JWT` access-token profile is rejected. |
+| Access denied after login | Reviewed subject mapping, current UserAccount role/technician profile and existing service delegations/read grants. Provider roles/groups cannot override these. |
+
+Browser form submissions that encounter unavailable setup/services now redirect
+only to the fixed local `/auth/error?reason=unavailable` page. They never receive
+an authenticated session. JSON/API callers retain the sanitized `503` response,
+and `/api/auth/session` remains `503` until required configuration is present.
+The browser is not given env values, missing-variable inventories, upstream
+errors, or a returnTo/Host-selected redirect. Origin/CSRF checks remain enforced.
 
 ### Redis and HTTPS setup
 
@@ -197,56 +270,57 @@ logs to redact callback query strings, Authorization/Cookie headers and Set-Cook
 authorization codes appear in the standard callback URL. Error pages expose only
 fixed messages, never provider error descriptions or driver details.
 
-## Service account and current setup blocker
+## Explicit service account setup
 
-The repository does **not** automatically provision `shop_service`. Its native
-login, restricted role, principal registration, and delegation appear only in the
-[service setup example](../docs/reference-and-identity.md#service-setup-example).
-The optional demo accounts are people, not service accounts. No local environment
-file was present when this stage was implemented. Live service-account connectivity
-and grants therefore remain unverified; a socket's existence does not prove either.
+The local operational environment uses `vsm_dev_operational` on the existing
+MySQL server through `/tmp/mysql.sock`. Keep the service password in private,
+ignored `.env.local`; the application uses no second MySQL instance.
 
-Before live validation:
+The application uses `shop_service`; it never falls back to an administrator,
+owner, or demo-person connection. Use the separate
+[provisioning instructions](../docs/build-accounts.md#separate-service-provisioning)
+to configure an **existing** database without rebuilding it. Builds, migrations,
+and `build.py --provision-security` do not automatically create this service.
 
-1. Confirm the intended existing MySQL instance, its socket (or TCP address), and
-   exact schema name. Fill in those values in `.env.local`.
-2. Obtain the existing `shop_service` secret through your local secret-management
-   process and put it only in `.env.local` or server runtime environment variables.
-3. Connect **as the service**, using a password prompt, to inspect its own identity
-   and native/default-role grants. Substitute the confirmed socket and schema:
+For the dashboard and operational lists, select `--read-profile operations`.
+The command validates the current schema, displays a read-only `--plan`, and
+requires explicit `--apply` to create the login/default role, grant exact SELECT
+columns, and register `DatabasePrincipal` as `Service` with NULL `UserID`.
+A new password is entered privately; no existing password is reset. Set that same
+password in ignored `web/.env.local` as `MYSQL_PASSWORD`, together with
+`MYSQL_USER=shop_service`, the confirmed socket, and selected database. Restart
+Next.js after changing its environment.
 
-   ```bash
-   /usr/local/mysql/bin/mysql --no-defaults --protocol=SOCKET \
-     --socket=/absolute/confirmed/mysql.sock --user=shop_service -p \
-     --database=vehicle_service_maintenance
-   ```
+Additional API profiles (`metadata`, `audit`, `history`) are explicit opt-ins.
+Workflow execution also requires a reviewed `--delegations` JSON file of actual
+target-database user IDs and approved public procedure names. Omitted delegations
+mean read-only service provisioning. The existing TypeScript read policy and
+MySQL authorization checks still restrict every authenticated person's access.
+The machine-readable [column inventory](../scripts/service-access-policy.json)
+is shared with the real API integration fixture.
 
-   ```sql
-   SELECT USER(), CURRENT_USER(), CURRENT_ROLE(), DATABASE();
-   SHOW GRANTS;
-   SELECT 1 AS ok;
-   ```
+After provisioning, inspect the service from an interactive local terminal. Use
+the same verified database selected during provisioning; the standard project
+database name may differ from your local build target:
 
-4. If the login, default role, or service registration is missing, have the database
-   owner review and perform the linked **explicit service setup** for the selected
-   database and exact session host. The documented example creates `shop_service`,
-   `shop_service_calls`, assigns/defaults that role, grants only its three named
-   public procedure EXECUTEs, registers a `DatabasePrincipal` of type `Service`
-   with NULL `UserID`, and adds separately reviewed per-person/per-operation
-   `PrincipalDelegation` rows. Replace its sample database/password and review
-   actor mappings; do not copy fixture actor IDs into a real deployment. Do not
-   rerun CREATE statements against existing principals or silently broaden grants.
-5. Verify effective role grants with the database owner. No global/admin privileges,
-   grant options, business-table DML, internal routine EXECUTE, or policy/context/
-   audit/history writes are appropriate. The health probe needs no table SELECT
-   and invokes no stored procedure; the login must be permitted to select the
-   configured schema. The example's schema-scoped routine grants provide access.
-6. Run `npm run test:db`, then request `/api/health` from the running app.
+```bash
+/usr/local/mysql/bin/mysql --no-defaults --protocol=SOCKET \
+  --socket=/tmp/mysql.sock --user=shop_service -p \
+  --database="$VSM_DATABASE"
+```
 
-No account, grant, delegation, or database SQL was changed by this application.
-The application never uses root, admin, developer, or a demo-person login as a
-fallback. Review the policy and read dependencies below before provisioning read
-grants; health success alone does not authorize business reads.
+```sql
+SELECT USER(), CURRENT_USER(), CURRENT_ROLE(), DATABASE();
+SHOW GRANTS;
+SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%';
+SELECT 1 AS ok;
+```
+
+Then run `npm run test:db`, start the configured HTTPS app, and sign in.
+Health alone does not verify business read authorization. `npm run test:db` is an
+explicit, read-only check of the configured local service account. The full
+`npm run test:integration` suite uses private disposable servers and never mutates
+the configured local database.
 
 ## Read-authorization policy
 
@@ -302,11 +376,10 @@ authorized reads. Workflow procedures remain authoritative for writes.
 
 ### Native service read dependencies
 
-The documented service setup example is EXECUTE-only and does not provision this
-read interface. The database owner must review the matrix and grant `shop_service`
-(or its dedicated default role) SELECT on only the columns actually referenced by
-these readers in the selected schema. The following is a dependency inventory,
-not a request for schema-wide SELECT or human role membership:
+The separate service provisioner grants these explicit column dependencies to
+`shop_service_calls` in the selected schema. Select the required read profiles
+after reviewing the matrix. No schema-wide SELECT or human role membership is
+granted:
 
 | Reader | Required SELECT objects in addition to the common profile check |
 | --- | --- |
@@ -993,8 +1066,8 @@ MySQL/Redis and removes temporary data and credentials on exit.
 
 | Layer | Verification | Result |
 | --- | --- | --- |
-| Focused unit tests | Mocked identity or SQL/JWKS transport where documented; real policy and cryptographic tests | **482 passed** |
-| Disposable integration | Real MySQL schema/grants/procedures/policy, Redis session store and HTTPS OIDC code flow | **63 passed** |
+| Focused unit tests | Mocked identity or SQL/JWKS transport where documented; real policy and cryptographic tests | **499 passed** |
+| Disposable integration | Real MySQL schema/grants/procedures/policy, Redis session store and HTTPS OIDC code flow | **64 passed** |
 | Local token verification | Real HTTPS JWKS fetch, trusted test CA, signed JWTs and issuer/audience/time/signature checks | Passed with a local test issuer |
 | Fresh database build | Existing 52 SQL assertions and 281-object schema contract | Passed |
 | TypeScript / production Webpack build | No database or provider credentials required | Passed |

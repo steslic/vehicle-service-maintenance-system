@@ -5,6 +5,7 @@ Uses the repository's private-server bootstrap, not its full regression suite.
 """
 
 from pathlib import Path
+import json
 import os
 import shutil
 import socket
@@ -84,39 +85,32 @@ def main():
             ("mgr_mike", manager_password, "role_manager"),
             ("tech_ben", technician_password, "role_technician"),
         ]
-        statements = [f"CREATE USER 'shop_service'@'localhost' IDENTIFIED BY '{service_password}';"]
+        statements = []
         for user, password, role in principals:
             statements += [f"CREATE USER '{user}'@'localhost' IDENTIFIED BY '{password}';",
                            f"GRANT '{role}' TO '{user}'@'localhost';",
                            f"SET DEFAULT ROLE '{role}' TO '{user}'@'localhost';"]
-        procedures = [
-            "sp_SetServiceAppointmentStatus", "sp_SetRepairStatus", "sp_CompleteRepair",
-            "sp_OverrideRepairCompletion", "sp_SubmitRepairEstimate", "sp_ExpireRepairEstimate",
-            "sp_DecideRepairEstimate", "sp_FinalizeRepairEstimate", "sp_FinalizeInvoice",
-        ]
-        for procedure in procedures:
-            statements.append(f"GRANT EXECUTE ON PROCEDURE `{database}`.{procedure} TO 'shop_service'@'localhost';")
-        tables = [
-            "ServiceAppointment", "Repair", "Part", "Invoice", "AuditLog", "IndicatorValue", "UserAccount", "UserRolePolicy",
-            "Technician", "DatabasePrincipal", "RoleProcedurePermission", "PrincipalDelegation",
-            "WorkflowState", "WorkflowTransition", "WorkflowTransitionRole",
-        ]
-        histories = ["Customer", "Vehicle", "Technician", "Part", "ServiceAppointment", "Repair",
-                     "RepairEstimate", "EstimateLineItem", "Invoice", "InvoiceLineItem", "PartsUsage"]
-        tables += [name + "History" for name in histories]
-        for table in tables:
-            statements.append(f"GRANT SELECT ON `{database}`.`{table}` TO 'shop_service'@'localhost';")
-        statements += [
-            f"USE `{database}`;",
-            "INSERT INTO DatabasePrincipal (SessionAccount, PrincipalType, UserID) VALUES ('shop_service@localhost','Service',NULL);",
-            "INSERT INTO PrincipalDelegation (SessionAccount, UserID, ProcedureName) "
-            "SELECT 'shop_service@localhost', u.UserID, permission.ProcedureName "
-            "FROM UserAccount u JOIN RoleProcedurePermission permission ON permission.RoleType=u.RoleType "
-            "WHERE u.UserID IN (1,2,3) AND permission.ProcedureName IN (" + ",".join("'"+name+"'" for name in procedures) + ");",
-        ]
         result = fixture.admin_sql("\n".join(statements), check=False)
         if result.returncode:
             raise RuntimeError("Private test account provisioning failed")
+
+        # Exercise the production provisioner instead of granting a broader
+        # test-only service identity. User IDs come from this disposable DB.
+        procedures = json.loads((ROOT / 'scripts/service-access-policy.json').read_text())['publicProcedures']
+        approved = fixture.admin_sql(f"USE `{database}`; SELECT JSON_OBJECT('userId',u.UserID,'procedure',p.ProcedureName) "
+            "FROM UserAccount u JOIN RoleProcedurePermission p ON p.RoleType=u.RoleType "
+            "WHERE u.Username IN ('sa_amy','tech_ben','mgr_mike') AND p.ProcedureName IN (" +
+            ','.join("'" + name + "'" for name in procedures) + ');').stdout
+        manifest = fixture.server_dir / 'approved-delegations.json'
+        manifest.write_text(json.dumps([json.loads(line) for line in approved.splitlines()]))
+        provision = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/provision_service.py'),
+            '--mysql', fixture.mysql, '--socket', fixture.socket, '--database', database,
+            '--read-profile', 'operations', '--read-profile', 'metadata', '--read-profile', 'audit',
+            '--read-profile', 'history', '--delegations', str(manifest), '--apply'],
+            env=dict(env, VSM_SERVICE_PASSWORD=service_password), text=True, capture_output=True, timeout=120)
+        if provision.returncode:
+            raise RuntimeError('Private service provisioning failed')
+        print('Private service: exact column grants and approved workflow delegations provisioned by the separate command.', flush=True)
 
         config = fixture.server_dir / "tls.cnf"
         config.write_text("[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n"
@@ -129,7 +123,7 @@ def main():
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         key.chmod(0o600)
         env = {key: value for key, value in os.environ.items()
-               if not key.startswith(("MYSQL_", "WORKFLOW_AUTH_", "OIDC_", "VSM_ADMIN_"))}
+               if not key.startswith(("MYSQL_", "WORKFLOW_AUTH_", "OIDC_", "VSM_ADMIN_", "VSM_SERVICE_"))}
         env.update({
             "VSM_WEB_PRIVATE_FIXTURE": "1", "MYSQL_USER": "shop_service", "MYSQL_PASSWORD": service_password,
             "MYSQL_DATABASE": database, "MYSQL_SOCKET_PATH": fixture.socket,

@@ -17,6 +17,21 @@ function clearCookie(response: NextResponse, name: string) {
   response.cookies.set(name, "", { ...COOKIE_OPTIONS, maxAge: 0 });
 }
 
+function authenticationFailure(request: Request, error: unknown): Response {
+  const html = request.headers.get("accept")?.toLowerCase().split(",").some((entry) => {
+    const [type, ...parameters] = entry.trim().split(";");
+    return type === "text/html" && !parameters.some((parameter) => /^\s*q=0(?:\.0*)?\s*$/.test(parameter));
+  });
+  if (html && error instanceof ApiError && error.status === 503 && error.code === "AUTHENTICATION_UNAVAILABLE") {
+    // Configuration may be missing, so neither an env URL nor the request Host
+    // can safely select a destination. This fixed relative path stays local.
+    return new NextResponse(null, { status: 303, headers: {
+      Location: "/auth/error?reason=unavailable", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+    } });
+  }
+  return errorResponse(error);
+}
+
 export async function login(request: Request): Promise<Response> {
   try {
     checkSessionOrigin(request, true);
@@ -35,12 +50,12 @@ export async function login(request: Request): Promise<Response> {
     const response = redirect(url);
     response.cookies.set(TRANSACTION_COOKIE, transaction, { ...COOKIE_OPTIONS, maxAge: 600 });
     return response;
-  } catch (error) { return errorResponse(error); }
+  } catch (error) { return authenticationFailure(request, error); }
 }
 
 export async function callback(request: Request): Promise<Response> {
   let origin: string;
-  try { origin = oidcConfiguration().origin; } catch (error) { return errorResponse(error); }
+  try { origin = oidcConfiguration().origin; } catch (error) { return authenticationFailure(request, error); }
   try {
     // Reconstruct the callback from canonical configuration, never Host/returnTo.
     if (new URL(request.url).origin !== origin) throw new ApiError(401, "INVALID_CALLBACK", "Sign in again.");
