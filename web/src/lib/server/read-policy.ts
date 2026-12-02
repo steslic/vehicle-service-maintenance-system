@@ -2,13 +2,14 @@ import "server-only";
 import policy from "./read-policy.json";
 import { ApiError } from "./api-errors";
 
-export type ReadResource = "appointments" | "dashboard" | "metadata" | "audit" | "history";
+export type ReadResource = "appointments" | "dashboard" | "repairs" | "parts" | "invoices" | "metadata" | "audit" | "history";
 export type ReadScope = "shop" | "assigned" | "workflow";
 export type ReadAccess<R extends ReadResource = ReadResource> = Readonly<{ userId: number; resource: R }>;
 
 // Scope kinds supported by the query implementations, not role permissions.
 const supported: Record<ReadResource, readonly ReadScope[]> = {
   appointments: ["shop", "assigned"], dashboard: ["shop"], metadata: ["workflow"], audit: ["shop"], history: ["shop"],
+  repairs: ["shop"], parts: ["shop"], invoices: ["shop"],
 };
 function invalidPolicy(): never {
   throw new ApiError(503, "READ_AUTHORIZATION_UNAVAILABLE", "Service temporarily unavailable.");

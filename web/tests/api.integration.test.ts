@@ -5,13 +5,17 @@ import type { RowDataPacket } from "mysql2/promise";
 // issuer. No authentication, authorization, SQL driver or stored procedure mocks.
 import { GET as appointments } from "../src/app/api/appointments/route";
 import { GET as dashboard } from "../src/app/api/dashboard/route";
+import { GET as repairs } from "../src/app/api/repairs/route";
+import { GET as parts } from "../src/app/api/parts/route";
+import { GET as invoices } from "../src/app/api/invoices/route";
+import { dashboardLinks } from "../src/lib/operational-contract";
 import { GET as metadata } from "../src/app/api/metadata/route";
 import { GET as history } from "../src/app/api/history/route";
 import { GET as audit } from "../src/app/api/audit/route";
 import { POST as workflow } from "../src/app/api/workflow/actions/route";
 import { getDatabasePool, closeDatabasePool } from "../src/lib/server/db";
 import { historySources } from "../src/lib/server/history-sources";
-import { administrator, apiRequest, book, issuer, native, scalar, startFixture, stopFixture, technician, token } from "./support/api-fixture";
+import { administrator, apiRequest, book, issuer, manager, native, scalar, startFixture, stopFixture, technician, token } from "./support/api-fixture";
 
 beforeAll(startFixture, 30000);
 afterAll(stopFixture, 15000);
@@ -234,9 +238,9 @@ describe("real MySQL reads under the production authorization policy", () => {
 
   it("enforces every role/resource combination using production policy", async () => {
     const reads = [["appointments", appointments], ["dashboard", dashboard], ["metadata", metadata],
-      ["audit", audit], ["history?entityType=Repair", history]] as const;
-    for (const [subject, allowed] of [["advisor", [200, 200, 200, 403, 403]],
-      ["technician", [200, 403, 200, 403, 403]], ["manager", [200, 200, 200, 200, 200]]] as const) {
+      ["audit", audit], ["history?entityType=Repair", history], ["repairs", repairs], ["parts", parts], ["invoices", invoices]] as const;
+    for (const [subject, allowed] of [["advisor", [200, 200, 200, 403, 403, 200, 200, 200]],
+      ["technician", [200, 403, 200, 403, 403, 403, 403, 403]], ["manager", [200, 200, 200, 200, 200, 200, 200, 200]]] as const) {
       for (let index = 0; index < reads.length; index++) {
         const [path, get] = reads[index];
         expect((await get(await apiRequest(path, subject))).status, `${subject} ${path}`).toBe(allowed[index]);
@@ -406,6 +410,153 @@ describe("real MySQL reads under the production authorization policy", () => {
       expect((await history(await apiRequest("history?entityType=Repair", "manager"))).status).toBe(403);
     } finally {
       await administrator.query(`GRANT SELECT ON \`${process.env.MYSQL_DATABASE}\`.RepairHistory TO 'shop_service'@'localhost'`);
+      await closeDatabasePool();
+    }
+  });
+});
+
+describe("Day 4 operational metrics and drill-downs against real MySQL", () => {
+  async function readDashboard() {
+    const response = await dashboard(await apiRequest("dashboard", "manager"));
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+  async function invoiceFixture(invoiceDate: string, amount: string, finalize: boolean) {
+    const { appointment, repair } = await openRepair();
+    await applied("sp_OverrideRepairCompletion", "Repair", repair, { reason: "Private dashboard fixture" }, "manager");
+    await applied("sp_SetServiceAppointmentStatus", "ServiceAppointment", appointment, { status: "Completed" });
+    const invoice = await native("CALL sp_CreateInvoice(?,?,?,NULL)", [appointment, invoiceDate, amount]);
+    await native("CALL sp_CreateInvoiceLineItem(?,'Metric fixture',1,?,NULL)", [invoice, amount]);
+    if (finalize) await applied("sp_FinalizeInvoice", "Invoice", invoice);
+    return invoice;
+  }
+
+  it("sums finalized invoice value on InvoiceDate exactly, excludes drafts/other days and handles an empty revenue day", async () => {
+    // Production SQL has no revenue-recognition or payment policy. This tests
+    // the explicitly labelled invoice-value report, not a cash-receipt rule.
+    const before = await readDashboard();
+    const date = before.date;
+    const priorDate = String(await scalar("SELECT DATE_FORMAT(UTC_DATE()-INTERVAL 1 DAY,'%Y-%m-%d')"));
+    const first = await invoiceFixture(date, "0.10", true);
+    const second = await invoiceFixture(date, "0.20", true);
+    const draft = await invoiceFixture(date, "999.99", false);
+    const prior = await invoiceFixture(priorDate, "88.88", true);
+    const result = await readDashboard();
+    const cents = (value: string) => BigInt(value.replace(".", ""));
+    expect(cents(result.daily.revenue)).toBe(cents(before.daily.revenue) + 30n);
+    expect(result.daily.revenue).toBe(String(await scalar("SELECT CAST(COALESCE(SUM(TotalAmount),0) AS CHAR) FROM Invoice WHERE Status='Finalized' AND InvoiceDate=?", [date])));
+    const response = await invoices(await apiRequest(`invoices?date=${date}&status=Finalized&pageSize=100`, "manager"));
+    expect(response.status).toBe(200);
+    const ids = (await response.json()).records.map((row: { invoiceId: number }) => row.invoiceId);
+    expect(ids).toContain(first);
+    expect(ids).toContain(second);
+    expect(ids).not.toContain(draft);
+    expect(ids).not.toContain(prior);
+    // Verify the empty-day SUM also returns zero with the real DECIMAL type.
+    expect(String(await scalar("SELECT CAST(COALESCE(SUM(TotalAmount),0) AS CHAR) FROM Invoice WHERE Status='Finalized' AND InvoiceDate='1000-01-01'"))).toMatch(/^0(?:\.00)?$/);
+  });
+
+  it("matches all five metric links and status breakdown links to authorized server totals", async () => {
+    const summary = await readDashboard();
+    const dailyCount = (table: string, column: string) => scalar(`SELECT COUNT(*) FROM ${table} WHERE ${column}>=? AND ${column}<DATE_ADD(?,INTERVAL 1 DAY)`, [summary.date, summary.date]);
+    expect(summary.daily.appointmentsScheduled).toBe(Number(await dailyCount("ServiceAppointment", "AppointmentDateTime")));
+    expect(summary.daily.repairsDated).toBe(Number(await dailyCount("Repair", "RepairDateTime")));
+    expect(summary.daily.repairsCompleted).toBe(Number(await dailyCount("Repair", "CompletionDateTime")));
+    expect(summary.lowInventoryParts).toBe(Number(await scalar("SELECT COUNT(*) FROM Part WHERE QuantityOnHand<MinimumInventoryLevel")));
+    const links = dashboardLinks(summary.date);
+    const cases = [
+      [links.appointments, appointments, summary.daily.appointmentsScheduled],
+      [links.repairs, repairs, summary.daily.repairsDated],
+      [links.completed, repairs, summary.daily.repairsCompleted],
+      [links.inventory, parts, summary.lowInventoryParts],
+      [links.revenue, invoices, Number(await scalar("SELECT COUNT(*) FROM Invoice WHERE Status='Finalized' AND InvoiceDate=?", [summary.date]))],
+    ] as const;
+    for (const [link, get, total] of cases) {
+      const response = await get(await apiRequest(link.slice(1) + "&pageSize=1", "manager"));
+      expect(response.status, link).toBe(200);
+      const body = await response.json();
+      expect(body.total, link).toBe(total);
+      expect(body.records.length).toBeLessThanOrEqual(1);
+    }
+    for (const group of summary.daily.appointmentsByStatus) {
+      const body = await (await appointments(await apiRequest(`appointments?date=${summary.date}&status=${encodeURIComponent(group.status)}`, "advisor"))).json();
+      expect(body.total).toBe(group.count);
+    }
+    for (const group of summary.repairsByStatus) {
+      const body = await (await repairs(await apiRequest(`repairs?status=${encodeURIComponent(group.status)}`, "manager"))).json();
+      expect(body.total).toBe(group.count);
+    }
+  });
+
+  it("uses a strict below-minimum inventory threshold and includes inactive parts", async () => {
+    const before = await readDashboard();
+    const create = (number: string, minimum: number, active: number, quantity: number) => native(
+      "CALL sp_CreatePart(?,'Dashboard threshold fixture',1,2,?,?,?,NULL)", [number, minimum, active, quantity], manager,
+    );
+    const inactive = await create("DAY4-INACTIVE-LOW", 2, 0, 1);
+    const active = await create("DAY4-ACTIVE-LOW", 2, 1, 0);
+    const equal = await create("DAY4-AT-MINIMUM", 2, 1, 2);
+    const zeroMinimum = await create("DAY4-ZERO-MINIMUM", 0, 1, 0);
+    const after = await readDashboard();
+    expect(after.lowInventoryParts).toBe(before.lowInventoryParts + 2);
+    const response = await parts(await apiRequest("parts?lowInventory=true&pageSize=100", "manager"));
+    expect(response.status).toBe(200);
+    const ids = (await response.json()).records.map((row: { partId: number }) => row.partId);
+    expect(ids).toContain(inactive);
+    expect(ids).toContain(active);
+    expect(ids).not.toContain(equal);
+    expect(ids).not.toContain(zeroMinimum);
+  });
+
+  it("uses half-open day bounds and stable appointment ordering with assignment-aware counts", async () => {
+    const date = "2097-01-03";
+    const create = (time: string, tech = 1) => native("CALL sp_CreateServiceAppointment(1,?,?,NULL,?,'Day boundary fixture',1)", [tech === 1 ? 5 : 1, tech, time]);
+    await create("2097-01-02 23:59:00");
+    const midnight = await create(`${date} 00:00:00`);
+    const tied = await create(`${date} 00:00:00`, 2);
+    const last = await create(`${date} 23:59:00`);
+    await create("2097-01-04 00:00:00");
+    for (const [page, expected] of [[1, midnight], [2, tied], [3, last]] as const) {
+      const response = await appointments(await apiRequest(`appointments?date=${date}&status=Scheduled&page=${page}&pageSize=1`, "manager"));
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.total).toBe(3);
+      expect(body.records.map((row: { appointmentId: number }) => row.appointmentId)).toEqual([expected]);
+    }
+    const assigned = await (await appointments(await apiRequest(`appointments?date=${date}&status=Scheduled&pageSize=1&page=2&technicianId=2`, "technician"))).json();
+    expect(assigned.total).toBe(2);
+    expect(assigned.records[0].appointmentId).toBe(last);
+    const beyond = await (await appointments(await apiRequest(`appointments?date=${date}&page=99&pageSize=1`, "technician"))).json();
+    expect(beyond).toMatchObject({ records: [], total: 2 });
+    const empty = await (await appointments(await apiRequest(`appointments?date=${date}&status=Cancelled`, "technician"))).json();
+    expect(empty).toMatchObject({ records: [], total: 0 });
+  });
+
+  it.each([
+    ["repairs", repairs, "SELECT RepairID AS id FROM Repair ORDER BY RepairDateTime,RepairID", "repairId"],
+    ["parts?lowInventory=true", parts, "SELECT PartID AS id FROM Part WHERE QuantityOnHand<MinimumInventoryLevel ORDER BY PartNumber,PartID", "partId"],
+    ["invoices?status=Finalized", invoices, "SELECT InvoiceID AS id FROM Invoice WHERE Status='Finalized' ORDER BY InvoiceDate,InvoiceID", "invoiceId"],
+  ] as const)("paginates %s in SQL and preserves totals beyond the last page", async (path, get, sql, key) => {
+    const [reference] = await administrator.query<RowDataPacket[]>(sql);
+    const join = path.includes("?") ? "&" : "?";
+    const page = await (await get(await apiRequest(`${path}${join}page=2&pageSize=1`, "manager"))).json();
+    expect(page.total).toBe(reference.length);
+    expect(page.records.map((row: Record<string, unknown>) => row[key])).toEqual(reference.slice(1, 2).map((row) => row.id));
+    const empty = await (await get(await apiRequest(`${path}${join}page=999&pageSize=1`, "manager"))).json();
+    expect(empty).toMatchObject({ records: [], total: reference.length });
+  });
+
+  it("keeps native Invoice SELECT independent from a valid token and dashboard policy", async () => {
+    await administrator.query(`REVOKE SELECT ON \`${process.env.MYSQL_DATABASE}\`.Invoice FROM 'shop_service'@'localhost'`);
+    await closeDatabasePool();
+    try {
+      for (const [path, get] of [["dashboard", dashboard], ["invoices", invoices]] as const) {
+        const response = await get(await apiRequest(path, "manager"));
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({ error: { code: "FORBIDDEN", message: "Access denied." } });
+      }
+    } finally {
+      await administrator.query(`GRANT SELECT ON \`${process.env.MYSQL_DATABASE}\`.Invoice TO 'shop_service'@'localhost'`);
       await closeDatabasePool();
     }
   });

@@ -8,6 +8,7 @@ let server: Server;
 let signingKey: CryptoKey;
 export let administrator: Connection;
 export let advisor: Connection;
+export let manager: Connection;
 export let technician: Connection;
 export let issuer: string;
 
@@ -35,12 +36,13 @@ export async function startFixture() {
   const options = { socketPath: process.env.MYSQL_SOCKET_PATH, database: process.env.MYSQL_DATABASE, dateStrings: true, multipleStatements: false };
   administrator = await createConnection({ ...options, user: "vsm_admin", password: process.env.VSM_FIXTURE_ADMIN_PASSWORD });
   advisor = await createConnection({ ...options, user: "sa_amy", password: process.env.VSM_FIXTURE_ADVISOR_PASSWORD });
+  manager = await createConnection({ ...options, user: "mgr_mike", password: process.env.VSM_FIXTURE_MANAGER_PASSWORD });
   technician = await createConnection({ ...options, user: "tech_ben", password: process.env.VSM_FIXTURE_TECHNICIAN_PASSWORD });
 }
 
 export async function stopFixture() {
   await closeDatabasePool();
-  await Promise.all([administrator?.end(), advisor?.end(), technician?.end()]);
+  await Promise.all([administrator?.end(), advisor?.end(), manager?.end(), technician?.end()]);
   if (server) await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
 
@@ -63,8 +65,8 @@ export async function scalar(sql: string, values: (string | number)[] = []) {
   return Object.values(rows[0])[0] as number | string | null;
 }
 
-export async function native(sql: string, values: (string | number | null)[]) {
-  const [result] = await advisor.execute(sql, values);
+export async function native(sql: string, values: (string | number | null)[], connection = advisor) {
+  const [result] = await connection.execute(sql, values);
   if (!Array.isArray(result) || !Array.isArray(result[0])) throw new Error("Fixture procedure returned no record");
   return Object.values(result[0][0])[0] as number;
 }

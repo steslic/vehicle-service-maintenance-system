@@ -4,6 +4,9 @@
     "Service Advisor": {
       "appointments": "shop",
       "dashboard": "shop",
+      "repairs": "shop",
+      "parts": "shop",
+      "invoices": "shop",
       "metadata": "workflow"
     },
     "Technician": {
@@ -13,6 +16,9 @@
     "Manager": {
       "appointments": "shop",
       "dashboard": "shop",
+      "repairs": "shop",
+      "parts": "shop",
+      "invoices": "shop",
       "metadata": "workflow",
       "audit": "shop",
       "history": "shop"

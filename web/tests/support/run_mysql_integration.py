@@ -63,7 +63,7 @@ def main():
         for procedure in procedures:
             statements.append(f"GRANT EXECUTE ON PROCEDURE `{database}`.{procedure} TO 'shop_service'@'localhost';")
         tables = [
-            "ServiceAppointment", "Repair", "Part", "AuditLog", "IndicatorValue", "UserAccount", "UserRolePolicy",
+            "ServiceAppointment", "Repair", "Part", "Invoice", "AuditLog", "IndicatorValue", "UserAccount", "UserRolePolicy",
             "Technician", "DatabasePrincipal", "RoleProcedurePermission", "PrincipalDelegation",
             "WorkflowState", "WorkflowTransition", "WorkflowTransitionRole",
         ]
@@ -100,6 +100,7 @@ def main():
             "VSM_WEB_PRIVATE_FIXTURE": "1", "MYSQL_USER": "shop_service", "MYSQL_PASSWORD": service_password,
             "MYSQL_DATABASE": database, "MYSQL_SOCKET_PATH": fixture.socket,
             "VSM_FIXTURE_ADMIN_PASSWORD": fixture.admin_password, "VSM_FIXTURE_ADVISOR_PASSWORD": advisor_password,
+            "VSM_FIXTURE_MANAGER_PASSWORD": manager_password,
             "VSM_FIXTURE_TECHNICIAN_PASSWORD": technician_password,
             "VSM_FIXTURE_TLS_CERT": str(cert), "VSM_FIXTURE_TLS_KEY": str(key), "NODE_EXTRA_CA_CERTS": str(cert),
         })

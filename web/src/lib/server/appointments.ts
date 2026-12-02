@@ -4,20 +4,16 @@ import type { Pagination } from "./pagination";
 import { safeCount } from "./read-snapshot";
 import { authorizedReadSnapshot } from "./read-authorization";
 import type { ReadAccess } from "./read-policy";
+import { operationalWhere, type OperationalFilters } from "./operational-filters";
+import type { Appointment } from "../operational-contract";
 
-export type Appointment = {
-  appointmentId: number;
-  vehicleId: number;
-  technicianId: number;
-  appointmentDateTime: string;
-  status: string;
-  estimatedDuration: number;
-};
+export type { Appointment } from "../operational-contract";
 
-export async function listAppointments({ page, pageSize, offset }: Pagination, access: ReadAccess<"appointments">) {
+export async function listAppointments({ page, pageSize, offset }: Pagination, access: ReadAccess<"appointments">, filters: OperationalFilters = {}) {
   return authorizedReadSnapshot("appointments", access, async (connection, scope) => {
-    const where = scope.scope === "assigned" ? " WHERE TechnicianID = ?" : "";
-    const values = scope.scope === "assigned" ? [scope.technicianId!] : [];
+    const { clauses, values } = operationalWhere(filters, "AppointmentDateTime");
+    if (scope.scope === "assigned") { clauses.unshift("TechnicianID = ?"); values.unshift(scope.technicianId!); }
+    const where = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
     const [counts] = await connection.execute<(RowDataPacket & { total: number | string })[]>({
       sql: `SELECT COUNT(*) AS total FROM ServiceAppointment${where}`,
       timeout: 5000,

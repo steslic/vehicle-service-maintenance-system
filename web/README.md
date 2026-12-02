@@ -1,12 +1,13 @@
-# Application service — authenticated reads and workflow actions
+# Operational dashboard and application service
 
 Next.js App Router, TypeScript, Tailwind CSS, and `mysql2/promise`. Provides
 OIDC-protected appointments, dashboard metrics, workflow metadata, operational
 audit and temporal version-history reads, plus the existing nine workflow actions.
 The server read policy is implemented and tested against disposable MySQL.
 Deployment still requires real OIDC settings, reviewed subject mappings and
-independently provisioned native service grants. No GUI or provider login UI is
-implemented.
+independently provisioned native service grants. Day 4 adds a responsive operational
+dashboard and filtered read-only lists. Provider login UI is not configured; the
+workspace accepts an existing provider-issued API access token in memory.
 
 ## Local setup
 
@@ -106,7 +107,7 @@ business reads, shared indicator discovery, and manager-only audit access.
 It grants no write authority. Policy changes require source review and deployment;
 there is no browser policy input, runtime enable-all flag, or default role.
 
-| Current database role | Appointments | Dashboard | Workflow metadata | Audit events | Temporal history |
+| Current database role | Appointments | Dashboard / repairs / parts / invoices | Workflow metadata | Audit events | Temporal history |
 | --- | --- | --- | --- | --- | --- |
 | Service Advisor | Shop-wide | Shop-wide | Filtered transitions | Denied | Denied |
 | Technician | Assigned technician only | Denied | Filtered transitions | Denied | Denied |
@@ -160,7 +161,10 @@ not a request for schema-wide SELECT or human role membership:
 | --- | --- |
 | Common profile check | `UserAccount` (`UserID`, `RoleType`, `TechnicianID`), `UserRolePolicy` (`RoleType`, `RequiresTechnician`), `Technician` (`TechnicianID`, `ActiveStatus`), `DatabasePrincipal` (`SessionAccount`, `PrincipalType`, `UserID`) |
 | Appointments | `ServiceAppointment`: projected IDs, date/time, status, duration; technician predicate column |
-| Dashboard | `ServiceAppointment` date/status; `Repair` date/completion/status; `Part` inventory/minimum columns |
+| Dashboard | `ServiceAppointment` date/status; `Repair` date/completion/status; `Part` inventory/minimum columns; `Invoice` (`InvoiceDate`, `Status`, `TotalAmount`) |
+| Repair list | `Repair` (`RepairID`, `AppointmentID`, `RepairDateTime`, `CompletionDateTime`, `Status`) |
+| Parts list | `Part` (`PartID`, `PartNumber`, `PartName`, `QuantityOnHand`, `MinimumInventoryLevel`, `ActiveStatus`) |
+| Invoice list | `Invoice` (`InvoiceID`, `AppointmentID`, `InvoiceDate`, `Status`, `TotalAmount`) |
 | Metadata | `WorkflowState`, `WorkflowTransition`, `WorkflowTransitionRole`, `IndicatorValue`, `RoleProcedurePermission`, `PrincipalDelegation`, and the common `UserAccount` columns |
 | Audit | `AuditLog` projected actor/action/time/entity/change columns; `IndicatorValue` catalog lookup |
 | History | The 11 business `<Table>History` tables listed below; version/validity/event-link/actor fields, record keys and the reviewed projections in `history-sources.ts` |
@@ -232,7 +236,7 @@ hostnames, schema names, or credentials are returned or logged. Health success
 proves connectivity to the configured schema, not application schema compatibility,
 actor registration, business authorization, or least-privilege grant correctness.
 
-### `GET /api/appointments?page=1&pageSize=25`
+### `GET /api/appointments?page=1&pageSize=25&date=YYYY-MM-DD&status=...`
 
 ```bash
 curl -i 'http://localhost:3000/api/appointments?page=2&pageSize=25'
@@ -259,7 +263,10 @@ queries share one read-only repeatable-read transaction with the profile check. 
 can observe later data changes and shifted offsets; this is not a cursor API.
 
 `appointmentDateTime` preserves the stored MySQL DATETIME string, without inventing
-an offset or converting scheduled wall-clock values.
+an offset or converting scheduled wall-clock values. Optional `date` selects the
+scheduled day with half-open bounds; optional `status` is a bound stored status
+value. Both filters intersect the resolved technician assignment for restricted
+users, identically in the count and page queries.
 
 ### `GET /api/dashboard`
 
@@ -278,6 +285,7 @@ The success contract is:
 | `daily.appointmentsByStatus` | Counts for that day grouped by the stored appointment `Status`, ordered by status. |
 | `daily.repairsDated` | Repairs whose `RepairDateTime` falls in the report day. The schema has no repair creation timestamp, so this metric does not claim creation time. |
 | `daily.repairsCompleted` | Repairs with `CompletionDateTime` in the report day. |
+| `daily.revenue` | Exact DECIMAL string: sum of `Invoice.TotalAmount` for `Status = Finalized` and `InvoiceDate` on the report day; empty sum is `"0.00"`. See the revenue definition below. |
 | `repairsByStatus` | All-time repair counts grouped by stored `Status`, ordered by status. |
 | `lowInventoryParts` | Parts with `QuantityOnHand < MinimumInventoryLevel`, matching existing report RQ-04, including inactive parts. |
 
@@ -289,13 +297,99 @@ reinterpret existing local scheduling data. Confirm the deployment's scheduling
 time convention before enabling the report. Statuses come from database grouping,
 with no workflow-state or role-permission lists embedded in the API. Empty data
 produces zero counts and empty status arrays. All metrics share one snapshot;
-no individual repairs, parts, customer details, or financial amounts are returned.
+no individual repairs, parts, or customer details are returned. Only the aggregate
+invoice value is added to the existing dashboard response.
 
 All protected routes disable caching and use the Node runtime. Failed reads roll
 back; a connection whose setup or rollback fails is destroyed rather than returned
 to the pool. Native table/column/procedure access denials return sanitized
 `403 FORBIDDEN`; connection/login/query failures return sanitized
 `503 DATABASE_UNAVAILABLE`. Driver errors are neither serialized nor logged.
+
+### Revenue definition and limits
+
+The [FRD](../docs/FRD.md) defines invoice finalization and parts revenue (RQ-06), but no daily
+revenue-recognition, payment, refund, tax, or currency policy. The Day 4 label is
+**Daily revenue — finalized invoice value**. It reports the stored total of
+completed invoice documents; it does not establish an accounting rule or claim
+that money was received. Specifically:
+
+- Include only `Invoice.Status = 'Finalized'`; exclude `Draft`.
+- Select the captured report day using **InvoiceDate**, not
+  `FinalizationDateTime`, appointment date, or repair completion date. A backdated
+  invoice finalized today belongs to its invoice date in this report.
+- Sum `TotalAmount` once per invoice, without joining line items. Existing
+  finalization validates line-item totals; the dashboard adds no financial logic.
+- Preserve MySQL DECIMAL arithmetic and return a string, including zero. The UI
+  formats the string without floating-point conversion. No currency symbol is
+  invented because the schema has no currency field.
+
+### Protected operational drill-down APIs
+
+All lists return the appointments pagination envelope (`records`, `total`,
+`page`, `pageSize`), use bound filters and server-side `LIMIT ? OFFSET ?`, and
+perform policy resolution, count and page in one read-only repeatable-read
+snapshot. Advisors/managers can read repairs, parts and invoices; technicians
+are denied those shop-wide lists. This extends the TypeScript matrix within the
+existing native advisor/manager SELECT boundaries; no MySQL grant is installed.
+
+| Endpoint | Optional filters | Projection | Deterministic order |
+| --- | --- | --- | --- |
+| `/api/appointments` | `date`, `status` | Existing appointment fields | `AppointmentDateTime ASC, AppointmentID ASC` |
+| `/api/repairs` | `date`, `dateField=repair` (default) or `completion`, `status` | IDs, repair/completion times, status | `RepairDateTime ASC, RepairID ASC` |
+| `/api/parts` | `lowInventory=true` (below minimum), `false` (no restriction) | ID, part number/name, on-hand/minimum quantity, active flag | `PartNumber ASC, PartID ASC` |
+| `/api/invoices` | `date` (InvoiceDate), `status` | IDs, invoice date/status, exact total string | `InvoiceDate ASC, InvoiceID ASC` |
+
+Date/status filters intersect. Date bounds are inclusive midnight and exclusive
+next midnight. Date syntax must be a real `YYYY-MM-DD` between `1000-01-01` and
+`9999-12-30`, allowing the exclusive upper bound in MySQL. `dateField` requires a
+date. Repeated, empty, malformed or resource-inapplicable known filters return
+`400 INVALID_FILTER`. Status text is bound, never interpolated; an unmatched
+stored status returns an empty list. Identity/role/technician hints grant no
+scope. Pagination validation and authentication precedence remain unchanged.
+Low-inventory includes inactive parts, matching RQ-04 and the dashboard.
+
+### Day 4 workspace and live class demonstration
+
+`/` redirects to `/dashboard`. `/appointments`, `/repairs`, `/parts` and
+`/invoices` provide filter forms and Previous/Next navigation. All five metric
+cards and every status count link to matching filters using the dashboard's
+captured report date. Filters are kept in the URL, pagination preserves them,
+and applying filters resets to page one. A Refresh button reads current data;
+there is no automatic polling. Changes between requests may alter totals/pages.
+
+The UI fetches only protected same-origin APIs with `Authorization: Bearer` and
+`cache: no-store`. It never imports server/database modules. Tokens are masked
+at entry, kept in React memory, and discarded on disconnect/reload; they are
+never put into URLs, local/session storage, cookies or logs. Navigation through
+Next links preserves the in-memory connection. Loading/filter/refresh/identity
+changes hide old results; outstanding requests are aborted on change. The
+workspace includes disconnected, loading, zero/empty, 401, 403, unavailable and
+retry states. Technicians can select Appointments after dashboard access denial.
+Tables scroll horizontally on narrow screens; navigation, cards and filters wrap.
+
+For a real demonstration:
+
+1. Configure the real server-only OIDC and MySQL variables above and have the
+   owner review the exact SELECT dependencies, including the new Invoice read.
+2. Start with `npm run dev` (or build/start), open `/dashboard`, and obtain a
+   short-lived API access token through the configured provider's existing login
+   or token tooling. It must meet the existing `at+jwt`, API audience, signature,
+   subject-mapping and maximum-age requirements. An ID token is not sufficient.
+3. Paste that API access token into Connect. Select cards/statuses to inspect
+   matching lists, use pagination, change filters, and Refresh after existing
+   workflows change real records. Zero daily activity is valid; the UI does not
+   replace it with demonstration numbers.
+4. Disconnect and use a technician token to demonstrate denied shop metrics and
+   assignment-scoped appointments. Reload clears the connection.
+
+The existing service exposes bearer verification, not an interactive provider
+login/callback or refresh-token session. No provider login client/redirect flow
+has been invented. Real provider configuration, subject mappings, service
+credentials/registration and reviewed SELECT grants remain deployment
+prerequisites; there is no app env file in this checkout. Test-issued tokens
+work only against the disposable integration fixture. Day 5 metadata forms and
+Day 6 audit/history GUI remain out of scope.
 
 ### `GET /api/metadata`
 
@@ -398,7 +492,7 @@ Against the professor's requirements supplied for this task, `/api/audit` alone
 is insufficient: it reports operational/security events rather than the mirrored
 record versions required for the Audit Trail screen. It remains available for
 that operational purpose. The new `/api/history` is the separate data foundation
-for the temporal Audit Trail screen; no GUI is built by this change.
+for a future temporal Audit Trail screen; Day 4 does not build that screen.
 
 | Requirement | Existing database evidence and endpoint behavior |
 | --- | --- |
@@ -753,8 +847,8 @@ MySQL and removes its temporary data and credentials on exit.
 
 | Layer | Verification | Result |
 | --- | --- | --- |
-| Focused unit tests | Mocked identity or SQL/JWKS transport where documented; real policy and cryptographic tests | **368 passed** |
-| Disposable MySQL integration | Real schema, native grants, all nine stored procedures, production read authorization and projected queries | **42 passed** |
+| Focused unit tests | Mocked identity or SQL/JWKS transport where documented; real policy and cryptographic tests | **441 passed** |
+| Disposable MySQL integration | Real schema, native grants, all nine stored procedures, production read authorization and projected queries | **50 passed** |
 | Local token verification | Real HTTPS JWKS fetch, trusted test CA, signed JWTs and issuer/audience/time/signature checks | Passed with a local test issuer |
 | Fresh database build | Existing 52 SQL assertions and 281-object schema contract | Passed |
 | TypeScript / production Webpack build | No database or provider credentials required | Passed |
@@ -773,7 +867,11 @@ changes with a previously issued token, native profile/history SELECT revocation
 metadata role/procedure/delegation filtering, all 11 mirrored histories,
 Snapshot unknowns, before/after validity, deletion/key reuse, scalar/composite
 filters, ordering ties, LIMIT/OFFSET, exact totals, empty pages, invalid input,
-privacy projections, and database login/permission failures. Authorization and
+privacy projections, and database login/permission failures. Day 4 adds exact
+finalized-invoice sums (drafts, backdating, fractional amounts and empty sums),
+metric/status drill-down equality, inclusive/exclusive day boundaries, assigned
+filtered totals, strict inventory thresholds including inactive parts, new-list
+pagination and Invoice SELECT revocation. Authorization and
 data use the same transaction and connection.
 
 Workflow coverage retains every permitted action plus independent native EXECUTE,
@@ -804,5 +902,5 @@ database owner verify/provision the restricted service registration, referenced
 SELECT columns, public EXECUTEs and exact per-person procedure delegations. Review
 the policy matrix and data projections for that deployment. Missing configuration
 or grants remain errors or denials, without an administrative fallback. No
-production data, schema, native grants or accounts were changed. No GUI is built;
-changes are left uncommitted for review.
+production data, schema, native grants or accounts were changed. The Day 4 GUI
+is implemented; changes are left uncommitted for review.

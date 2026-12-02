@@ -8,6 +8,9 @@ import { GET as dashboard } from "../src/app/api/dashboard/route";
 import { GET as metadata } from "../src/app/api/metadata/route";
 import { GET as audit } from "../src/app/api/audit/route";
 import { GET as history } from "../src/app/api/history/route";
+import { GET as repairs } from "../src/app/api/repairs/route";
+import { GET as parts } from "../src/app/api/parts/route";
+import { GET as invoices } from "../src/app/api/invoices/route";
 
 beforeEach(() => vi.stubEnv("WORKFLOW_AUTH_ISSUER", ""));
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
@@ -18,6 +21,9 @@ const routes: { path: string; get: (request: Request) => Promise<Response> }[] =
   { path: "metadata", get: metadata },
   { path: "audit", get: audit },
   { path: "history", get: history },
+  { path: "repairs", get: repairs },
+  { path: "parts", get: parts },
+  { path: "invoices", get: invoices },
 ];
 const claims: Record<string, string>[] = [
   {},
