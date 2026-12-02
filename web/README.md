@@ -322,6 +322,101 @@ explicit, read-only check of the configured local service account. The full
 `npm run test:integration` suite uses private disposable servers and never mutates
 the configured local database.
 
+## Metadata-driven record details and forms
+
+Open a record identifier in Appointments, Repairs, Parts, or Invoices. The shared
+detail page at `/<resource>/<recordId>` reads
+`GET /api/records/<resource>/<recordId>` using the existing HttpOnly session. The
+endpoint projects only the columns already permitted by the operational APIs.
+Technicians retain assigned-appointment details only; their repair, inventory,
+invoice, and dashboard reads remain denied by the current policy. Unassigned
+appointments and missing records both return 404. Parts are read-only because the
+existing workflow action API has no inventory-adjustment adapter.
+
+One record-field renderer and one action-form renderer handle every supported
+resource. The existing database has workflow states, transitions, and
+`IndicatorValue` labels, but no general form-field/type catalog. Reviewed server
+descriptors therefore define the existing projections and typed adapter parameter
+shapes (reason text and repeatable part-ID/quantity rows). They do not define role
+permissions, transitions, financial rules, or arbitrary CRUD operations. Live
+`WorkflowState`/`WorkflowTransition`/`WorkflowTransitionRole`, indicator labels,
+`RoleProcedurePermission`, exact person/procedure delegations, and active native
+EXECUTE grants determine which supported actions are presented. No new SQL schema,
+stored procedure, migration, or read-policy grant is introduced.
+
+| Existing adapter exposed by this milestone | Rendered inputs |
+| --- | --- |
+| `sp_SetServiceAppointmentStatus` | Target supplied by the selected transition; optional reason becomes required when metadata requires it |
+| `sp_SetRepairStatus` | Target supplied by the selected transition |
+| `sp_CompleteRepair` | Optional parts-used rows; technician assignment is resolved by the server from the protected appointment |
+| `sp_OverrideRepairCompletion` | Required reason |
+| `sp_FinalizeInvoice` | Confirmation; no editable financial amounts |
+
+Estimate adapters remain available in the existing workflow API, but this GUI
+does not add an estimate read scope or detail resource. Unknown adapters, terminal
+source states, mismatched entities, and unsupported required parameters produce
+no action form. Existing typed-API and stored-procedure checks remain authoritative.
+
+The browser posts an opaque `actionId`, resource, record ID, expected current
+status, and validated form values to `/api/workflow/actions`. It cannot choose a
+procedure, SQL identifier, actor, assignment, or target status through this form
+contract. The server re-reads the authorized record and current eligible metadata,
+resolves the action, validates its fields, binds trusted values, and invokes the
+existing allowlisted adapter. Action IDs identify a presentation choice and are
+not authorization tokens. Legacy typed workflow requests retain their existing
+allowlist and database checks. Database transactions/locks perform the final
+concurrent-state, assignment, stock, and financial validation.
+
+Terminal/financial-locking actions and reason-required actions require explicit
+confirmation. The UI validates required reasons, length bounds, positive integer
+part IDs/quantities, and collection limits; disables duplicate submissions and
+action switching during writes; and refetches the detail and available actions
+after success. Raw provider/driver errors are never shown. Conflicts, lost access,
+and unconfirmed outcomes require a refresh before another attempt. No write is
+automatically replayed. Session changes clear protected details, form values, and
+late responses. Aborting a browser request does not establish database rollback.
+
+### Required service configuration for forms
+
+The local `operations`-only service was inspected for this milestone: it has no
+native procedure EXECUTE grants and cannot read `WorkflowState`,
+`WorkflowTransition`, or `PrincipalDelegation`. Delegation contents cannot be
+inspected with that account until the metadata read profile is provisioned. Its
+record details work; workflow discovery displays an explicit unavailable state.
+This implementation does **not** change those local grants or add delegations.
+
+An authorized administrator must review the actual target `UserAccount` records
+and prepare a private JSON array of exact `{ "userId": <verified integer>,
+"procedure": <approved public procedure name> }` pairs. Include only the approved
+actions for each person; do not copy fixture IDs or grant every role by default.
+Then follow [the existing provisioning procedure](../docs/build-accounts.md#separate-service-provisioning),
+selecting both read profiles and the complete approved delegation manifest:
+
+```bash
+python3 -B scripts/provision_service.py \
+  --mysql /usr/local/mysql/bin/mysql --socket /tmp/mysql.sock \
+  --database vsm_dev_operational \
+  --read-profile operations --read-profile metadata \
+  --delegations /private/path/reviewed-delegations.json \
+  -p --admin-password --service-password --plan
+```
+
+Review the proposed exact SELECT columns, public EXECUTEs, and delegation pairs;
+repeat the same command with `--apply` replacing `--plan`. Prompts request the
+existing schema-owner, administrator, and **current** service passwords privately.
+The documented private-file/secret-environment options also apply. Reruns preserve
+credentials and refuse unexpected existing grants/delegations. Missing native
+EXECUTE or revoked delegation suppresses actions, including previously displayed
+forms when they are submitted. Do not assign a human role to the service or grant
+internal procedure EXECUTE to make the GUI work. `metadata` enables discovery;
+an empty approved delegation list grants no workflow execution.
+
+New coverage in `record-presentation.test.ts`, `record-ui.test.tsx`, and the private
+API integration suite verifies generic field rendering, confirmation, validation,
+session expiry, opaque action execution, stale forms, role/assignment restrictions,
+native privilege revocation, and actual repair/invoice transactions. All write
+integration fixtures run on disposable MySQL/Redis, never the local operational DB.
+
 ## Read-authorization policy
 
 [read-policy.json](src/lib/server/read-policy.json) is the versioned, server-only

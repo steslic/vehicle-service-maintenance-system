@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import type { Dashboard, Page, View } from "@/lib/operational-contract";
@@ -13,13 +12,7 @@ import {
 } from "./operational-list";
 import { ReadState, useProtectedRead } from "./read-state";
 
-const titles: Record<View, string> = {
-  dashboard: "Operational dashboard",
-  appointments: "Appointments",
-  repairs: "Repairs",
-  parts: "Parts inventory",
-  invoices: "Invoices",
-};
+import { OperationsNav, operationTitles as titles } from "./operations-nav";
 
 export function OperationalApp({ view }: { view: View }) {
   const session = useAccessSession();
@@ -35,23 +28,7 @@ export function OperationalApp({ view }: { view: View }) {
   );
   return (
     <>
-      <nav
-        aria-label="Operations"
-        className="border-b border-slate-200 bg-white px-5 sm:px-8"
-      >
-        <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto">
-          {(Object.keys(titles) as View[]).map((item) => (
-            <Link
-              key={item}
-              href={`/${item}`}
-              aria-current={item === view ? "page" : undefined}
-              className={`whitespace-nowrap border-b-2 px-4 py-4 text-sm font-semibold ${item === view ? "border-teal-700 text-teal-800" : "border-transparent text-slate-500 hover:text-slate-900"}`}
-            >
-              {item === "dashboard" ? "Overview" : titles[item]}
-            </Link>
-          ))}
-        </div>
-      </nav>
+      <OperationsNav view={view} />
       <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
         <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
           <div>

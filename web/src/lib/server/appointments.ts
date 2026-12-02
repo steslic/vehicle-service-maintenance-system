@@ -6,6 +6,7 @@ import { authorizedReadSnapshot } from "./read-authorization";
 import type { ReadAccess } from "./read-policy";
 import { operationalWhere, type OperationalFilters } from "./operational-filters";
 import type { Appointment } from "../operational-contract";
+import { recordSchemas } from "./record-schema";
 
 export type { Appointment } from "../operational-contract";
 
@@ -20,9 +21,7 @@ export async function listAppointments({ page, pageSize, offset }: Pagination, a
     }, values);
     const [records] = await connection.execute<(RowDataPacket & Appointment)[]>(
       {
-        sql: `SELECT AppointmentID AS appointmentId, VehicleID AS vehicleId,
-                     TechnicianID AS technicianId, AppointmentDateTime AS appointmentDateTime,
-                     Status AS status, EstimatedDuration AS estimatedDuration
+        sql: `SELECT ${recordSchemas.appointments.projection}
               FROM ServiceAppointment${where}
               ORDER BY AppointmentDateTime ASC, AppointmentID ASC
               LIMIT ? OFFSET ?`,

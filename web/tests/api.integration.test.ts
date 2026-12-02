@@ -9,6 +9,8 @@ import { GET as dashboard } from "../src/app/api/dashboard/route";
 import { GET as repairs } from "../src/app/api/repairs/route";
 import { GET as parts } from "../src/app/api/parts/route";
 import { GET as invoices } from "../src/app/api/invoices/route";
+import { GET as recordDetail } from "../src/app/api/records/[resource]/[recordId]/route";
+import type { RecordDetail, RecordAction } from "../src/lib/record-contract";
 import { dashboardLinks } from "../src/lib/operational-contract";
 import { GET as metadata } from "../src/app/api/metadata/route";
 import { GET as history } from "../src/app/api/history/route";
@@ -767,5 +769,155 @@ describe("server-managed OIDC login and session integration", () => {
     const request = sessionRequest("dashboard", cookie);
     request.headers.set("Authorization", "Bearer invalid");
     expect((await dashboard(request)).status).toBe(401);
+  });
+});
+
+async function detailResponse(resource: string, id: number | string, subject = "manager") {
+  return recordDetail(await apiRequest(`records/${resource}/${id}`, subject), { params: Promise.resolve({ resource, recordId: String(id) }) });
+}
+async function detailData(resource: string, id: number, subject = "manager"): Promise<RecordDetail> {
+  const response = await detailResponse(resource, id, subject);
+  expect(response.status).toBe(200);
+  return response.json();
+}
+function presentedBody(detail: RecordDetail, action: RecordAction, parameters: Record<string, unknown> = {}) {
+  return { resource: detail.resource, recordId: detail.recordId, expectedStatus: detail.record.status, actionId: action.id, parameters };
+}
+async function presented(detail: RecordDetail, action: RecordAction, parameters = {}, subject = "advisor") {
+  return workflow(await apiRequest("workflow/actions", subject, presentedBody(detail, action, parameters)));
+}
+
+describe("metadata-driven operational details and forms", () => {
+  it.each(["appointments", "repairs", "parts", "invoices"])("returns reviewed %s detail fields without private columns or SQL", async resource => {
+    const detail = await detailData(resource, 1);
+    expect(detail.resource).toBe(resource);
+    expect(detail.recordId).toBe(1);
+    expect(detail.fields.length).toBeGreaterThan(0);
+    expect(Object.keys(detail.record).sort()).toEqual(detail.fields.map(field => field.key).sort());
+    expect(JSON.stringify(detail)).not.toMatch(/Password|SessionAccount|procedureName|sp_|CreatedBy|Description|VIN/);
+    if (resource === "parts") expect(detail.workflow).toEqual({ availability: "read-only", actions: [] });
+  });
+
+  it("preserves assigned appointment details and the existing technician repair-read restriction", async () => {
+    const own = await book(1); const other = await book(2);
+    expect((await detailResponse("appointments", own, "technician")).status).toBe(200);
+    expect((await detailResponse("appointments", other, "technician")).status).toBe(404);
+    expect((await detailResponse("appointments", 2147483647, "technician")).status).toBe(404);
+    for (const resource of ["repairs", "parts", "invoices"]) expect((await detailResponse(resource, 1, "technician")).status).toBe(403);
+  });
+
+  it("authenticates before parsing detail references and rejects unsupported resources", async () => {
+    const context = { params: Promise.resolve({ resource: "UserAccount", recordId: "not-an-id" }) };
+    expect((await recordDetail(new Request("https://app.example.invalid/api/records/UserAccount/not-an-id"), context)).status).toBe(401);
+    expect((await detailResponse("UserAccount", 1)).status).toBe(404);
+    expect((await detailResponse("appointments", "1 OR 1=1")).status).toBe(400);
+    expect((await detailResponse("appointments", 1, "unmapped")).status).toBe(403);
+  });
+
+  it("uses current indicator labels rather than a client status dictionary", async () => {
+    const id = await book();
+    const original = await scalar("SELECT Description FROM IndicatorValue WHERE IndicatorName='appointment_status' AND ValueCode='Scheduled'");
+    await administrator.execute("UPDATE IndicatorValue SET Description='Live catalog appointment label' WHERE IndicatorName='appointment_status' AND ValueCode='Scheduled'");
+    try {
+      const detail = await detailData("appointments", id, "advisor");
+      expect(detail.fields.find(field => field.key === "status")?.options).toContainEqual({ value: "Scheduled", label: "Live catalog appointment label" });
+    } finally {
+      await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName='appointment_status' AND ValueCode='Scheduled'", [original]);
+    }
+  });
+
+  it("executes opaque actions with real server-managed sessions, refreshes actions, and rejects stale replay", async () => {
+    const id = await book(); const flow = await browserLogin("advisor"); const cookie = cookieFrom(flow.response, SESSION_COOKIE);
+    const response = await recordDetail(sessionRequest(`records/appointments/${id}`, cookie), { params: Promise.resolve({ resource: "appointments", recordId: String(id) }) });
+    expect(response.status).toBe(200); const detail: RecordDetail = await response.json();
+    const action = detail.workflow.actions.find(action => action.target === "Checked In")!; expect(action).toBeTruthy();
+    expect((await workflow(sessionRequest("workflow/actions", cookie, presentedBody(detail, action)))).status).toBe(200);
+    expect(await scalar("SELECT Status FROM ServiceAppointment WHERE AppointmentID=?", [id])).toBe("Checked In");
+    const refreshed = await detailData("appointments", id, "advisor");
+    expect(refreshed.record.status).toBe("Checked In"); expect(refreshed.workflow.actions.every(action => action.target === "In Progress")).toBe(true);
+    expect((await presented(detail, action)).status).toBe(409);
+    expect(await scalar("SELECT UserID FROM AuditLog WHERE AffectedEntity='ServiceAppointment' AND AffectedRecordID=? ORDER BY AuditLogID DESC LIMIT 1", [id])).toBe(2);
+  });
+
+  it("renders and enforces a newly required reason from live transition metadata", async () => {
+    const id = await book();
+    const where = "EntityType='ServiceAppointment' AND FromStatus='Scheduled' AND ToStatus='Cancelled' AND ProcedureName='sp_SetServiceAppointmentStatus'";
+    const original = await scalar(`SELECT RequiresReason FROM WorkflowTransition WHERE ${where}`);
+    await administrator.query(`UPDATE WorkflowTransition SET RequiresReason=1 WHERE ${where}`);
+    try {
+      const detail = await detailData("appointments", id, "advisor"); const action = detail.workflow.actions.find(action => action.target === "Cancelled")!;
+      expect(action.fields[0]).toMatchObject({ key: "cancellationReason", required: true });
+      expect((await presented(detail, action)).status).toBe(400);
+      expect((await presented(detail, action, { cancellationReason: "Reviewed live metadata cancellation" })).status).toBe(200);
+    } finally { await administrator.execute(`UPDATE WorkflowTransition SET RequiresReason=? WHERE ${where}`, [original]); }
+  });
+
+  it("rejects forged action IDs, procedure selections, actors, and target parameters", async () => {
+    const id = await book(); const detail = await detailData("appointments", id, "advisor"); const action = detail.workflow.actions[0];
+    expect((await workflow(await apiRequest("workflow/actions", "advisor", { ...presentedBody(detail, action), actionId: "0".repeat(64) }))).status).toBe(403);
+    expect((await workflow(await apiRequest("workflow/actions", "advisor", { ...presentedBody(detail, action), procedureName: "sp_ResolveActor" }))).status).toBe(400);
+    for (const parameters of [{ actorId: 1 }, { status: "Completed" }, { technicianId: 2 }]) expect((await presented(detail, action, parameters)).status).toBe(400);
+    expect(await scalar("SELECT Status FROM ServiceAppointment WHERE AppointmentID=?", [id])).toBe("Scheduled");
+  });
+
+  it.each(["delegation", "role permission", "native EXECUTE"])("rechecks %s after discovery instead of trusting the old form", async gate => {
+    const id = await book(); const detail = await detailData("appointments", id, "advisor"); const action = detail.workflow.actions.find(action => action.target === "Checked In")!;
+    if (gate === "delegation") await administrator.query("DELETE FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost' AND UserID=2 AND ProcedureName='sp_SetServiceAppointmentStatus'");
+    if (gate === "role permission") await administrator.query("DELETE FROM RoleProcedurePermission WHERE RoleType='Service Advisor' AND ProcedureName='sp_SetServiceAppointmentStatus'");
+    if (gate === "native EXECUTE") await administrator.query(`REVOKE EXECUTE ON PROCEDURE \`${process.env.MYSQL_DATABASE}\`.sp_SetServiceAppointmentStatus FROM 'shop_service_calls'@'%'`);
+    try {
+      expect((await detailData("appointments", id, "advisor")).workflow.actions).not.toContainEqual(action);
+      expect((await presented(detail, action)).status).toBe(403);
+      expect(await scalar("SELECT Status FROM ServiceAppointment WHERE AppointmentID=?", [id])).toBe("Scheduled");
+    } finally {
+      if (gate === "delegation") await administrator.query("INSERT INTO PrincipalDelegation(SessionAccount,UserID,ProcedureName) VALUES ('shop_service@localhost',2,'sp_SetServiceAppointmentStatus')");
+      if (gate === "role permission") await administrator.query("INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES ('Service Advisor','sp_SetServiceAppointmentStatus')");
+      if (gate === "native EXECUTE") await administrator.query(`GRANT EXECUTE ON PROCEDURE \`${process.env.MYSQL_DATABASE}\`.sp_SetServiceAppointmentStatus TO 'shop_service_calls'@'%'`);
+    }
+  });
+
+  it("leaves details readable with an explicit unavailable-action state when metadata SELECT is missing", async () => {
+    await administrator.query(`REVOKE SELECT (${serviceColumns("WorkflowState")}) ON \`${process.env.MYSQL_DATABASE}\`.WorkflowState FROM 'shop_service_calls'@'%'`);
+    await closeDatabasePool();
+    try {
+      const detail = await detailData("appointments", 1, "advisor");
+      expect(detail.record.appointmentId).toBe(1); expect(detail.workflow).toEqual({ availability: "unavailable", actions: [] });
+    } finally {
+      await administrator.query(`GRANT SELECT (${serviceColumns("WorkflowState")}) ON \`${process.env.MYSQL_DATABASE}\`.WorkflowState TO 'shop_service_calls'@'%'`);
+      await closeDatabasePool();
+    }
+  });
+
+  it("binds repair completion to the protected appointment assignment and commits parts atomically", async () => {
+    const { repair } = await openRepair(); const detail = await detailData("repairs", repair);
+    const action = detail.workflow.actions.find(action => action.label === "Complete repair and record parts")!; expect(action).toBeTruthy();
+    const stock = Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"));
+    expect((await presented(detail, action, { technicianId: 2, parts: [] }, "manager")).status).toBe(400);
+    expect((await presented(detail, action, { parts: [{ partId: 1, qty: 1 }] }, "manager")).status).toBe(200);
+    expect(await scalar("SELECT Status FROM Repair WHERE RepairID=?", [repair])).toBe("Completed");
+    expect(Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"))).toBe(stock - 1);
+    expect((await detailData("repairs", repair)).workflow.actions).toEqual([]);
+  });
+
+  it("enforces manager override reason metadata and does not expose the override to advisors", async () => {
+    const { repair } = await openRepair(); const detail = await detailData("repairs", repair);
+    const action = detail.workflow.actions.find(action => action.label === "Override repair completion")!; expect(action.confirmation).toBe(true);
+    expect(action.fields[0]).toMatchObject({ key: "reason", required: true, maxLength: 500 });
+    expect((await detailData("repairs", repair, "advisor")).workflow.actions).not.toContainEqual(action);
+    expect((await presented(detail, action, { reason: "Unauthorized actor" }, "advisor")).status).toBe(403);
+    expect((await presented(detail, action, {}, "manager")).status).toBe(400);
+    expect((await presented(detail, action, { reason: "Reviewed metadata renderer integration" }, "manager")).status).toBe(200);
+  });
+
+  it("finalizes invoices through the same generic action contract", async () => {
+    const { appointment, repair } = await openRepair();
+    await applied("sp_OverrideRepairCompletion", "Repair", repair, { reason: "Invoice renderer fixture" }, "manager");
+    await applied("sp_SetServiceAppointmentStatus", "ServiceAppointment", appointment, { status: "Completed" });
+    const invoice = await native("CALL sp_CreateInvoice(?,UTC_DATE(),25,NULL)", [appointment]);
+    await native("CALL sp_CreateInvoiceLineItem(?,'Metadata form fixture',1,25,NULL)", [invoice]);
+    const detail = await detailData("invoices", invoice, "advisor"); const action = detail.workflow.actions[0];
+    expect(action.label).toBe("Finalize invoice"); expect(action.confirmation).toBe(true);
+    expect((await presented(detail, action)).status).toBe(200);
+    expect((await detailData("invoices", invoice, "advisor")).workflow.actions).toEqual([]);
   });
 });

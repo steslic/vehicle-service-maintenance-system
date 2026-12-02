@@ -74,7 +74,8 @@ export function OperationalList({ view, data }: { view: ListView; data: Page<Ope
       <thead className="bg-slate-50 text-slate-600"><tr>{headers[view].map((header) => <th key={header} scope="col" className="px-5 py-3 font-semibold">{header}</th>)}</tr></thead>
       <tbody className="divide-y divide-slate-100">{data.records.map((row) => {
         const values = cells(view, row);
-        return <tr key={values[0]} className="hover:bg-slate-50">{values.map((value, index) => <td key={index} className="px-5 py-4">{value}</td>)}</tr>;
+        return <tr key={values[0]} className="hover:bg-slate-50">{values.map((value, index) => <td key={index} className="px-5 py-4">{index === 0
+          ? <Link className="font-semibold text-teal-800 underline decoration-teal-300 underline-offset-4" href={`/${view}/${value}`} aria-label={`Open ${view} record ${value}`}>{value}</Link> : value}</td>)}</tr>;
       })}</tbody>
     </table></div> : <div className="px-5 py-12 text-center"><h2 className="font-semibold">No records on this page</h2><p className="mt-2 text-slate-500">Change your filters or return to the first page.</p><Link className="button-secondary mt-4" href={pageHref(1)}>First page</Link></div>}
     <nav aria-label="Results pagination" className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-4 text-sm">

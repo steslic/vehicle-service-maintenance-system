@@ -93,6 +93,9 @@ const adapters = {
   },
 } as const;
 
+export type WorkflowProcedure = keyof typeof adapters;
+export function workflowEntity(procedure: WorkflowProcedure) { return adapters[procedure].entityType; }
+
 export type WorkflowCommand = {
   entityType: string; recordId: number; procedureName: string;
   sql: string; values: (string | number | null)[]; resultColumn: string;

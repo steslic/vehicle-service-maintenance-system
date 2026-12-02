@@ -6,21 +6,22 @@ import type { ReadAccess } from "./read-policy";
 import { safeCount } from "./read-snapshot";
 import type { Pagination } from "./pagination";
 import { operationalWhere, type OperationalFilters } from "./operational-filters";
+import { recordSchemas } from "./record-schema";
 
 type Records = { repairs: Repair; parts: Part; invoices: Invoice };
 // Identifiers/projections are an allowlist, never constructed from request text.
 const sources = {
   repairs: {
-    table: "Repair", date: "RepairDateTime", order: "RepairDateTime ASC, RepairID ASC",
-    projection: "RepairID AS repairId, AppointmentID AS appointmentId, RepairDateTime AS repairDateTime, CompletionDateTime AS completionDateTime, Status AS status",
+    table: recordSchemas.repairs.table, date: "RepairDateTime", order: "RepairDateTime ASC, RepairID ASC",
+    projection: recordSchemas.repairs.projection,
   },
   parts: {
-    table: "Part", date: "", order: "PartNumber ASC, PartID ASC",
-    projection: "PartID AS partId, PartNumber AS partNumber, PartName AS partName, QuantityOnHand AS quantityOnHand, MinimumInventoryLevel AS minimumInventoryLevel, ActiveStatus AS active",
+    table: recordSchemas.parts.table, date: "", order: "PartNumber ASC, PartID ASC",
+    projection: recordSchemas.parts.projection,
   },
   invoices: {
-    table: "Invoice", date: "InvoiceDate", order: "InvoiceDate ASC, InvoiceID ASC",
-    projection: "InvoiceID AS invoiceId, AppointmentID AS appointmentId, InvoiceDate AS invoiceDate, Status AS status, CAST(TotalAmount AS CHAR) AS totalAmount",
+    table: recordSchemas.invoices.table, date: "InvoiceDate", order: "InvoiceDate ASC, InvoiceID ASC",
+    projection: recordSchemas.invoices.projection,
   },
 } as const;
 

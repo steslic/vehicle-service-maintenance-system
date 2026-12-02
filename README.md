@@ -194,6 +194,11 @@ The local operational GUI uses `vsm_dev_operational` on the existing MySQL serve
 at `/tmp/mysql.sock`. Its private service configuration is in ignored
 `web/.env.local`; no second MySQL instance is required.
 
+Operational list identifiers open reusable record details and metadata-driven
+workflow forms. Status actions use live transition/indicator metadata and the
+existing authenticated workflow API. See [detail views, supported actions, and
+required service provisioning](web/README.md#metadata-driven-record-details-and-forms).
+
 Use the separate [service provisioner](scripts/provision_service.py), starting with
 `--plan` and selecting `--read-profile operations` for the dashboard. Explicit
 `--apply` creates the restricted `shop_service` login/default role, exact SELECT
@@ -306,7 +311,8 @@ No release tag is created by these instructions or by the build command.
 - [Instructor feedback response](docs/instructor_feedback_response.md) and [query performance](docs/performance/README.md).
 
 Current triggers still contain lifecycle/business validation; moving those rules
-into thinner triggers is separate work. There is no GUI, generic workflow engine,
+into thinner triggers is separate work. The GUI provides dashboards, lists, record
+details, and bounded metadata-driven action forms. There is no generic database workflow engine,
 caller-transaction detector, general idempotency mechanism, guaranteed autonomous
 rejection log, complete server-security audit, or privileged-owner tamper proofing.
 Estimate amounts and line items are locked after approval, rejection, expiration,
