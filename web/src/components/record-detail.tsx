@@ -7,6 +7,7 @@ import { validateActionValues, type DetailField, type FormValues, type RecordAct
 import { useAccessSession } from "./access-provider";
 import { OperationsNav } from "./operations-nav";
 import { ReadState, useProtectedRead } from "./read-state";
+import { historyHref } from "@/lib/audit-contract";
 
 function display(field: DetailField, value: string | number | null | undefined) {
   if (value === null || value === undefined) return "Not recorded";
@@ -142,7 +143,11 @@ export function RecordDetailApp({ resource, recordId }: { resource: RecordResour
       {session.authenticated && <button className="button-secondary" disabled={pendingAction} onClick={reload}>Refresh record</button>}</div>
     {session.authenticated && feedback?.generation === session.generation && <p className="mb-5 rounded-lg bg-teal-50 p-4 text-teal-900" role="status">{feedback.message}</p>}
     {!session.authenticated || !result || result.error ? <ReadState connected={session.authenticated} error={result?.error} retry={reload} />
-      : <><RecordFields detail={result.data!} /><WorkflowActions key={`${session.generation}:${revision}`} detail={result.data!} onExpire={session.expire} onRefresh={reload} onPending={setPendingAction}
+      : <><RecordFields detail={result.data!} /><nav aria-label="Record audit navigation" className="mt-4 flex flex-wrap gap-4 text-sm font-semibold text-teal-800">
+        <Link className="underline" href={`/audit-trail?${new URLSearchParams({ entityType: result.data!.entityType, recordId: String(recordId) })}`}>Temporal events for this record</Link>
+        <Link className="underline" href={`/audit?${new URLSearchParams({ entityType: result.data!.entityType, entityId: String(recordId) })}`}>Operational log for this record</Link>
+        <Link className="underline" href={historyHref(result.data!.entityType, recordId)!}>Version history for this record</Link>
+      </nav><WorkflowActions key={`${session.generation}:${revision}`} detail={result.data!} onExpire={session.expire} onRefresh={reload} onPending={setPendingAction}
         onSuccess={warnings => { setFeedback({ generation: session.generation, message: warnings ? "Action completed with a notice. Review the refreshed record before continuing." : "Action completed. Review the latest record and available actions below." }); reload(); }} /></>}
   </main></>;
 }

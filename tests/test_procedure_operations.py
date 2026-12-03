@@ -23,7 +23,7 @@ class ProcedureOperationTests(CurrentBuildTestCase):
         self.result = self.build('--with-demo-accounts')
         self.assert_success(self.result)
         self.assertIn('PASS\t52', self.result.stdout)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (281 objects)', self.result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (282 objects)', self.result.stdout)
 
     def value(self, sql):
         return self.scalar(f'USE `{self.database}`; ' + sql)
@@ -52,7 +52,7 @@ class ProcedureOperationTests(CurrentBuildTestCase):
     def test_current_installation_has_only_application_objects_and_safe_definers(self):
         objects = schema_fingerprints(self.schema_session(), self.database)
         self.assertEqual(objects, load_contract(self.fixture / 'sql')['objects'])
-        self.assertEqual(len(objects), 281)
+        self.assertEqual(len(objects), 282)
         self.assertEqual(self.value("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE';"), '41')
         self.assertEqual(self.value("SELECT SECURITY_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() AND ROUTINE_NAME='sp_TryRecordRejectedDiagnostic';"), 'DEFINER')
         for table,column in [('ROUTINES','ROUTINE_SCHEMA'),('VIEWS','TABLE_SCHEMA'),('TRIGGERS','TRIGGER_SCHEMA')]:
@@ -726,7 +726,7 @@ class CurrentSchemaBuildTests(CurrentBuildTestCase):
         result=self.build()
         self.assert_success(result)
         self.assertIn('PASS\t52',result.stdout)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (281 objects)',result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (282 objects)',result.stdout)
         self.assertNotIn('OPERATION migration',result.stdout)
         self.assertIn('ADMIN inspection: current native-principal collision preflight',result.stdout)
         self.validate_current_schema()

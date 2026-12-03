@@ -713,7 +713,7 @@ connection. Failed operations roll back state, success audit/history, and contex
 existing best-effort rejection logging preserves native diagnostics.
 
 The new procedure adds one application object and one manager entitlement:
-281 objects (43 procedures), 56 procedure entitlements, and 32 cataloged business
+282 objects (44 procedures), 57 procedure entitlements, and 32 cataloged business
 mutation APIs. There are still 41 tables, 187 triggers, 18 workflow states,
 16 operation-specific transitions, 29 transition-role rows, and 52 installation
 assertions. OperationContext gains one nullable transient Reason column; existing
@@ -748,7 +748,7 @@ raw-status-DML expectation with the protected-operation authorization boundary.
 W1–W4 were reviewed against main; no application DML grants were added. These
 results are local validation, separate from hosted CI.
 
-Fresh builds verify all 281 object definitions, developer definers, and 56 initial
+Fresh builds verify all 282 object definitions, developer definers, and 57 initial
 application entitlements. Read-only validation compares current definitions and
 preserves administrator-managed live policy. SQL and JSON expectations are reviewed
 source; they are never regenerated from an untrusted deployed database during

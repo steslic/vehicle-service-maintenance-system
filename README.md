@@ -29,7 +29,7 @@ security can be provisioned separately on a matching existing database.
 | [08_application_security.sql](sql/08_application_security.sql) | Native application roles and required least-privilege grants |
 | [08_demo_accounts.sql](sql/08_demo_accounts.sql) | Optional fictional logins, role memberships, and default roles |
 
-There are **281 application objects**: 41 tables, 43 procedures, 4 functions,
+There are **282 application objects**: 41 tables, 44 procedures, 4 functions,
 6 views, and 187 triggers. Initial policy contains 56 role/procedure entitlements.
 The 41 tables include 17 mirrored histories, a temporal event directory, protected
 contexts, reference/security policy, three workflow-policy tables,
@@ -81,7 +81,7 @@ python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
     --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --with-demo-accounts
 ```
 
-Expect `PASS 52`, `CURRENT SCHEMA: VERIFIED (281 objects)`, and final `SUCCESS`.
+Expect `PASS 52`, `CURRENT SCHEMA: VERIFIED (282 objects)`, and final `SUCCESS`.
 The standard project database name is `vehicle_service_maintenance` when
 `--database` is omitted; explicit development names make disposable work clear.
 Use an absolute script path when running outside the checkout. The runner resolves
@@ -198,6 +198,12 @@ Operational list identifiers open reusable record details and metadata-driven
 workflow forms. Status actions use live transition/indicator metadata and the
 existing authenticated workflow API. See [detail views, supported actions, and
 required service provisioning](web/README.md#metadata-driven-record-details-and-forms).
+Shared grids support server-side sorting, filters and adjustable page sizes.
+The [audit and history screens](web/README.md#day-6-grids-and-audit-trail) show
+manager-authorized operational events and record versions, with who/what/when
+search, reviewed before/after values and links to existing entity details.
+Their native SELECT permissions require the explicit `audit` and `history` read
+profiles; the dashboard's `operations` profile alone does not enable them.
 
 Use the separate [service provisioner](scripts/provision_service.py), starting with
 `--plan` and selecting `--read-profile operations` for the dashboard. Explicit

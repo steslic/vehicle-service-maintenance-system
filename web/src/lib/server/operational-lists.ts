@@ -7,20 +7,21 @@ import { safeCount } from "./read-snapshot";
 import type { Pagination } from "./pagination";
 import { operationalWhere, type OperationalFilters } from "./operational-filters";
 import { recordSchemas } from "./record-schema";
+import { gridOrder } from "./grid-sort";
 
 type Records = { repairs: Repair; parts: Part; invoices: Invoice };
 // Identifiers/projections are an allowlist, never constructed from request text.
 const sources = {
   repairs: {
-    table: recordSchemas.repairs.table, date: "RepairDateTime", order: "RepairDateTime ASC, RepairID ASC",
+    table: recordSchemas.repairs.table, date: "RepairDateTime",
     projection: recordSchemas.repairs.projection,
   },
   parts: {
-    table: recordSchemas.parts.table, date: "", order: "PartNumber ASC, PartID ASC",
+    table: recordSchemas.parts.table, date: "",
     projection: recordSchemas.parts.projection,
   },
   invoices: {
-    table: recordSchemas.invoices.table, date: "InvoiceDate", order: "InvoiceDate ASC, InvoiceID ASC",
+    table: recordSchemas.invoices.table, date: "InvoiceDate",
     projection: recordSchemas.invoices.projection,
   },
 } as const;
@@ -37,7 +38,7 @@ export async function listOperational<R extends keyof Records>(
       { sql: `SELECT COUNT(*) AS total FROM ${source.table}${where}`, timeout: 5000 }, values,
     );
     const [records] = await connection.execute<(RowDataPacket & Records[R])[]>(
-      { sql: `SELECT ${source.projection} FROM ${source.table}${where} ORDER BY ${source.order} LIMIT ? OFFSET ?`, timeout: 5000 },
+      { sql: `SELECT ${source.projection} FROM ${source.table}${where} ORDER BY ${gridOrder(resource, filters.sort)} LIMIT ? OFFSET ?`, timeout: 5000 },
       [...values, pageSize, offset],
     );
     return { records, total: safeCount(counts[0].total), page, pageSize };

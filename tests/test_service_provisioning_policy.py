@@ -32,8 +32,10 @@ class ServicePolicyTests(unittest.TestCase):
         self.assertEqual(tables['UserAccount'], {'UserID', 'RoleType', 'TechnicianID'})
         self.assertNotIn('AuditLog', tables)
         self.assertNotIn('Customer', tables)
-        self.assertEqual(len(procedures), 9)
+        self.assertEqual(len(procedures), 10)
         self.assertNotIn('sp_ResolveActor', procedures)
+        self.assertIn('sp_ListAuditTrailForActor', procedures)
+        self.assertNotIn('sp_ListAuditTrail', procedures)
         for profiles in ([], ['unknown']):
             with self.assertRaises(ProvisioningError): load_policy(self.policy, profiles, self.contract)
         all_tables, _ = load_policy(self.policy, ['operations', 'metadata', 'audit', 'history'], self.contract)

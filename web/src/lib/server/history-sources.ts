@@ -1,4 +1,5 @@
 import "server-only";
+import { historyKeys } from "../audit-contract";
 
 type HistorySource = {
   table: string;
@@ -10,29 +11,29 @@ type HistorySource = {
 // Only these fixed identifiers may appear in generated history SQL. Contacts,
 // VINs, financial amounts, free prose, and identity/security policy are omitted.
 export const historySources = {
-  Customer: { table: "CustomerHistory", keys: ["CustomerID"], fields: ["CustomerID"] },
-  Vehicle: { table: "VehicleHistory", keys: ["VehicleID"], fields: ["VehicleID", "Make", "Model", "Year"] },
-  Technician: { table: "TechnicianHistory", keys: ["TechnicianID"], fields: ["TechnicianID", "ActiveStatus"] },
-  Part: { table: "PartHistory", keys: ["PartID"], fields: ["PartID", "QuantityOnHand", "MinimumInventoryLevel", "ActiveStatus"] },
+  Customer: { table: "CustomerHistory", keys: historyKeys.Customer, fields: ["CustomerID"] },
+  Vehicle: { table: "VehicleHistory", keys: historyKeys.Vehicle, fields: ["VehicleID", "Make", "Model", "Year"] },
+  Technician: { table: "TechnicianHistory", keys: historyKeys.Technician, fields: ["TechnicianID", "ActiveStatus"] },
+  Part: { table: "PartHistory", keys: historyKeys.Part, fields: ["PartID", "QuantityOnHand", "MinimumInventoryLevel", "ActiveStatus"] },
   ServiceAppointment: {
-    table: "ServiceAppointmentHistory", keys: ["AppointmentID"],
+    table: "ServiceAppointmentHistory", keys: historyKeys.ServiceAppointment,
     fields: ["AppointmentID", "VehicleID", "TechnicianID", "AppointmentDateTime", "Status", "EstimatedDuration", "CancellationDate"],
   },
   Repair: {
-    table: "RepairHistory", keys: ["RepairID"],
+    table: "RepairHistory", keys: historyKeys.Repair,
     fields: ["RepairID", "AppointmentID", "RepairDateTime", "RepairType", "LaborHours", "Status", "CompletionDateTime"],
   },
   RepairEstimate: {
-    table: "RepairEstimateHistory", keys: ["EstimateID"],
+    table: "RepairEstimateHistory", keys: historyKeys.RepairEstimate,
     fields: ["EstimateID", "AppointmentID", "EstimateDate", "Status", "ApprovalDateTime"],
   },
-  EstimateLineItem: { table: "EstimateLineItemHistory", keys: ["EstimateID", "LineNumber"], fields: ["EstimateID", "LineNumber", "Quantity"] },
+  EstimateLineItem: { table: "EstimateLineItemHistory", keys: historyKeys.EstimateLineItem, fields: ["EstimateID", "LineNumber", "Quantity"] },
   Invoice: {
-    table: "InvoiceHistory", keys: ["InvoiceID"],
+    table: "InvoiceHistory", keys: historyKeys.Invoice,
     fields: ["InvoiceID", "AppointmentID", "InvoiceDate", "Status", "FinalizationDateTime"],
   },
-  InvoiceLineItem: { table: "InvoiceLineItemHistory", keys: ["InvoiceLineItemID"], fields: ["InvoiceLineItemID", "InvoiceID", "Quantity"] },
-  PartsUsage: { table: "PartsUsageHistory", keys: ["PartsUsageID"], fields: ["PartsUsageID", "RepairID", "PartID", "QuantityUsed", "RecordedDateTime"] },
+  InvoiceLineItem: { table: "InvoiceLineItemHistory", keys: historyKeys.InvoiceLineItem, fields: ["InvoiceLineItemID", "InvoiceID", "Quantity"] },
+  PartsUsage: { table: "PartsUsageHistory", keys: historyKeys.PartsUsage, fields: ["PartsUsageID", "RepairID", "PartID", "QuantityUsed", "RecordedDateTime"] },
 } as const satisfies Record<string, HistorySource>;
 
 export type HistoryEntity = keyof typeof historySources;

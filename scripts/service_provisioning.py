@@ -254,7 +254,9 @@ def validate_delegations(admin, delegations):
             JOIN UserRolePolicy p ON p.RoleType=u.RoleType
             LEFT JOIN Technician t ON t.TechnicianID=u.TechnicianID
             JOIN RoleProcedurePermission r ON r.RoleType=u.RoleType AND r.ProcedureName={literal(procedure)}
-            WHERE u.UserID={user} AND ((p.RequiresTechnician=0 AND u.TechnicianID IS NULL)
+            WHERE u.UserID={user}
+              AND ({literal(procedure)} <> 'sp_ListAuditTrailForActor' OR u.RoleType='Manager')
+              AND ((p.RequiresTechnician=0 AND u.TechnicianID IS NULL)
               OR (p.RequiresTechnician=1 AND t.ActiveStatus=1));""")
         if count != '1':
             raise ProvisioningError('Approved delegation is not permitted by the current database role/profile policy')

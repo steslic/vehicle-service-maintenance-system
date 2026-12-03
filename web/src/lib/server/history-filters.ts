@@ -1,8 +1,11 @@
 import "server-only";
 import { ApiError } from "./api-errors";
 import { historySources, type HistoryEntity } from "./history-sources";
+import type { GridSort } from "../grid-contract";
+import { parseGridSort } from "./grid-sort";
+import { parseSearchFilters, type SearchFilters } from "./search-filters";
 
-export type HistoryFilters = { entityType: HistoryEntity; recordId?: Record<string, number> };
+export type HistoryFilters = SearchFilters & { entityType: HistoryEntity; recordId?: Record<string, number>; sort?: GridSort };
 
 function invalid(): never {
   throw new ApiError(400, "INVALID_HISTORY_FILTER", "Provide a supported entityType and a valid, complete recordId.");
@@ -13,8 +16,10 @@ export function parseHistoryFilters(params: URLSearchParams): HistoryFilters {
   const ids = params.getAll("recordId");
   if (entities.length !== 1 || ids.length > 1 || !Object.hasOwn(historySources, entities[0])) invalid();
   const entityType = entities[0] as HistoryEntity;
+  const result: HistoryFilters = { entityType, ...parseSearchFilters(params, "INVALID_HISTORY_FILTER") };
+  const sort = parseGridSort(params, "history"); if (sort) result.sort = sort;
   const keys: readonly string[] = historySources[entityType].keys;
-  if (ids.length === 0) return { entityType };
+  if (ids.length === 0) return result;
 
   const raw = ids[0];
   if (!raw || raw.length > 256) invalid();
@@ -38,5 +43,5 @@ export function parseHistoryFilters(params: URLSearchParams): HistoryFilters {
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > 2147483647) invalid();
     recordId[key] = value;
   }
-  return { entityType, recordId };
+  return { ...result, recordId };
 }

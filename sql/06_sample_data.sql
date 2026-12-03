@@ -354,7 +354,8 @@ INSERT INTO IndicatorValue(IndicatorName,ValueCode,Description,DisplayOrder) VAL
 ('procedure_name','sp_DeleteEstimateLineItem','sp_DeleteEstimateLineItem',35),
 ('procedure_name','sp_CreateInvoiceLineItem','sp_CreateInvoiceLineItem',36),
 ('procedure_name','sp_UpdateInvoiceLineItem','sp_UpdateInvoiceLineItem',37),
-('procedure_name','sp_DeleteInvoiceLineItem','sp_DeleteInvoiceLineItem',38);
+('procedure_name','sp_DeleteInvoiceLineItem','sp_DeleteInvoiceLineItem',38),
+('procedure_name','sp_ListAuditTrailForActor','sp_ListAuditTrailForActor',40);
 
 INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES
 ('Service Advisor','sp_CreateCustomer'),
@@ -408,7 +409,8 @@ INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES
 ('Service Advisor','sp_UpdateInvoiceLineItem'),
 ('Manager','sp_UpdateInvoiceLineItem'),
 ('Service Advisor','sp_DeleteInvoiceLineItem'),
-('Manager','sp_DeleteInvoiceLineItem');
+('Manager','sp_DeleteInvoiceLineItem'),
+('Manager','sp_ListAuditTrailForActor');
 
 -- Step 4C enforces this policy for all four business workflows.
 -- W2 seals estimate finances at approval/rejection/expiration. The current

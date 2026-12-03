@@ -258,7 +258,8 @@ this check. Keep `web/.env.local` aligned with the schema actually validated.
 Repeat `--read-profile` for `metadata`, `audit`, or `history` only when those APIs
 are required. Common authentication-profile columns are included automatically.
 [service-access-policy.json](../scripts/service-access-policy.json) lists every
-allowed SELECT column and the nine existing public workflow procedures. No
+allowed SELECT column, the nine existing public workflow procedures and the
+protected `sp_ListAuditTrailForActor` reader. No
 `SELECT *`, schema-wide grant, human role membership, business DML, internal
 EXECUTE, grant option, or policy/context/audit/history write is given to the
 service. `shop_service_calls@%` is the dedicated native role used by the existing
@@ -278,6 +279,14 @@ these same profiles and complete manifest on later runs. The application and
 stored procedures continue to recheck each person's current rights at runtime.
 
 ### Automation, safety, and recovery
+
+For `sp_ListAuditTrailForActor`, see the
+[protected audit installation review](audit-reader-service-design.md). The service
+inventory permits only this protected audit entry point, with current-Manager
+validation and an approved manager delegation; it excludes `sp_ListAuditTrail`.
+The separate `audit`/`history` SELECT profiles enable the existing operational-log
+and version APIs. An existing database missing the wrapper fails schema validation
+until approved CREATE-only installation; the provisioner never installs it.
 
 Automation may inject `MYSQL_PWD` (owner), `VSM_ADMIN_PASSWORD` (administrator), and
 `VSM_SERVICE_PASSWORD` (new/current service password) from its secret manager.

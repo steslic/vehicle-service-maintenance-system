@@ -152,7 +152,9 @@ describe("audit history read foundation", () => {
     expect(pageQuery.sql).toMatch(/ORDER BY a.Timestamp DESC, a.AuditLogID DESC LIMIT \? OFFSET \?/);
     expect(pageQuery.sql).toContain("JSON_EXTRACT(a.PreviousValue, '$.Status')");
     expect(pageQuery.sql).toContain("a.Action = 'Rejected'");
-    expect(pageQuery.sql).not.toMatch(/SELECT \*|SessionAccount|ErrorMessage|\$\.(Error|Reason|Email|RepairDescription)/);
+    expect(pageQuery.sql).toContain("AS rejectedOperation");
+    expect(pageQuery.sql).toContain("AS rejectedReason");
+    expect(pageQuery.sql).not.toMatch(/SELECT \*|SessionAccount|ErrorMessage|\$\.(Reason|Email|RepairDescription)/);
     expect(database.commit).toHaveBeenCalledOnce();
     expect(database.release).toHaveBeenCalledOnce();
   });
@@ -198,6 +200,29 @@ describe("audit history read foundation", () => {
     const body = await (await audit(auditRequest())).json();
     expect(body.records[0]).toMatchObject({ action: "Rejected", actor: null, previousValue: null, newValue: null });
     expect(JSON.stringify(body)).not.toMatch(/unvalidated|private|RequestedUserID/);
+  });
+
+  it("publishes only reviewed rejection codes while keeping all rejected change values null", async () => {
+    database.execute.mockResolvedValueOnce([[{ total: 1 }], []]).mockResolvedValueOnce([[{ ...record,
+      action: "Rejected", rejectedOperation: "sp_CompleteRepair", rejectedReason: "INSUFFICIENT_STOCK",
+      previousValue: { Status: "private" }, newValue: { Procedure: "private-fake", Error: "private driver", Parts: [{ private: true }] },
+    }], []]);
+    const body = await (await audit(auditRequest())).json();
+    expect(body.records[0]).toMatchObject({ action: "Rejected", previousValue: null, newValue: null,
+      rejection: { operation: "sp_CompleteRepair", reason: "INSUFFICIENT_STOCK" } });
+    expect(JSON.stringify(body)).not.toContain("private");
+  });
+
+  it.each([
+    ["sp_ResolveActor", "INSUFFICIENT_STOCK", null, null],
+    ["sp_CreateInvoice", "INSUFFICIENT_STOCK", null, null],
+    ["sp_CompleteRepair", "private driver message", "sp_CompleteRepair", null],
+    [null, "INSUFFICIENT_STOCK", null, null],
+  ])("redacts malformed/unknown/mismatched rejection metadata %s / %s", async (operation, reason, expectedOperation, expectedReason) => {
+    database.execute.mockResolvedValueOnce([[{ total: 1 }], []]).mockResolvedValueOnce([[{ ...record, action: "Rejected", rejectedOperation: operation, rejectedReason: reason }], []]);
+    const body = await (await audit(auditRequest())).json();
+    expect(body.records[0].rejection).toEqual({ operation: expectedOperation, reason: expectedReason });
+    expect(JSON.stringify(body)).not.toContain("private driver");
   });
 
   it.each(["UnknownCatalogEntity", "Repair' OR '1'='1"])("validates %s through a bound catalog lookup", async (entity) => {

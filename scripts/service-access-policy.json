@@ -321,6 +321,7 @@
     "sp_ExpireRepairEstimate",
     "sp_DecideRepairEstimate",
     "sp_FinalizeRepairEstimate",
-    "sp_FinalizeInvoice"
+    "sp_FinalizeInvoice",
+    "sp_ListAuditTrailForActor"
   ]
 }

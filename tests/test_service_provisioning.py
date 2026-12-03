@@ -7,6 +7,8 @@ import sys
 import uuid
 
 from current_build_support import CurrentBuildTestCase
+from database import BUILD_SQL_MODE
+from schema_validation import load_contract, validate_schema
 
 
 class ServiceProvisioningTests(CurrentBuildTestCase):
@@ -97,6 +99,79 @@ class ServiceProvisioningTests(CurrentBuildTestCase):
         self.assertIn('broad', result.stdout)
         self.service('SELECT CustomerID FROM Customer LIMIT 1;')
 
+    def test_manager_audit_wrapper_plan_apply_rerun_and_revocation(self):
+        mike = int(self.value("SELECT UserID FROM UserAccount WHERE Username='mgr_mike' AND RoleType='Manager';"))
+        amy = int(self.value("SELECT UserID FROM UserAccount WHERE Username='sa_amy';"))
+        ben = int(self.value("SELECT UserID FROM UserAccount WHERE Username='tech_ben';"))
+        path = self.manifest([{'userId': mike, 'procedure': 'sp_ListAuditTrailForActor'}])
+        plan = self.provision('--plan', '--delegations', path)
+        self.ok(plan)
+        self.assertIn('sp_ListAuditTrailForActor', plan.stdout)
+        self.assertNotIn('HistoryID', plan.stdout)
+        self.absent()
+        self.ok(self.provision('--apply', '--delegations', path))
+        call = lambda user: f"CALL sp_ListAuditTrailForActor({user},'Part',NULL,NULL,NULL,NULL,NULL,1);"
+        self.service(call(mike))
+        for user in (amy, ben):
+            denied = self.service(call(user), check=False)
+            self.assertIn('ERROR 52004', denied.stderr)
+        for statement in ("CALL sp_ListAuditTrail('Part',NULL,NULL,NULL,NULL,NULL,1);",
+                          'SELECT HistoryID FROM PartHistory;', 'SELECT EventID FROM TemporalEvent;',
+                          'SELECT EventID FROM vw_AuditTrail;'):
+            self.assertNotEqual(self.service(statement, check=False).returncode, 0)
+        state = self.application_snapshot()
+        self.ok(self.provision('--apply', '--delegations', path))
+        self.assertEqual(self.application_snapshot(), state)
+        self.value(f"UPDATE UserAccount SET RoleType='Service Advisor' WHERE UserID={mike};")
+        self.assertIn('ERROR 52006', self.service(call(mike), check=False).stderr)
+        self.value(f"UPDATE UserAccount SET RoleType='Manager' WHERE UserID={mike};")
+        self.value(f"DELETE FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost' AND UserID={mike} AND ProcedureName='sp_ListAuditTrailForActor';")
+        self.assertIn('ERROR 52004', self.service(call(mike), check=False).stderr)
+
+    def test_audit_wrapper_rejects_accidental_nonmanager_entitlement_and_native_impersonation(self):
+        mike = int(self.value("SELECT UserID FROM UserAccount WHERE Username='mgr_mike';"))
+        amy = int(self.value("SELECT UserID FROM UserAccount WHERE Username='sa_amy';"))
+        self.value("INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES ('Service Advisor','sp_ListAuditTrailForActor');")
+        path = self.manifest([{'userId': amy, 'procedure': 'sp_ListAuditTrailForActor'}])
+        self.assertNotEqual(self.provision('--apply', '--delegations', path).returncode, 0)
+        self.absent()
+        path = self.manifest([{'userId': mike, 'procedure': 'sp_ListAuditTrailForActor'}])
+        self.ok(self.provision('--apply', '--delegations', path))
+        self.value(f"INSERT INTO PrincipalDelegation(SessionAccount,UserID,ProcedureName) VALUES ('shop_service@localhost',{amy},'sp_ListAuditTrailForActor');")
+        self.assertIn('ERROR 52006', self.service(f"CALL sp_ListAuditTrailForActor({amy},'Part',NULL,NULL,NULL,NULL,NULL,1);", check=False).stderr)
+        # An accidental native grant still cannot make Amy impersonate Mike.
+        native_password = uuid.uuid4().hex
+        self.admin_sql(f"CREATE USER 'sa_amy'@'localhost' IDENTIFIED BY '{native_password}'; GRANT EXECUTE ON PROCEDURE `{self.database}`.sp_ListAuditTrailForActor TO 'sa_amy'@'localhost';")
+        denied = self.account_sql('sa_amy', native_password, f'USE `{self.database}`; CALL sp_ListAuditTrailForActor({mike},NULL,NULL,NULL,NULL,NULL,NULL,1);', check=False)
+        self.assertIn('ERROR 52002', denied.stderr)
+
+    def test_separate_history_and_operational_audit_profiles_preserve_wrapper_scope(self):
+        mike = int(self.value("SELECT UserID FROM UserAccount WHERE Username='mgr_mike';"))
+        path = self.manifest([{'userId': mike, 'procedure': 'sp_ListAuditTrailForActor'}])
+        self.ok(self.provision('--apply', '--delegations', path, '--read-profile', 'audit', '--read-profile', 'history'))
+        self.service('SELECT AuditLogID,PreviousValue,NewValue FROM AuditLog LIMIT 1;')
+        self.service('SELECT HistoryID,HistoryVersion,HistoryOrigin FROM RepairHistory LIMIT 1;')
+        self.assertNotEqual(self.service('SELECT HistorySessionAccount FROM RepairHistory;', check=False).returncode, 0)
+        self.assertNotEqual(self.service("CALL sp_ListAuditTrail(NULL,NULL,NULL,NULL,NULL,NULL,1);", check=False).returncode, 0)
+
+    def test_installing_only_the_wrapper_preserves_existing_definitions_and_business_data(self):
+        # Simulate the previously deployed schema only on this disposable DB.
+        self.value('DROP PROCEDURE sp_ListAuditTrailForActor;')
+        prior = load_contract(self.fixture / 'sql')
+        prior['objects'].pop('PROCEDURE:sp_listaudittrailforactor')
+        validate_schema(self.schema_session(), self.database, prior)
+        refused = self.provision('--plan')
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('PROCEDURE=43/44', refused.stdout)
+        before = self.application_snapshot()
+        source = (self.fixture / 'sql/04_procedures.sql').read_text()
+        ddl = source[source.index('CREATE PROCEDURE sp_ListAuditTrailForActor('):].split('\nEND //', 1)[0] + '\nEND //\n'
+        connection = self.schema_session()
+        connection.run("SET SESSION sql_mode='" + BUILD_SQL_MODE + "';\nDELIMITER //\n" + ddl + "DELIMITER ;")
+        self.validate_current_schema()
+        self.assertEqual(self.application_snapshot(), before)
+        self.ok(self.provision('--plan'))
+
     def test_missing_schema_password_or_changed_schema_never_creates_account(self):
         self.assertNotEqual(self.provision('--apply', secret='').returncode, 0)
         self.absent()
@@ -138,7 +213,7 @@ class ServiceProvisioningTests(CurrentBuildTestCase):
         result = self.provision('--plan')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('schema contract validation (' + self.database + ')', result.stdout)
-        self.assertIn('PROCEDURE=42/43', result.stdout)
+        self.assertIn('PROCEDURE=43/44', result.stdout)
         self.assertIn('separately reviewed upgrade', result.stdout)
         self.assertEqual(self.application_snapshot(), before)
         self.absent()

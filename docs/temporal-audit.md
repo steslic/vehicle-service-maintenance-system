@@ -111,6 +111,13 @@ Each history table has six indexes: HistoryID PK, unique start/end event links, 
 
 Storage grows with every real change: one closed old version, one new mirrored row, and one small event-directory row for an update. Extra indexes and trigger work add write overhead. The regression suite checks indexed pagination over 300 generated events and concurrent writers; this is functional/index evidence, not a production-scale benchmark or retention policy. Use the paginated procedure for application reads; broad ad hoc scans of the full UNION view can be expensive.
 
+The shared web service uses `sp_ListAuditTrailForActor`, which checks the requesting
+person through `sp_ResolveActor`, current Manager role and exact service delegation
+before calling the unchanged reader. Native manager access remains intact.
+`/api/audit-trail` uses EventID cursors and reviewed projections; `/api/history`
+remains the version/snapshot interface and `/api/audit` the operational log. See
+[installation and permissions](audit-reader-service-design.md).
+
 ## Estimate financial protection
 
 Approved Estimate Protection seals estimate amounts and line items in Approved, Rejected, Expired, and

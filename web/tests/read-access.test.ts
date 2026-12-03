@@ -7,6 +7,7 @@ import { GET as appointments } from "../src/app/api/appointments/route";
 import { GET as dashboard } from "../src/app/api/dashboard/route";
 import { GET as metadata } from "../src/app/api/metadata/route";
 import { GET as audit } from "../src/app/api/audit/route";
+import { GET as temporalTrail } from "../src/app/api/audit-trail/route";
 import { GET as history } from "../src/app/api/history/route";
 import { GET as repairs } from "../src/app/api/repairs/route";
 import { GET as parts } from "../src/app/api/parts/route";
@@ -20,6 +21,7 @@ const routes: { path: string; get: (request: Request) => Promise<Response> }[] =
   { path: "dashboard", get: dashboard },
   { path: "metadata", get: metadata },
   { path: "audit", get: audit },
+  { path: "audit-trail", get: temporalTrail },
   { path: "history", get: history },
   { path: "repairs", get: repairs },
   { path: "parts", get: parts },

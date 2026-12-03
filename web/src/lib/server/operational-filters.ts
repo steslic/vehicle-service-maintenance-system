@@ -1,8 +1,10 @@
 import "server-only";
 import { ApiError } from "./api-errors";
 import type { ListView } from "../operational-contract";
+import type { GridSort } from "../grid-contract";
+import { parseGridSort } from "./grid-sort";
 
-export type OperationalFilters = { date?: string; status?: string; dateField?: "repair" | "completion"; lowInventory?: boolean };
+export type OperationalFilters = { date?: string; status?: string; dateField?: "repair" | "completion"; lowInventory?: boolean; sort?: GridSort };
 
 function invalid(): never {
   throw new ApiError(400, "INVALID_FILTER", "Use a valid calendar date, status, dateField, or lowInventory filter for this list.");
@@ -15,6 +17,8 @@ export function parseOperationalFilters(params: URLSearchParams, view: ListView)
     if (params.has(key) && (!allowed.includes(key) || params.getAll(key).length !== 1)) invalid();
   }
   const filters: OperationalFilters = {};
+  const sort = parseGridSort(params, view);
+  if (sort) filters.sort = sort;
   if (params.has("date")) {
     const date = params.get("date")!;
     // MySQL DATE range; leave room for the exclusive next-day bound.

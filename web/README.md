@@ -378,12 +378,11 @@ late responses. Aborting a browser request does not establish database rollback.
 
 ### Required service configuration for forms
 
-The local `operations`-only service was inspected for this milestone: it has no
-native procedure EXECUTE grants and cannot read `WorkflowState`,
-`WorkflowTransition`, or `PrincipalDelegation`. Delegation contents cannot be
-inspected with that account until the metadata read profile is provisioned. Its
-record details work; workflow discovery displays an explicit unavailable state.
-This implementation does **not** change those local grants or add delegations.
+The local service now has the approved operations/audit/history reads and Mike's
+protected audit-reader delegation. It still has no workflow procedure EXECUTE or
+`metadata` read profile, so it cannot read `WorkflowState`, `WorkflowTransition`
+or `PrincipalDelegation`. Record details work; workflow discovery displays an
+explicit unavailable state until its separate reviewed configuration is applied.
 
 An authorized administrator must review the actual target `UserAccount` records
 and prepare a private JSON array of exact `{ "userId": <verified integer>,
@@ -698,8 +697,107 @@ For a real demonstration:
 
 External provider configuration, Redis, subject mappings and the installed service
 identity/grants remain deployment prerequisites. Test provider identities work
-only inside the disposable integration fixture. Day 5 metadata forms and Day 6
-audit/history GUI remain out of scope.
+only inside the disposable integration fixture.
+
+## Day 6 grids and audit trail
+
+The existing appointment, repair, part and invoice lists now share `DataGrid`
+with sortable headers, a rows-per-page selector, matching totals and Previous/Next
+navigation. Existing date/status/low-inventory filters and record detail/forms
+are reused. Sort, filters and page size remain in the URL; changing filters,
+sort or page size returns to page 1. Tables scroll on small screens. Loading,
+empty, signed-out, denied and retryable error states reuse the protected read UI.
+
+`/audit` searches operational events by entity/record, event ID, action, actor
+and UTC dates. Expand an event for its published before/after values. `/history`
+searches the existing 11 supported business histories by entity, complete record
+key, recording actor and dates. Expand a version for its previous version,
+published values, validity bounds, event links and separate closing actor/action.
+Deleted records remain searchable without a live entity row. Supported entities
+link back to the existing operational details, which also link into these views.
+Snapshot attribution and earlier validity remain unknown where not recorded.
+
+Who means the stored application UserID, displayed as `User #<id>`; no identity
+is inferred from browser claims or database login names. `actorUserId=unknown`
+finds NULL attribution. Private fields, free text and rejected-attempt payloads
+remain redacted by the existing APIs. These are operational events and observed
+business versions, with the existing coverage limits described below.
+
+All six grid APIs accept `sort=<key>&direction=asc|desc`; the direction defaults
+to `asc` when a sort key is supplied. With neither parameter, existing default
+ordering is retained. Unknown keys, duplicate parameters, direction without a
+sort, and invalid directions return `400 INVALID_SORT`. Supported keys:
+
+| API | Sort keys |
+| --- | --- |
+| Appointments | `appointmentId`, `appointmentDateTime`, `vehicleId`, `technicianId`, `status`, `estimatedDuration` |
+| Repairs | `repairId`, `appointmentId`, `repairDateTime`, `completionDateTime`, `status` |
+| Parts | `partId`, `partNumber`, `partName`, `quantityOnHand`, `minimumInventoryLevel`, `active` |
+| Invoices | `invoiceId`, `appointmentId`, `invoiceDate`, `status`, `totalAmount` |
+| Audit | `auditId`, `timestamp`, `actorUserId`, `action`, `entityType`, `entityId` |
+| History | `historyId`, `version`, `timestamp`, `actorUserId`, `validFrom`, `validTo` |
+
+SQL uses a fixed column allowlist, native numeric/decimal sorting and a unique
+primary-key tie-breaker in the selected direction. NULLs follow native MySQL
+ordering. Filters are bound in matching count/page queries within the existing
+authorization-aware read snapshot. `LIMIT/OFFSET`, size limits and live role
+checks remain in place. Assigned-only technicians cannot request shop totals.
+
+Audit/history also accept `actorUserId=<positive INT>|unknown`, `from=YYYY-MM-DD`
+and `to=YYYY-MM-DD`. Dates are inclusive UTC calendar days, implemented with an
+exclusive next-midnight upper bound. History searches `HistoryUserID` and
+`HistoryRecordedAt`, not the closing actor/date. Audit additionally accepts an
+exact positive `auditId` and catalog-validated `action`. For example:
+
+```text
+/audit?entityType=Repair&action=Update&actorUserId=3&from=2026-12-01&to=2026-12-03&sort=timestamp&direction=desc
+/history?entityType=Repair&recordId=11&sort=version&direction=desc&pageSize=25
+```
+
+These IDs illustrate URL syntax only; use verified records from your database.
+
+### Enable audit/history reads in an existing database
+
+The new [protected temporal reader](../docs/audit-reader-service-design.md) uses
+`sp_ListAuditTrailForActor` rather than direct history SELECT. Its `/audit-trail`
+page and `/api/audit-trail` endpoint show successful temporal events with EventID
+cursors. `/audit` remains the operational log (including rejected attempts), and
+`/history` remains the unchanged version/snapshot API and UI. Their separate
+column profiles below are still needed for those existing APIs. The local wrapper,
+policy rows, Mike-only delegation and column grants were applied after explicit
+approval on 2026-12-03; the final provisioning plan reports `noop`.
+
+Both screens require a current **Manager** read entitlement and native service
+SELECT permissions. Local `shop_service` has the approved `operations`, `audit`
+and `history` profiles. Manager reads passed live verification; Amy/Ben remain
+denied manager-only views. Existing dashboard/list permissions are preserved.
+Other deployments require their own reviewed provisioning.
+
+Follow [the separate provisioning procedure](../docs/build-accounts.md#separate-service-provisioning)
+against the existing database. For an operations-only service with no workflow
+delegations, preview:
+
+```bash
+python3 -B scripts/provision_service.py \
+  --mysql /usr/local/mysql/bin/mysql --socket /tmp/mysql.sock \
+  --database vsm_dev_operational \
+  --read-profile operations --read-profile audit --read-profile history \
+  -p --admin-password --service-password --plan
+```
+
+Privately enter the existing schema-owner, administrator and current service
+passwords when prompted; never place them in command arguments or committed
+files. Review the exact column grants, then replace `--plan` with `--apply` only
+when authorized. If other profiles/delegations already exist, include their
+reviewed profiles and complete private manifest as documented; do not discard or
+silently expand them. These read-only screens require no procedure EXECUTEs or
+delegations. The provisioner preserves credentials and rejects unexpected grants.
+No rebuild, SQL migration, grant bypass or OIDC mapping change is needed.
+
+Day 6 tests cover grid/navigation state, safe sorting, combined search counts,
+UTC dates, composite/deleted-record history, redaction, role/assignment boundaries,
+session expiry and native SELECT denial. Database-backed tests run only against
+the existing disposable MySQL/Redis/local OIDC fixture.
 
 ### `GET /api/metadata`
 
@@ -759,6 +857,7 @@ rejected attempts. Its success contract is `records`, `total`, `page`, `pageSize
 | `action`, `timestamp` | Stored operation and database UTC DATETIME string. |
 | `entityType`, `entityId` | Stored `AffectedEntity` and `AffectedRecordID`; record ID can be NULL when unknown. |
 | `previousValue`, `newValue` | Limited change projection, or NULL for absent payloads/rejected attempts. |
+| `rejection` | Only on `Rejected` events: reviewed operation/reason codes, each nullable when missing, unknown or unsafe to publish. |
 
 `entityType` is optional; when supplied it must be a nonblank value of at most
 100 characters and exist in `IndicatorValue`'s `audit_entity` domain. No entity
@@ -773,7 +872,7 @@ Composite temporal identifiers are not accepted by this operational endpoint.
 Pagination uses the shared defaults (`page=1`, `pageSize=25`), maximum page size
 100, positive safe integers, overflow checks, and structured validation errors.
 Filters are bound parameters in both the MySQL count and page queries. Data rows
-use `LIMIT ? OFFSET ?`, ordered by `Timestamp DESC, AuditLogID DESC` with a unique
+use `LIMIT ? OFFSET ?`, defaulting to `Timestamp DESC, AuditLogID DESC` with a unique
 tie breaker. Count and page share one read-only repeatable-read snapshot; no full
 log is loaded before pagination. Independent requests can observe new records and
 shifted offsets. The existing entity/record/time index is preserved; unfiltered
@@ -785,10 +884,24 @@ Change fields are restricted to the existing structured audit keys `Status`,
 enforces the same response field boundary. Unavailable/NULL keys are omitted;
 an existing payload with no permitted fields becomes `{}`. This is a partial
 projection and does not distinguish missing fields from fields cleared to NULL.
-All details for action `Rejected` are suppressed because request values may be
-unvalidated. No customer contacts, names, login/session identifiers, free-text
-descriptions/reasons, financial values, diagnostic messages, request bodies, or
-arbitrary JSON properties are returned. Raw evidence remains in the database.
+Before/after details for action `Rejected` remain NULL because request values may
+be unvalidated. The loggers merge their fixed `Procedure` and captured `Error`
+fields after request data, so request keys cannot override them. The API projects
+only exact, case-sensitive procedure/entity pairs from the reviewed business
+inventory, and a small allowlist of exact procedure/error-message pairs into fixed
+public codes. Raw errors, procedures outside that inventory, malformed fields and
+all other rejected JSON stay suppressed. No extra columns or grants are needed;
+the JSON paths are already in the permitted `NewValue` column. The separate
+structured diagnostic columns are not newly read or exposed.
+
+For rejected events, What displays a reviewed attempted-operation label, Rejection
+status displays `Rejected`, and expanded Details shows a fixed public reason when
+available. Missing or withheld information is labeled unavailable; the client does
+not infer an operation from the entity or mistake the business action `Reject`
+for a failed attempt. Sorting/filtering by action still uses the stored `Action`.
+No customer contacts, names, login/session identifiers, free-text descriptions or
+reasons, financial values, raw diagnostic messages, request bodies, or arbitrary
+JSON properties are returned. Raw evidence remains in the database.
 
 The separate [temporal audit reader](../docs/temporal-audit.md#denormalized-read-interface-and-pagination)
 (`sp_ListAuditTrail`) returns successful row-version changes with composite JSON
@@ -895,7 +1008,7 @@ rename should consider both keys; the response does not automatically follow an
 entire renamed-key lineage.
 
 SQL first counts matching versions, then selects at most `pageSize` history IDs
-using `HistoryRecordedAt DESC, HistoryID DESC`. Only that bounded page is joined
+using the selected safe sort (default `HistoryRecordedAt DESC, HistoryID DESC`). Only that bounded page is joined
 to the mirrored rows and their indexed predecessors. All queries use one
 read-only repeatable-read transaction. Independent requests can observe later
 changes and shifted offsets; entity-wide sorting and deep offsets can still cost
@@ -1140,7 +1253,8 @@ server, provisions separate fixture admin/developer identities, and immediately
 locks root. Administration is used only for isolated fixture setup/inspection and
 negative tests. Application calls always use the restricted `shop_service`
 identity. Test people receive generated native secrets and the existing native
-roles. The fixture service gets only the nine public workflow EXECUTEs, selected
+roles. The fixture service gets the nine public workflow EXECUTEs plus the
+protected audit reader (Manager delegation only), selected
 test read grants, a Service principal registration, and delegations matching the
 fixture people's current role/procedure policy. It gets no business DML, grant
 options, system-table access, or internal helper EXECUTE.

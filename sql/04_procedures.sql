@@ -920,6 +920,29 @@ BEGIN
     SELECT p_RepairID AS CompletedRepairID;
 END //
 
+-- Shared-service temporal reader. Requester identity and the responsible-person
+-- search filter are deliberately separate. The application supplies the requester
+-- only from its verified OIDC session; native people are checked against USER().
+CREATE PROCEDURE sp_ListAuditTrailForActor(
+    IN p_RequestingUserID INT,
+    IN p_Entity VARCHAR(64), IN p_RecordIdentifier JSON, IN p_UserID INT,
+    IN p_From DATETIME(6), IN p_To DATETIME(6),
+    IN p_BeforeEventID BIGINT UNSIGNED, IN p_Limit INT
+)
+SQL SECURITY DEFINER
+READS SQL DATA
+BEGIN
+    DECLARE v_ActorUserID INT;
+    CALL sp_ResolveActor(p_RequestingUserID, 'sp_ListAuditTrailForActor', v_ActorUserID);
+    IF NOT EXISTS (SELECT 1 FROM UserAccount
+                   WHERE UserID = v_ActorUserID AND RoleType = 'Manager') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006,
+            MESSAGE_TEXT = 'Responsible person is not entitled to this operation';
+    END IF;
+    CALL sp_ListAuditTrail(p_Entity, p_RecordIdentifier, p_UserID,
+                          p_From, p_To, p_BeforeEventID, p_Limit);
+END //
+
 CREATE PROCEDURE sp_ListAuditTrail(
     IN p_Entity VARCHAR(64), IN p_RecordIdentifier JSON, IN p_UserID INT,
     IN p_From DATETIME(6), IN p_To DATETIME(6),

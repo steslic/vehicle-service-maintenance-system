@@ -74,6 +74,10 @@
     ],
     [
       "Manager",
+      "sp_ListAuditTrailForActor"
+    ],
+    [
+      "Manager",
       "sp_OverrideRepairCompletion"
     ],
     [
@@ -227,8 +231,8 @@
   ],
   "input_sha256": {
     "01_schema.sql": "45c7bf81dfa415003af7035869974dc23998f0644f7166561be72f0008364f76",
-    "06_sample_data.sql": "0b04d6acf411c334d2172662ea46e48a5ec0404c950091b39525733871576419",
-    "07_tests.sql": "a3395f24b63e73a9320bc170e5fc2f6460095c55aea6321c933bb5aa552705a6",
+    "06_sample_data.sql": "8534021bc1b1b737b36e1ace22f1ddab5b726c94630d1c8d2af752a86420c388",
+    "07_tests.sql": "fcdf380e36acef5375a2b09d28e02ca2504e887080475502926783240cfa193d",
     "08_application_security.sql": "0c3c4cc6cbd443424f5167e90d672add6541cb79036aa2d41de4a54884659ef1",
     "08_demo_accounts.sql": "8bb19d58bbc291c573dab191aa75e55c7657d3cfd8866dc0143205a1a47e1192"
   },
@@ -373,6 +377,7 @@
     "PROCEDURE:sp_finalizeinvoice": "9bd4b8957ebffe9945458a299162d297e7dce90a06a94cb519870f6bed3bbc4c",
     "PROCEDURE:sp_finalizerepairestimate": "f1e75acc0db958d2a94c2c8b1973504d1c799fe617cad1a1649113ae17178d32",
     "PROCEDURE:sp_listaudittrail": "21e874210be47b3097b8b816b01c19da0d80120f2061b47e212dbd4378cf1f0a",
+    "PROCEDURE:sp_listaudittrailforactor": "081f2f012bafa63d14d14b6214d19cb7711ac2019ab176d5d3dc25b7956e2d24",
     "PROCEDURE:sp_listindicatorvalues": "84c1880a0472271c6b7c51cc21c62e97af3ce47f97f46980be8f3e12a8144811",
     "PROCEDURE:sp_overriderepaircompletion": "e3c5e479a7eae48642cc67eb42c078c8e4dda85d6868ee99b9123ac4910b3934",
     "PROCEDURE:sp_recordrejectedattempt": "dee56878a5b405d364ed5ab031de9772eb4c7969c465b1c1feb34d59f2bd6651",
