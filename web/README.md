@@ -1451,7 +1451,12 @@ npm run start
 
 The Node test runner alone aliases `server-only` to an empty module. Next.js uses
 the real boundary for application builds. The build uses the supported Webpack
-compiler. No complete Python database regression suite is run by this task.
+compiler. [GitHub Actions](../.github/workflows/database-ci.yml) runs the full Python
+database suite followed by `npm ci`, unit/component tests, isolated API/OIDC tests,
+the production build, and TypeScript checks. It uses Node.js 24, the pinned MySQL
+binaries, and a checksum-verified Redis 7.4.7 executable. No local `.env.local` or
+deployment secrets are required. The live read-only `test:db` command is an optional
+local check and is not part of CI.
 
 Before deployment, complete the confidential OIDC web-client setup, HTTPS callback/
 logout allowlists, Redis/encryption-key configuration, real issuer/JWKS/API audience

@@ -279,6 +279,14 @@ read-only performance examples are also exercised. The
 [acceptance map](tests/acceptance_coverage.json) retains 66 result cases, 22 setup
 cases, and six real-login permission cases with discoverable current test targets.
 
+The same workflow also validates `web/` with Node.js 24: lockfile installation,
+unit/component tests, isolated API/OIDC integration tests, production build, and
+TypeScript checks including generated routes. The integration fixture starts its
+own disposable MySQL, pinned Redis 7.4.7, and HTTPS issuer; CI uses no Auth0, Redis,
+or development-database credentials. Runs trigger on pushes to `main` and
+`feature/operational-gui`, pull requests to `main`, and manual dispatch. Existing
+database regression checks and schema/build safety gates remain required.
+
 ## Source versions with Git
 
 Find actual available tags; a tag name in these examples is a placeholder:
