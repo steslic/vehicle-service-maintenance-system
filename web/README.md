@@ -708,6 +708,39 @@ are reused. Sort, filters and page size remain in the URL; changing filters,
 sort or page size returns to page 1. Tables scroll on small screens. Loading,
 empty, signed-out, denied and retryable error states reuse the protected read UI.
 
+### Metadata-driven search controls
+
+All operational lists, the operational audit log, version history and temporal
+audit trail use one filter renderer. `GET /api/metadata/filters?view=<view>` returns
+the field descriptors for the requested view after the same session/JWT mapping,
+registered-service check and current read-policy authorization as that view.
+Supported views are `appointments`, `repairs`, `parts`, `invoices`, `audit`,
+`history` and `audit-trail`; callers cannot request arbitrary indicator domains.
+
+Entity/action categories for the operational log and status categories for the
+lists come from the existing `IndicatorValue` domains. Only `IndicatorName` and
+`ValueCode` are read; labels use the reference codes, without requiring workflow
+execution metadata or additional descriptions/grants. History/event entities and
+record-key shapes derive from the existing reviewed business-history inventory.
+Inventory/date-field choices describe the existing API's fixed filter modes.
+
+Known categories render as dropdowns. Record IDs, event IDs and specific user IDs
+render as whole-number controls bounded to their existing SQL INT ranges. A
+composite key renders one numeric field per key part, including the existing
+signed `LineNumber` range. Complete composite keys are still serialized into the
+existing JSON query parameter, and older numeric/JSON-key bookmarks still load.
+Changing entity clears stale record IDs. Unknown attribution is an explicit
+choice only for APIs that support it; the temporal-event reader does not.
+
+Changing filters preserves sort/page size and resets the page or EventID cursor.
+The existing APIs still independently validate and authorize all filters. Stale
+categories, malformed bookmarks, incomplete keys and invalid IDs receive clear
+validation feedback. Loading/unavailable metadata never substitutes fabricated
+choices or silently changes URL filters; existing results remain usable and
+filter discovery can be retried. Local catalog reads use existing approved
+permissions. Other deployments need native SELECT on those two indicator
+columns for catalog-backed controls; no grants are automatically changed.
+
 `/audit` searches operational events by entity/record, event ID, action, actor
 and UTC dates. Expand an event for its published before/after values. `/history`
 searches the existing 11 supported business histories by entity, complete record

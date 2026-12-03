@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TemporalTrail, TemporalTrailGrid } from "../src/components/temporal-trail";
 import { AccessProvider } from "../src/components/access-provider";
 import type { TemporalEventPage } from "../src/lib/audit-contract";
+import { fixtureFilterMetadata } from "./support/filter-metadata-fixtures";
 
 const navigation = vi.hoisted(() => ({ query: "", push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(navigation.query), useRouter: () => ({ push: navigation.push }) }));
@@ -39,7 +40,7 @@ describe("temporal cursor UI", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div"); const root = createRoot(container); let mode: "allowed" | "denied" | "expired" = "allowed";
     const fetch = vi.fn(async path => path === "/api/auth/session" ? Response.json({ authenticated: mode !== "expired", expiresAt: Math.floor(Date.now()/1000)+300 })
-      : mode === "denied" ? Response.json({ error: { code: "FORBIDDEN", message: "private-delegation" } }, { status: 403 }) : Response.json(data));
+      : String(path).startsWith("/api/metadata/filters") ? Response.json(fixtureFilterMetadata("audit-trail")) : mode === "denied" ? Response.json({ error: { code: "FORBIDDEN", message: "private-delegation" } }, { status: 403 }) : Response.json(data));
     vi.stubGlobal("fetch", fetch);
     const settle = async () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     try {

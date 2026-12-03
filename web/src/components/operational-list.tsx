@@ -1,41 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import type { FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
 import type { Appointment, Invoice, ListView, Page, Part, Repair } from "@/lib/operational-contract";
 import { formatAmount } from "@/lib/client-api";
 import { gridSortKeys } from "@/lib/grid-contract";
+import { MetadataFilters } from "./filter-form";
 import { DataGrid } from "./data-grid";
 
 export type OperationalRecord = Appointment | Repair | Part | Invoice;
 
 export function ListFilters({ view }: { view: ListView }) {
   const params = useSearchParams();
-  const router = useRouter();
-  function filter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const next = new URLSearchParams();
-    new FormData(event.currentTarget).forEach((value, key) => { if (value) next.set(key, String(value)); });
-    if (!next.has("date")) next.delete("dateField");
-    next.set("pageSize", params.get("pageSize") ?? "25");
-    for (const key of ["sort", "direction"]) if (params.has(key)) next.set(key, params.get(key)!);
-    router.push(`/${view}?${next}`);
-  }
-  return <form key={params.toString()} onSubmit={filter} className="mb-5 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4" aria-label="List filters">
-    {view !== "parts" ? <>
-      <label className="text-sm font-semibold">Report date<input className="field mt-1 block" type="date" name="date" defaultValue={params.get("date") ?? ""} /></label>
-      {view === "repairs" && <label className="text-sm font-semibold">Date applies to<select className="field mt-1 block" name="dateField" defaultValue={params.get("dateField") ?? "repair"}>
-        <option value="repair">Repair date</option><option value="completion">Completion date</option>
-      </select></label>}
-      <label className="text-sm font-semibold">Status<input className="field mt-1 block" name="status" maxLength={30} placeholder="All statuses" defaultValue={params.get("status") ?? ""} /></label>
-    </> : <label className="text-sm font-semibold">Inventory<select className="field mt-1 block" name="lowInventory" defaultValue={params.get("lowInventory") ?? ""}>
-      <option value="">All parts</option><option value="true">Below minimum inventory</option>
-    </select></label>}
-    <button className="button-primary" type="submit">Apply filters</button>
-    <Link className="button-secondary" href={`/${view}`}>Clear filters</Link>
-    <p className="w-full text-sm text-slate-500">Dates use the UTC report calendar. Status matches the stored value. Times are shown as stored.</p>
-  </form>;
+  return <MetadataFilters view={view} params={new URLSearchParams(params.toString())} />;
 }
 
 const headers: Record<ListView, string[]> = {

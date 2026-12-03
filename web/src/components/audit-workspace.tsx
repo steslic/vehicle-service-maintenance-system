@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
+import { useState } from "react";
 import type { Page } from "@/lib/operational-contract";
-import { displayedChangeKeys, historyHref, historyKeys, recordHref, type AuditEvent, type ChangeValues, type HistoryVersion } from "@/lib/audit-contract";
+import { displayedChangeKeys, historyHref, recordHref, type AuditEvent, type ChangeValues, type HistoryVersion } from "@/lib/audit-contract";
 import { useAccessSession } from "./access-provider";
 import { DataGrid } from "./data-grid";
 import { OperationsNav } from "./operations-nav";
 import { ReadState, useProtectedRead } from "./read-state";
 import { ReadError } from "@/lib/client-api";
+import { MetadataFilters } from "./filter-form";
 import { rejectionLabels } from "@/lib/audit-rejections";
 
 function actor(value: { userId: number } | null) { return value ? `User #${value.userId}` : "Unknown / not attributed"; }
@@ -25,27 +26,7 @@ export function ChangeComparison({ before, after }: { before: ChangeValues | nul
 }
 
 export function TrailFilters({ view, params }: { view: "audit" | "history"; params: URLSearchParams }) {
-  const router = useRouter();
-  function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const next = new URLSearchParams();
-    new FormData(event.currentTarget).forEach((value, key) => { if (value) next.set(key, String(value)); });
-    for (const key of ["sort", "direction", "pageSize"]) if (params.has(key)) next.set(key, params.get(key)!);
-    next.set("page", "1"); router.push(`/${view}?${next}`);
-  }
-  return <form key={params.toString()} onSubmit={search} aria-label={`${view} search`} className="mb-6 flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-5">
-    {view === "history" ? <label className="text-sm font-semibold">Entity<select className="field mt-1 block" name="entityType" defaultValue={params.get("entityType") ?? "Repair"}>
-      {Object.keys(historyKeys).map(entity => <option value={entity} key={entity}>{fieldLabel(entity)}</option>)}
-    </select></label> : <label className="text-sm font-semibold">Entity type<input className="field mt-1 block" name="entityType" placeholder="For example, Repair" maxLength={100} defaultValue={params.get("entityType") ?? ""} /></label>}
-    <label className="text-sm font-semibold">{view === "audit" ? "Record ID" : "Record ID or complete JSON key"}<input className="field mt-1 block" name={view === "audit" ? "entityId" : "recordId"}
-      placeholder={view === "audit" ? "Entity type required" : '11 or {"EstimateID":8,"LineNumber":1}'} maxLength={256} defaultValue={params.get(view === "audit" ? "entityId" : "recordId") ?? ""} /></label>
-    {view === "audit" && <><label className="text-sm font-semibold">Action<input className="field mt-1 block" name="action" maxLength={50} placeholder="For example, Update" defaultValue={params.get("action") ?? ""} /></label>
-      <label className="text-sm font-semibold">Audit event ID<input className="field mt-1 block w-36" name="auditId" inputMode="numeric" defaultValue={params.get("auditId") ?? ""} /></label></>}
-    <label className="text-sm font-semibold">{view === "history" ? "Version actor ID" : "Actor ID"}<input className="field mt-1 block w-44" name="actorUserId" placeholder="User ID or unknown" defaultValue={params.get("actorUserId") ?? ""} /></label>
-    <label className="text-sm font-semibold">From date (UTC)<input className="field mt-1 block" type="date" name="from" defaultValue={params.get("from") ?? ""} /></label>
-    <label className="text-sm font-semibold">Through date (UTC)<input className="field mt-1 block" type="date" name="to" defaultValue={params.get("to") ?? ""} /></label>
-    <button className="button-primary" type="submit">Search</button><Link className="button-secondary" href={`/${view}`}>Clear filters</Link>
-    <p className="w-full text-sm text-slate-500">Dates include both selected UTC days. {view === "history" ? "Dates and actor filter version recording, not closure events. Composite keys require every key field." : "Action and entity type match the stored catalog values. IDs identify responsible application users; they are not database logins."}</p>
-  </form>;
+  return <MetadataFilters view={view} params={params} />;
 }
 
 function EntityLinks({ entity, id }: { entity: string; id: number | Record<string, number> | null }) {

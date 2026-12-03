@@ -13,6 +13,7 @@ import { GET as recordDetail } from "../src/app/api/records/[resource]/[recordId
 import type { RecordDetail, RecordAction } from "../src/lib/record-contract";
 import { dashboardLinks } from "../src/lib/operational-contract";
 import { GET as metadata } from "../src/app/api/metadata/route";
+import { GET as filterMetadata } from "../src/app/api/metadata/filters/route";
 import { GET as history } from "../src/app/api/history/route";
 import { GET as audit } from "../src/app/api/audit/route";
 import { GET as temporalTrail } from "../src/app/api/audit-trail/route";
@@ -554,6 +555,46 @@ describe("Day 6 grids and audit search against real MySQL", () => {
       expect(await response.json()).not.toHaveProperty("total");
     } finally {
       await administrator.query(`GRANT SELECT (${serviceColumns("AuditLog")}) ON \`${process.env.MYSQL_DATABASE}\`.AuditLog TO 'shop_service_calls'@'%'`);
+      await closeDatabasePool();
+    }
+  });
+});
+
+describe("filter metadata using real policy and reference values", () => {
+  it.each(["appointments", "repairs", "parts", "invoices", "audit", "history", "audit-trail"])("describes %s controls with current manager read authorization", async view => {
+    const response = await filterMetadata(await apiRequest(`metadata/filters?view=${view}`, "manager"));
+    expect(response.status).toBe(200); const body = await response.json();
+    expect(body.view).toBe(view); expect(body.fields.length).toBeGreaterThan(0);
+    if (view === "appointments" || view === "repairs" || view === "invoices") {
+      const tables = { appointments: "ServiceAppointment", repairs: "Repair", invoices: "Invoice" };
+      const domain = String(await scalar(`SELECT StatusIndicator FROM ${tables[view]} LIMIT 1`));
+      const [reference] = await administrator.execute<RowDataPacket[]>("SELECT ValueCode FROM IndicatorValue WHERE IndicatorName=? ORDER BY ValueCode", [domain]);
+      expect(body.fields.find((field: { key: string }) => field.key === "status").options.map((option: { value: string }) => option.value)).toEqual(reference.map(row => row.ValueCode));
+    }
+    if (view === "audit") {
+      const [reference] = await administrator.query<RowDataPacket[]>("SELECT ValueCode FROM IndicatorValue WHERE IndicatorName='audit_action' ORDER BY ValueCode");
+      expect(body.fields.find((field: { key: string }) => field.key === "action").options.map((option: { value: string }) => option.value)).toEqual(reference.map(row => row.ValueCode));
+      const id = body.fields.find((field: { key: string }) => field.key === "auditId"); expect(id).toMatchObject({ kind: "integer", min: 1, max: 2147483647 });
+    }
+    if (view === "history" || view === "audit-trail") {
+      const record = body.fields.find((field: { kind: string }) => field.kind === "record");
+      expect(Object.keys(record.keys)).toHaveLength(11); expect(record.keys.EstimateLineItem[1]).toMatchObject({ key: "LineNumber", min: -2147483648 });
+    }
+  });
+  it("keeps assigned-technician appointment categories available while denying manager-only metadata", async () => {
+    expect((await filterMetadata(await apiRequest("metadata/filters?view=appointments", "technician"))).status).toBe(200);
+    for (const subject of ["advisor", "technician"]) for (const view of ["audit", "history", "audit-trail"]) expect((await filterMetadata(await apiRequest(`metadata/filters?view=${view}`, subject))).status).toBe(403);
+    expect((await filterMetadata(new Request("https://app.example.invalid/api/metadata/filters?view=audit"))).status).toBe(401);
+  });
+  it("honors native catalog SELECT denial without preventing history key metadata", async () => {
+    const schema = `\`${process.env.MYSQL_DATABASE}\``;
+    await administrator.query(`REVOKE SELECT (IndicatorName,ValueCode) ON ${schema}.IndicatorValue FROM 'shop_service_calls'@'%'`);
+    await closeDatabasePool();
+    try {
+      expect((await filterMetadata(await apiRequest("metadata/filters?view=appointments", "manager"))).status).toBe(403);
+      expect((await filterMetadata(await apiRequest("metadata/filters?view=history", "manager"))).status).toBe(200);
+    } finally {
+      await administrator.query(`GRANT SELECT (IndicatorName,ValueCode) ON ${schema}.IndicatorValue TO 'shop_service_calls'@'%'`);
       await closeDatabasePool();
     }
   });

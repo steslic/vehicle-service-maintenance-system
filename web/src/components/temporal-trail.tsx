@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import type { TemporalEventPage } from "@/lib/audit-contract";
-import { historyKeys, historyHref, recordHref } from "@/lib/audit-contract";
+import { historyHref, recordHref } from "@/lib/audit-contract";
 import { gridHref } from "@/lib/grid-contract";
 import { useAccessSession } from "./access-provider";
 import { ChangeComparison } from "./audit-workspace";
 import { ReadState, useProtectedRead } from "./read-state";
+import { MetadataFilters } from "./filter-form";
 import { OperationsNav } from "./operations-nav";
 
 export function TemporalTrailGrid({ data, params }: { data: TemporalEventPage; params: URLSearchParams }) {
@@ -41,29 +42,16 @@ export function TemporalTrailGrid({ data, params }: { data: TemporalEventPage; p
 }
 
 export function TemporalTrail() {
-  const router = useRouter(); const search = useSearchParams(); const params = new URLSearchParams(search.toString());
+  const search = useSearchParams(); const params = new URLSearchParams(search.toString());
   if (!params.has("entityType")) params.set("entityType", "Repair");
   const session = useAccessSession(); const [revision, refresh] = useState(0);
   const result = useProtectedRead<TemporalEventPage>(`/api/audit-trail?${params}`, session.authenticated, session.generation, revision, session.expire);
-  function filter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const next = new URLSearchParams();
-    new FormData(event.currentTarget).forEach((value, key) => { if (value) next.set(key, String(value)); });
-    next.set("pageSize", params.get("pageSize") ?? "25"); router.push(`/audit-trail?${next}`);
-  }
   return <><OperationsNav view="audit-trail" /><main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
     <div className="mb-6 flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-3xl font-bold">Temporal audit trail</h1>
       <p className="mt-3 max-w-3xl text-slate-600">Successful changes with verified actors, UTC event times and reviewed before/after values. Available to approved managers.</p>
       <p className="mt-3 flex flex-wrap gap-4 text-sm font-semibold text-teal-800"><Link className="underline" href="/audit">Operational log, including rejected attempts</Link><Link className="underline" href="/history">Record versions and snapshots</Link></p></div>
       {session.authenticated && <button className="button-secondary" onClick={() => refresh(value => value + 1)}>Refresh</button>}</div>
-    <form key={params.toString()} onSubmit={filter} aria-label="Temporal audit search" className="mb-6 flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-5">
-      <label className="text-sm font-semibold">Entity<select className="field mt-1 block" name="entityType" defaultValue={params.get("entityType")!}>{Object.keys(historyKeys).map(entity => <option key={entity}>{entity}</option>)}</select></label>
-      <label className="text-sm font-semibold">Record ID or complete JSON key<input className="field mt-1 block" name="recordId" maxLength={256} defaultValue={params.get("recordId") ?? ""} /></label>
-      <label className="text-sm font-semibold">Responsible user ID<input className="field mt-1 block w-40" name="actorUserId" inputMode="numeric" defaultValue={params.get("actorUserId") ?? ""} /></label>
-      <label className="text-sm font-semibold">From date (UTC)<input className="field mt-1 block" type="date" name="from" defaultValue={params.get("from") ?? ""} /></label>
-      <label className="text-sm font-semibold">Through date (UTC)<input className="field mt-1 block" type="date" name="to" defaultValue={params.get("to") ?? ""} /></label>
-      <button className="button-primary">Search</button><Link className="button-secondary" href="/audit-trail">Clear filters</Link>
-      <p className="w-full text-sm text-slate-500">Dates include both selected UTC days. Responsible user filters the event actor; your authenticated identity determines access.</p>
-    </form>
+    <MetadataFilters view="audit-trail" params={params} />
     {!session.authenticated || !result || result.error ? <><ReadState connected={session.authenticated} error={result?.error} retry={() => refresh(value => value + 1)} />
       {session.authenticated && result?.error && <p className="mt-4 text-sm text-slate-600">Expected access requires Manager authorization, the protected audit reader and an approved service delegation. Contact the administrator if setup is incomplete.</p>}</>
       : <TemporalTrailGrid data={result.data!} params={params} />}

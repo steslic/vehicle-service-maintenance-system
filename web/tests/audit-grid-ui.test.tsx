@@ -3,7 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AuditGrid, AuditWorkspace, ChangeComparison, HistoryGrid, TrailFilters } from "../src/components/audit-workspace";
+import { AuditGrid, AuditWorkspace, ChangeComparison, HistoryGrid } from "../src/components/audit-workspace";
+import { FilterForm } from "../src/components/filter-form";
+import { fixtureFilterMetadata } from "./support/filter-metadata-fixtures";
 import { AccessProvider } from "../src/components/access-provider";
 import type { AuditEvent, HistoryVersion } from "../src/lib/audit-contract";
 
@@ -60,7 +62,7 @@ describe("audit and version grids", () => {
     expect(url.searchParams.get("page")).toBe("1"); expect(url.searchParams.get("pageSize")).toBe("50"); expect(url.searchParams.get("actorUserId")).toBe("2"); expect(url.searchParams.get("sort")).toBe("action");
   });
   it("submits who/what/when search while keeping sort and resetting pagination", async () => {
-    await act(async () => root.render(<TrailFilters view="audit" params={new URLSearchParams("entityType=Repair&actorUserId=2&action=Update&from=2026-12-01&sort=timestamp&direction=desc&page=9&pageSize=50")} />));
+    await act(async () => root.render(<FilterForm metadata={fixtureFilterMetadata("audit")} params={new URLSearchParams("entityType=Repair&actorUserId=2&action=Update&from=2026-12-01&sort=timestamp&direction=desc&page=9&pageSize=50")} />));
     await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     const url = new URL(navigation.push.mock.calls[0][0], "https://app.example.invalid");
     for (const [key, value] of Object.entries({ entityType: "Repair", actorUserId: "2", action: "Update", from: "2026-12-01", sort: "timestamp", page: "1", pageSize: "50" })) expect(url.searchParams.get(key)).toBe(value);
@@ -79,7 +81,7 @@ describe("protected audit workspace states", () => {
   });
   it("clears the grid on session expiry and does not reload audit data anonymously", async () => {
     let signedIn = true;
-    const fetch = vi.fn(async path => path === "/api/auth/session" ? Response.json({ authenticated: signedIn, expiresAt: Math.floor(Date.now()/1000)+300 }) : Response.json({ records: [event], total: 1, page: 1, pageSize: 25 })); vi.stubGlobal("fetch", fetch);
+    const fetch = vi.fn(async path => path === "/api/auth/session" ? Response.json({ authenticated: signedIn, expiresAt: Math.floor(Date.now()/1000)+300 }) : String(path).startsWith("/api/metadata/filters") ? Response.json(fixtureFilterMetadata("audit")) : Response.json({ records: [event], total: 1, page: 1, pageSize: 25 })); vi.stubGlobal("fetch", fetch);
     await act(async () => root.render(<AccessProvider><AuditWorkspace view="audit" /></AccessProvider>)); await settle(); await settle();
     expect(container.textContent).toContain("User #2"); const calls = fetch.mock.calls.filter(([path]) => path !== "/api/auth/session").length;
     signedIn = false; await act(async () => window.dispatchEvent(new Event("focus"))); await settle();
