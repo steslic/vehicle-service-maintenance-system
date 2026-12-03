@@ -65,7 +65,7 @@ def main(argv=None):
     secret = parser.add_mutually_exclusive_group()
     secret.add_argument('--service-password', action='store_true', help='Prompt privately; new accounts require confirmation')
     secret.add_argument('--service-password-file', type=Path, help='Private file containing the new/current service password')
-    parser.add_argument('--read-profile', action='append', required=True, choices=['operations', 'metadata', 'audit', 'history'])
+    parser.add_argument('--read-profile', action='append', required=True, choices=['operations', 'metadata', 'audit', 'history', 'appointment-create', 'appointment-options'])
     parser.add_argument('--delegations', type=Path, help='Approved JSON list of {userId, procedure}; omitted means no procedure EXECUTE/delegations')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--plan', action='store_true', help='Read-only plan (default)')

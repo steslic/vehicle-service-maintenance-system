@@ -81,17 +81,23 @@ export function getWorkflowMetadata(access: MetadataReadAccess) {
 export function getActionMetadata(access: MetadataReadAccess) {
   return authorizedReadSnapshot("metadata", access, async connection => {
     const metadata = await readMetadata(connection, access.userId);
-    const [roles] = await connection.query<(RowDataPacket & { roles: string })[]>("SELECT CAST(CURRENT_ROLE() AS CHAR) AS roles");
-    const executable = new Set<string>();
-    // The documented service role must actually be active, not merely granted.
-    if (roles[0]?.roles === "`shop_service_calls`@`%`") {
-      const [rows] = await connection.query<RowDataPacket[]>("SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%'");
-      for (const row of rows) for (const grant of Object.values(row)) {
-        if (typeof grant !== "string" || grant.includes("WITH GRANT OPTION")) continue;
-        const match = /^GRANT EXECUTE ON PROCEDURE `([^`]+)`\.`([a-zA-Z][a-zA-Z0-9_]*)` TO /.exec(grant);
-        if (match && match[1].toLowerCase() === process.env.MYSQL_DATABASE?.toLowerCase()) executable.add(match[2].toLowerCase());
-      }
-    }
+    const executable = await nativeExecutableProcedures(connection);
     return { metadata, executable };
   });
+}
+
+/** Fixed native capability discovery shared by transition and creation forms. */
+export async function nativeExecutableProcedures(connection: PoolConnection) {
+  const [roles] = await connection.query<(RowDataPacket & { roles: string })[]>("SELECT CAST(CURRENT_ROLE() AS CHAR) AS roles");
+  const executable = new Set<string>();
+  // The documented service role must actually be active, not merely granted.
+  if (roles[0]?.roles === "`shop_service_calls`@`%`") {
+    const [rows] = await connection.query<RowDataPacket[]>("SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%'");
+    for (const row of rows) for (const grant of Object.values(row)) {
+      if (typeof grant !== "string" || grant.includes("WITH GRANT OPTION")) continue;
+      const match = /^GRANT EXECUTE ON PROCEDURE `([^`]+)`\.`([a-zA-Z][a-zA-Z0-9_]*)` TO /.exec(grant);
+      if (match && match[1].toLowerCase() === process.env.MYSQL_DATABASE?.toLowerCase()) executable.add(match[2].toLowerCase());
+    }
+  }
+  return executable;
 }

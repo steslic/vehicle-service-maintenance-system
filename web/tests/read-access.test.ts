@@ -4,6 +4,8 @@ const openPool = vi.hoisted(() => vi.fn(() => { throw new Error("Database must n
 vi.mock("../src/lib/server/db", () => ({ getDatabasePool: openPool }));
 // Real production access gate; no successful identity is fabricated in this file.
 import { GET as appointments } from "../src/app/api/appointments/route";
+import { GET as appointmentCreate } from "../src/app/api/appointments/create/route";
+import { GET as appointmentOptions } from "../src/app/api/appointments/options/route";
 import { GET as dashboard } from "../src/app/api/dashboard/route";
 import { GET as metadata } from "../src/app/api/metadata/route";
 import { GET as filterMetadata } from "../src/app/api/metadata/filters/route";
@@ -19,6 +21,8 @@ afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 const routes: { path: string; get: (request: Request) => Promise<Response> }[] = [
   { path: "appointments", get: appointments },
+  { path: "appointments/create", get: appointmentCreate },
+  { path: "appointments/options", get: appointmentOptions },
   { path: "dashboard", get: dashboard },
   { path: "metadata", get: metadata },
   { path: "metadata/filters", get: filterMetadata },

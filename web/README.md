@@ -291,7 +291,8 @@ password in ignored `web/.env.local` as `MYSQL_PASSWORD`, together with
 `MYSQL_USER=shop_service`, the confirmed socket, and selected database. Restart
 Next.js after changing its environment.
 
-Additional API profiles (`metadata`, `audit`, `history`) are explicit opt-ins.
+Additional API profiles (`metadata`, `audit`, `history`, `appointment-create`,
+`appointment-options`) are explicit opt-ins.
 Workflow execution also requires a reviewed `--delegations` JSON file of actual
 target-database user IDs and approved public procedure names. Omitted delegations
 mean read-only service provisioning. The existing TypeScript read policy and
@@ -342,7 +343,7 @@ permissions, transitions, financial rules, or arbitrary CRUD operations. Live
 `WorkflowState`/`WorkflowTransition`/`WorkflowTransitionRole`, indicator labels,
 `RoleProcedurePermission`, exact person/procedure delegations, and active native
 EXECUTE grants determine which supported actions are presented. No new SQL schema,
-stored procedure, migration, or read-policy grant is introduced.
+stored procedure or migration is introduced by these transition forms.
 
 | Existing adapter exposed by this milestone | Rendered inputs |
 | --- | --- |
@@ -376,13 +377,105 @@ and unconfirmed outcomes require a refresh before another attempt. No write is
 automatically replayed. Session changes clear protected details, form values, and
 late responses. Aborting a browser request does not establish database rollback.
 
-### Required service configuration for forms
+### Appointment creation
 
-The local service now has the approved operations/audit/history reads and Mike's
-protected audit-reader delegation. It still has no workflow procedure EXECUTE or
-`metadata` read profile, so it cannot read `WorkflowState`, `WorkflowTransition`
-or `PrincipalDelegation`. Record details work; workflow discovery displays an
-explicit unavailable state until its separate reviewed configuration is applied.
+Use **New appointment** on the Appointments list to open `/appointments/new`.
+The shared metadata form renders dropdowns for existing customers, their vehicles,
+and active technicians. Date/time, service request and duration remain user-entered
+inputs: a future **UTC** date/time, up to 500 characters, and 1–1440 whole minutes.
+Record selectors support search and page navigation, preserve a choice while
+browsing, and reset the vehicle when its customer changes. These field descriptors follow the existing
+`sp_CreateServiceAppointment` signature; creation eligibility comes from the
+live initial `WorkflowState`, current role entitlement, native EXECUTE and exact
+service/person delegation. Creation has no source-state transition. The protected
+`GET /api/appointments/options` endpoint exposes only ID/label pairs. Customer and
+technician labels use names; vehicle labels use make/model/year. Phone, email and
+VIN are excluded. The explicit `appointment-options` read scope permits Service
+Advisors and Managers, with current booking entitlement/delegation/native EXECUTE
+checked again in the same snapshot as filtered counts and records. Vehicles require
+a selected customer and return only that customer's records; inactive technicians
+are excluded. Queries use deterministic ID ordering and LIMIT/OFFSET pagination
+(25 per UI page, API maximum 100), with parameterized literal search text.
+
+The form requires confirmation. It posts an opaque creation action to the existing
+`/api/workflow/actions` endpoint, which rechecks eligibility and binds the creator
+from the authenticated session. The browser cannot supply `CreatedByUserID`, a
+procedure name, initial status, or new appointment ID. The existing procedure
+validates ownership, active technicians and scheduling conflicts, commits its own
+transaction, and returns the allocated ID. Success opens that appointment's detail
+page. Technicians cannot use this shop-scoped creation feature.
+
+Neither booking nor a failed request is automatically retried. If the outcome is
+unconfirmed, check the Appointments list before trying again: a lost response does
+not prove rollback, and this procedure has no request-idempotency parameter.
+
+#### Narrow booking permission setup
+
+The local service has the approved booking EXECUTE, capability reads, and exact
+delegations for Amy (Service Advisor) and Mike (Manager). Existing operational,
+audit/history reads and Mike's protected audit-reader delegation are preserved.
+Other installations display an unavailable state until an authorized administrator
+reviews and applies their own permissions. The optional `appointment-create`
+profile adds only these SELECT columns:
+
+| Table | Columns |
+| --- | --- |
+| `WorkflowState` | `EntityType`, `Status`, `IsInitial` |
+| `RoleProcedurePermission` | `RoleType`, `ProcedureName` |
+| `PrincipalDelegation` | `SessionAccount`, `UserID`, `ProcedureName` |
+
+Record dropdowns additionally require the optional `appointment-options` profile:
+
+| Table | Columns |
+| --- | --- |
+| `Customer` | `CustomerID`, `Name` |
+| `Vehicle` | `VehicleID`, `CustomerID`, `Make`, `Model`, `Year` |
+| `Technician` | `TechnicianID`, `Name`, `ActiveStatus` |
+
+`TechnicianID` and `ActiveStatus` are already common authentication reads, so the
+local service required eight additional columns. These dropdown grants were
+separately approved and applied locally through a verified plan. Missing lookup access
+produces an explicit options error with retry rather than a raw-ID input fallback.
+
+Prepare a private delegation manifest containing the **complete existing approved
+delegations**, including the protected manager audit reader, plus
+`sp_CreateServiceAppointment` for each separately approved creator. Verify each
+UserID and current Service Advisor/Manager role in the target database; do not
+copy fixture IDs. The provisioner grants EXECUTE only for procedures in that
+reviewed manifest, and reuses the existing Service principal/default role.
+
+From the repository root, inspect the plan with the existing private password
+prompts:
+
+```bash
+python3 -B scripts/provision_service.py \
+  --mysql /usr/local/mysql/bin/mysql --socket /tmp/mysql.sock \
+  --database vsm_dev_operational \
+  --read-profile operations --read-profile audit --read-profile history \
+  --read-profile appointment-create \
+  --read-profile appointment-options \
+  --delegations /private/path/reviewed-delegations.json \
+  -p --admin-password --service-password --plan
+```
+
+Preserve any other previously approved profiles and delegation pairs. After
+approval, repeat with `--apply` instead of `--plan`, using the **existing** service
+password; no credential reset is needed. See the
+[provisioning safety and credential instructions](../docs/build-accounts.md#separate-service-provisioning).
+No business-table DML, contact/VIN SELECT, history expansion, database rebuild,
+SQL installation or fingerprint change is needed: the procedure already exists.
+The broader `metadata` profile is still required for the separate transition forms
+below; booking alone does not require it.
+
+### Required service configuration for transition forms
+
+The local service has the approved operations/audit/history and booking reads,
+booking EXECUTE/delegations, and Mike's protected audit-reader delegation. It
+still has no transition-procedure EXECUTEs or full `metadata` read profile.
+The narrow booking profile reads only initial-state and entitlement/delegation
+columns; it does not grant `WorkflowTransition` access. Record details and booking
+work; transition discovery displays an explicit unavailable state until its
+separate reviewed configuration is applied.
 
 An authorized administrator must review the actual target `UserAccount` records
 and prepare a private JSON array of exact `{ "userId": <verified integer>,
@@ -1286,8 +1379,8 @@ server, provisions separate fixture admin/developer identities, and immediately
 locks root. Administration is used only for isolated fixture setup/inspection and
 negative tests. Application calls always use the restricted `shop_service`
 identity. Test people receive generated native secrets and the existing native
-roles. The fixture service gets the nine public workflow EXECUTEs plus the
-protected audit reader (Manager delegation only), selected
+roles. The fixture service gets the nine transition workflow EXECUTEs, appointment
+creation, and the protected audit reader (Manager delegation only), selected
 test read grants, a Service principal registration, and delegations matching the
 fixture people's current role/procedure policy. It gets no business DML, grant
 options, system-table access, or internal helper EXECUTE.
@@ -1339,8 +1432,11 @@ Workflow coverage retains every permitted action plus independent native EXECUTE
 delegation, role-entitlement, protected principal, generic-completion and manager
 override denials. It verifies stock effects, mandatory reasons, invalid
 transitions, unchanged versions on rejection, context cleanup and actual actor/
-session/context evidence in audit/history. The nine-procedure API allowlist and
-all production SQL remain unchanged.
+session/context evidence in audit/history. Appointment creation additionally tests
+session-bound creators, ownership, active technicians, UTC time/duration validation,
+overlap conflicts, native grant/delegation/entitlement revocation, and returned IDs.
+The legacy nine-procedure request allowlist and all production SQL remain unchanged;
+creation uses a separate opaque action on the same protected endpoint.
 
 ## Validation commands and remaining setup
 

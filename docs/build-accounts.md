@@ -255,11 +255,12 @@ this check. Keep `web/.env.local` aligned with the schema actually validated.
 
 ### Optional profiles and workflow delegations
 
-Repeat `--read-profile` for `metadata`, `audit`, or `history` only when those APIs
+Repeat `--read-profile` for `metadata`, `audit`, `history`, `appointment-create`, or
+`appointment-options` only when those APIs
 are required. Common authentication-profile columns are included automatically.
 [service-access-policy.json](../scripts/service-access-policy.json) lists every
-allowed SELECT column, the nine existing public workflow procedures and the
-protected `sp_ListAuditTrailForActor` reader. No
+allowed SELECT column, the nine existing transition workflow procedures,
+`sp_CreateServiceAppointment`, and the protected `sp_ListAuditTrailForActor` reader. No
 `SELECT *`, schema-wide grant, human role membership, business DML, internal
 EXECUTE, grant option, or policy/context/audit/history write is given to the
 service. `shop_service_calls@%` is the dedicated native role used by the existing
@@ -277,6 +278,23 @@ adds only those exact `PrincipalDelegation` pairs and their procedure EXECUTEs.
 Metadata action discovery additionally needs the `metadata` read profile. Request
 these same profiles and complete manifest on later runs. The application and
 stored procedures continue to recheck each person's current rights at runtime.
+
+For booking alone, `appointment-create` is narrower than `metadata`: it reads only
+initial-state, role/procedure and exact service/person delegation columns. Add
+`sp_CreateServiceAppointment` only for verified, approved Service Advisor/Manager
+identities in the complete delegation manifest. Preserve current operational and
+audit/history profiles and delegations on reruns. See the
+[GUI booking setup](../web/README.md#narrow-booking-permission-setup) for the exact
+column inventory and plan command. This uses the existing procedure without a
+schema change, rebuild, or credential replacement.
+
+Booking record dropdowns separately need `appointment-options`: `CustomerID`/`Name`
+from Customer; `VehicleID`/`CustomerID`/`Make`/`Model`/`Year` from Vehicle; and
+`TechnicianID`/`Name`/`ActiveStatus` from Technician. The API returns only ID/label
+pairs to current authorized, delegated booking users. It excludes contacts and
+VIN and filters vehicles by owner and technicians by active status. Add the profile
+to the same reviewed plan while preserving existing profiles and delegation pairs;
+it adds no procedure EXECUTE or delegation by itself.
 
 ### Automation, safety, and recovery
 

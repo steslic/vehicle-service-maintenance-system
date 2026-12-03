@@ -5,12 +5,15 @@ import type { RowDataPacket } from "mysql2/promise";
 // Real SQL, production read policy and real JWT verification against a local HTTPS
 // issuer. No authentication, authorization, SQL driver or stored procedure mocks.
 import { GET as appointments } from "../src/app/api/appointments/route";
+import { GET as appointmentCreate } from "../src/app/api/appointments/create/route";
+import { GET as appointmentOptions } from "../src/app/api/appointments/options/route";
 import { GET as dashboard } from "../src/app/api/dashboard/route";
 import { GET as repairs } from "../src/app/api/repairs/route";
 import { GET as parts } from "../src/app/api/parts/route";
 import { GET as invoices } from "../src/app/api/invoices/route";
 import { GET as recordDetail } from "../src/app/api/records/[resource]/[recordId]/route";
 import type { RecordDetail, RecordAction } from "../src/lib/record-contract";
+import type { RecordOptionPage } from "../src/lib/record-options";
 import { dashboardLinks } from "../src/lib/operational-contract";
 import { GET as metadata } from "../src/app/api/metadata/route";
 import { GET as filterMetadata } from "../src/app/api/metadata/filters/route";
@@ -557,6 +560,142 @@ describe("Day 6 grids and audit search against real MySQL", () => {
       await administrator.query(`GRANT SELECT (${serviceColumns("AuditLog")}) ON \`${process.env.MYSQL_DATABASE}\`.AuditLog TO 'shop_service_calls'@'%'`);
       await closeDatabasePool();
     }
+  });
+});
+
+describe("authorized appointment record dropdowns", () => {
+  it.each(["advisor", "manager"])("returns minimal real customer labels and deterministic pagination for %s", async subject => {
+    const first = await appointmentOptions(await apiRequest("appointments/options?resource=customers&pageSize=2", subject));
+    expect(first.status).toBe(200); const one: RecordOptionPage = await first.json();
+    const two: RecordOptionPage = await (await appointmentOptions(await apiRequest("appointments/options?resource=customers&pageSize=2&page=2", subject))).json();
+    expect(one.total).toBe(Number(await scalar("SELECT COUNT(*) FROM Customer"))); expect(two.total).toBe(one.total);
+    expect(one.records).toHaveLength(2); expect(two.records).toHaveLength(2);
+    expect(Math.max(...one.records.map(record => record.value))).toBeLessThan(Math.min(...two.records.map(record => record.value)));
+    for (const option of [...one.records, ...two.records]) {
+      expect(Object.keys(option).sort()).toEqual(["label", "value"]);
+      const name = await scalar("SELECT Name FROM Customer WHERE CustomerID=?", [option.value]);
+      expect(option.label).toBe(`${name} (#${option.value})`);
+    }
+    const unknown = await (await appointmentOptions(await apiRequest("appointments/options?resource=customers&q=%25_%27%20OR%201%3D1", subject))).json();
+    expect(unknown).toMatchObject({total:0,records:[]});
+    const beyond = await (await appointmentOptions(await apiRequest("appointments/options?resource=customers&page=1000", subject))).json();
+    expect(beyond.total).toBe(one.total); expect(beyond.records).toEqual([]);
+  });
+  it("limits vehicle choices and their total to the selected customer", async () => {
+    for (const parentId of [1, 2, 2147483647]) {
+      const response = await appointmentOptions(await apiRequest(`appointments/options?resource=vehicles&parentId=${parentId}&pageSize=2`));
+      expect(response.status).toBe(200); const body = await response.json();
+      expect(body.total).toBe(Number(await scalar("SELECT COUNT(*) FROM Vehicle WHERE CustomerID=?", [parentId])));
+      for (const option of body.records) {
+        expect(await scalar("SELECT CustomerID FROM Vehicle WHERE VehicleID=?", [option.value])).toBe(parentId);
+        expect(Object.keys(option).sort()).toEqual(["label", "value"]);
+      }
+    }
+    expect((await appointmentOptions(await apiRequest("appointments/options?resource=vehicles"))).status).toBe(400);
+  });
+  it("excludes inactive technicians from choices and counts", async () => {
+    await administrator.execute("UPDATE Technician SET ActiveStatus=0 WHERE TechnicianID=1");
+    try {
+      const response = await appointmentOptions(await apiRequest("appointments/options?resource=technicians")); expect(response.status).toBe(200);
+      const body: RecordOptionPage = await response.json(); expect(body.records.some(record => record.value === 1)).toBe(false);
+      expect(body.total).toBe(Number(await scalar("SELECT COUNT(*) FROM Technician WHERE ActiveStatus=1")));
+    } finally { await administrator.execute("UPDATE Technician SET ActiveStatus=1 WHERE TechnicianID=1"); }
+  });
+  it("denies technicians, unmapped identities and missing authentication without returning lookup totals", async () => {
+    for (const subject of ["technician", "unmapped"]) {
+      const response = await appointmentOptions(await apiRequest("appointments/options?resource=customers", subject, undefined, {role:"Manager",userId:1}));
+      expect(response.status).toBe(403); expect(await response.json()).not.toHaveProperty("total");
+    }
+    expect((await appointmentOptions(new Request("https://app.example.invalid/api/appointments/options?resource=customers"))).status).toBe(401);
+    expect((await appointmentOptions(await apiRequest("appointments/options?resource=AuditLog"))).status).toBe(400);
+  });
+  it("rechecks exact booking delegation before reading lookup data", async () => {
+    await administrator.execute("DELETE FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost' AND UserID=2 AND ProcedureName='sp_CreateServiceAppointment'");
+    try {
+      const response = await appointmentOptions(await apiRequest("appointments/options?resource=customers"));
+      expect(response.status).toBe(403); expect(await response.json()).not.toHaveProperty("records");
+    } finally { await administrator.execute("INSERT INTO PrincipalDelegation(SessionAccount,UserID,ProcedureName) VALUES ('shop_service@localhost',2,'sp_CreateServiceAppointment')"); }
+  });
+  it("fails closed when a required lookup column is revoked", async () => {
+    const schema = `\`${process.env.MYSQL_DATABASE}\``;
+    await administrator.query(`REVOKE SELECT (Name) ON ${schema}.Customer FROM 'shop_service_calls'@'%'`); await closeDatabasePool();
+    try {
+      const response = await appointmentOptions(await apiRequest("appointments/options?resource=customers")); expect(response.status).toBe(403);
+      const body = await response.json(); expect(body).not.toHaveProperty("total"); expect(body).not.toHaveProperty("records");
+    } finally { await administrator.query(`GRANT SELECT (Name) ON ${schema}.Customer TO 'shop_service_calls'@'%'`); await closeDatabasePool(); }
+  });
+});
+
+describe("GUI appointment creation through the existing stored procedure", () => {
+  let nextDay = 600;
+  async function booking() {
+    nextDay += 1;
+    const when = String(await scalar("SELECT DATE_FORMAT(TIMESTAMP(UTC_DATE()+INTERVAL ? DAY,'09:00:00'),'%Y-%m-%dT%H:%i')", [nextDay]));
+    return { customerId: 1, vehicleId: 5, technicianId: 1, appointmentDateTime: when, serviceRequestDescription: "Private creation fixture", estimatedDuration: 60 };
+  }
+  async function metadataFor(subject = "advisor") {
+    const response = await appointmentCreate(await apiRequest("appointments/create", subject)); expect(response.status).toBe(200);
+    const body = await response.json(); expect(body.availability).toBe("ready"); return body;
+  }
+  async function create(parameters: unknown, subject = "advisor", extra = {}) {
+    const metadata = await metadataFor(subject);
+    return workflow(await apiRequest("workflow/actions", subject, { intent: "create", resource: "appointments", actionId: metadata.action.id, parameters, ...extra }));
+  }
+  it.each(["advisor", "manager"])("creates an appointment as %s with verified provenance, native history and fresh record details", async subject => {
+    const parameters = await booking(); const response = await create(parameters, subject); expect(response.status).toBe(200);
+    const body = await response.json(); expect(body).toMatchObject({ status: "completed", entityType: "ServiceAppointment" });
+    expect(Number.isSafeInteger(body.recordId)).toBe(true); expect(body.recordId).toBeGreaterThan(0); expect(body).not.toHaveProperty("procedureName");
+    const actor = subject === "advisor" ? 2 : 1;
+    expect(await scalar("SELECT CreatedByUserID FROM ServiceAppointment WHERE AppointmentID=?", [body.recordId])).toBe(actor);
+    expect(await scalar("SELECT Status FROM ServiceAppointment WHERE AppointmentID=?", [body.recordId])).toBe("Scheduled");
+    expect(await scalar("SELECT HistoryUserID FROM ServiceAppointmentHistory WHERE AppointmentID=? AND HistoryIsCurrent=1", [body.recordId])).toBe(actor);
+    expect(await scalar("SELECT UserID FROM AuditLog WHERE AffectedEntity='ServiceAppointment' AND AffectedRecordID=? AND Action='Create'", [body.recordId])).toBe(actor);
+    const detail = await recordDetail(await apiRequest(`records/appointments/${body.recordId}`, subject), { params: Promise.resolve({ resource: "appointments", recordId: String(body.recordId) }) });
+    expect(detail.status).toBe(200); expect((await detail.json()).record.appointmentId).toBe(body.recordId);
+    expect(await scalar("SELECT COUNT(*) FROM OperationContext")).toBe(0); expect(await scalar("SELECT COUNT(*) FROM TemporalWriteContext")).toBe(0);
+  });
+  it("keeps ownership, active-technician, future-time, duration and overlap checks authoritative", async () => {
+    const base = await booking();
+    expect((await create({ ...base, customerId: 2 })).status).toBe(400);
+    expect((await create({ ...base, appointmentDateTime: "2000-01-01T09:00" })).status).toBe(400);
+    expect((await create({ ...base, estimatedDuration: 1441 })).status).toBe(400);
+    expect((await create({ ...base, estimatedDuration: 0 })).status).toBe(400);
+    const count = Number(await scalar("SELECT COUNT(*) FROM ServiceAppointment"));
+    await administrator.execute("UPDATE Technician SET ActiveStatus=0 WHERE TechnicianID=1");
+    try { expect((await create(base)).status).toBe(409); }
+    finally { await administrator.execute("UPDATE Technician SET ActiveStatus=1 WHERE TechnicianID=1"); }
+    expect((await create(base)).status).toBe(200); expect((await create(base)).status).toBe(409);
+    expect(Number(await scalar("SELECT COUNT(*) FROM ServiceAppointment"))).toBe(count + 1);
+    expect(await scalar("SELECT COUNT(*) FROM OperationContext")).toBe(0);
+  });
+  it("denies assigned technicians, unmapped subjects and forged creator/procedure/record parameters", async () => {
+    expect((await appointmentCreate(await apiRequest("appointments/create", "technician"))).status).toBe(403);
+    expect((await appointmentCreate(await apiRequest("appointments/create", "unmapped"))).status).toBe(403);
+    expect((await appointmentCreate(new Request("https://app.example.invalid/api/appointments/create"))).status).toBe(401);
+    const metadata = await metadataFor(); const parameters = await booking();
+    for (const subject of ["technician", "unmapped"]) {
+      expect((await workflow(await apiRequest("workflow/actions", subject, { intent: "create", resource: "appointments", actionId: metadata.action.id, parameters }, { role: "Manager", userId: 1 }))).status).toBe(403);
+    }
+    for (const key of ["createdByUserId", "actorId", "procedureName", "recordId", "status"]) {
+      expect((await create(parameters, "advisor", { [key]: 1 })).status).toBe(400);
+      expect((await create({ ...parameters, [key]: 1 })).status).toBe(400);
+    }
+  });
+  it("rechecks delegation, current entitlement and native EXECUTE when submitting a previously loaded form", async () => {
+    const metadata = await metadataFor(); const parameters = await booking();
+    const submit = async () => workflow(await apiRequest("workflow/actions", "advisor", { intent: "create", resource: "appointments", actionId: metadata.action.id, parameters }));
+    const count = await scalar("SELECT COUNT(*) FROM ServiceAppointment");
+    await administrator.execute("DELETE FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost' AND UserID=2 AND ProcedureName='sp_CreateServiceAppointment'");
+    try { expect((await submit()).status).toBe(403); expect((await (await appointmentCreate(await apiRequest("appointments/create"))).json()).availability).toBe("unavailable"); }
+    finally { await administrator.execute("INSERT INTO PrincipalDelegation(SessionAccount,UserID,ProcedureName) VALUES ('shop_service@localhost',2,'sp_CreateServiceAppointment')"); }
+    await administrator.execute("DELETE FROM RoleProcedurePermission WHERE RoleType='Service Advisor' AND ProcedureName='sp_CreateServiceAppointment'");
+    try { expect((await submit()).status).toBe(403); }
+    finally { await administrator.execute("INSERT INTO RoleProcedurePermission(RoleType,ProcedureName) VALUES ('Service Advisor','sp_CreateServiceAppointment')"); }
+    const schema = `\`${process.env.MYSQL_DATABASE}\``;
+    await administrator.query(`REVOKE EXECUTE ON PROCEDURE ${schema}.sp_CreateServiceAppointment FROM 'shop_service_calls'@'%'`); await closeDatabasePool();
+    try { expect((await submit()).status).toBe(403); }
+    finally { await administrator.query(`GRANT EXECUTE ON PROCEDURE ${schema}.sp_CreateServiceAppointment TO 'shop_service_calls'@'%'`); await closeDatabasePool(); }
+    expect(await scalar("SELECT COUNT(*) FROM ServiceAppointment")).toBe(count);
   });
 });
 
@@ -1141,6 +1280,30 @@ describe("server-managed OIDC login and session integration", () => {
     expect((await workflow(sessionRequest("workflow/actions", cookie, command, "https://evil.example.invalid"))).status).toBe(403);
     expect((await workflow(sessionRequest("workflow/actions", cookie, command))).status).toBe(200);
     expect(await scalar("SELECT UserID FROM AuditLog WHERE AffectedEntity='ServiceAppointment' AND AffectedRecordID=? ORDER BY AuditLogID DESC LIMIT 1", [id])).toBe(2);
+  });
+
+  it("creates appointments with the OIDC session creator and rejects cross-origin booking and expired sessions", async () => {
+    const flow = await browserLogin("advisor");
+    const cookie = cookieFrom(flow.response, SESSION_COOKIE);
+    expect((await appointmentOptions(sessionRequest("appointments/options?resource=customers", cookie))).status).toBe(200);
+    const response = await appointmentCreate(sessionRequest("appointments/create", cookie));
+    expect(response.status).toBe(200); const metadata = await response.json();
+    expect(metadata.availability).toBe("ready");
+    const when = await scalar("SELECT DATE_FORMAT(TIMESTAMP(UTC_DATE()+INTERVAL 1900 DAY,'09:00:00'),'%Y-%m-%dT%H:%i')");
+    const command = { intent: "create", resource: "appointments", actionId: metadata.action.id, parameters: {
+      customerId: 1, vehicleId: 5, technicianId: 1, appointmentDateTime: when,
+      serviceRequestDescription: "Session booking fixture", estimatedDuration: 60,
+    } };
+    const count = await scalar("SELECT COUNT(*) FROM ServiceAppointment");
+    expect((await workflow(sessionRequest("workflow/actions", cookie, command, null))).status).toBe(403);
+    expect((await workflow(sessionRequest("workflow/actions", cookie, command, "https://evil.example.invalid"))).status).toBe(403);
+    expect(await scalar("SELECT COUNT(*) FROM ServiceAppointment")).toBe(count);
+    const created = await workflow(sessionRequest("workflow/actions", cookie, command));
+    expect(created.status).toBe(200); const result = await created.json();
+    expect(await scalar("SELECT CreatedByUserID FROM ServiceAppointment WHERE AppointmentID=?", [result.recordId])).toBe(2);
+    const expired = await saveRecord("session", { accessToken: await token(), subject: "advisor", expiresAt: Math.floor(Date.now() / 1000) - 1 }, 60);
+    expect((await workflow(sessionRequest("workflow/actions", `${SESSION_COOKIE}=${expired}`, command))).status).toBe(401);
+    expect(Number(await scalar("SELECT COUNT(*) FROM ServiceAppointment"))).toBe(Number(count) + 1);
   });
 
   it("revokes the session before provider logout and rejects cookie replay", async () => {

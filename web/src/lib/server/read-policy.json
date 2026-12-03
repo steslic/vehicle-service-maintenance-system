@@ -3,6 +3,7 @@
   "roles": {
     "Service Advisor": {
       "appointments": "shop",
+      "appointment-options": "shop",
       "dashboard": "shop",
       "repairs": "shop",
       "parts": "shop",
@@ -15,6 +16,7 @@
     },
     "Manager": {
       "appointments": "shop",
+      "appointment-options": "shop",
       "dashboard": "shop",
       "repairs": "shop",
       "parts": "shop",

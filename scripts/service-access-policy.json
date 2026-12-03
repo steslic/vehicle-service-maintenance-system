@@ -53,6 +53,16 @@
         "TotalAmount"
       ]
     },
+    "appointment-create": {
+      "WorkflowState": ["EntityType", "Status", "IsInitial"],
+      "RoleProcedurePermission": ["RoleType", "ProcedureName"],
+      "PrincipalDelegation": ["SessionAccount", "UserID", "ProcedureName"]
+    },
+    "appointment-options": {
+      "Customer": ["CustomerID", "Name"],
+      "Vehicle": ["VehicleID", "CustomerID", "Make", "Model", "Year"],
+      "Technician": ["TechnicianID", "Name", "ActiveStatus"]
+    },
     "metadata": {
       "WorkflowState": [
         "EntityType",
@@ -322,6 +332,7 @@
     "sp_DecideRepairEstimate",
     "sp_FinalizeRepairEstimate",
     "sp_FinalizeInvoice",
-    "sp_ListAuditTrailForActor"
+    "sp_ListAuditTrailForActor",
+    "sp_CreateServiceAppointment"
   ]
 }

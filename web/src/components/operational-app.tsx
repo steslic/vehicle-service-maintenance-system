@@ -13,6 +13,7 @@ import {
 import { ReadState, useProtectedRead } from "./read-state";
 
 import { OperationsNav, operationTitles as titles } from "./operations-nav";
+import { AppointmentCreateLink } from "./appointment-create";
 
 export function OperationalApp({ view }: { view: View }) {
   const session = useAccessSession();
@@ -45,12 +46,15 @@ export function OperationalApp({ view }: { view: View }) {
             </p>
           </div>
           {session.authenticated && (
+            <div className="flex flex-wrap gap-3">
+            {view === "appointments" && <AppointmentCreateLink />}
             <button
               className="button-secondary"
               onClick={() => refresh((value) => value + 1)}
             >
               Refresh
             </button>
+            </div>
           )}
         </div>
         {view !== "dashboard" && <ListFilters view={view} />}

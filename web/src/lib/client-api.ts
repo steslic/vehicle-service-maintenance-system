@@ -43,6 +43,19 @@ export async function fetchRead<T>(path: string, signal?: AbortSignal): Promise<
   return response.json() as Promise<T>;
 }
 
+export async function createAppointment(actionId: string, parameters: Record<string, unknown>, signal?: AbortSignal) {
+  let response: Response;
+  try {
+    response = await fetch("/api/workflow/actions", { method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ intent: "create", resource: "appointments", actionId, parameters }), signal });
+  } catch { throw new ActionError(0, "WORKFLOW_OUTCOME_UNCONFIRMED"); }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new ActionError(response.status, data?.error?.code ?? "WORKFLOW_OUTCOME_UNCONFIRMED");
+  if (data?.status !== "completed" || data?.entityType !== "ServiceAppointment" || typeof data.recordId !== "number"
+      || !Number.isSafeInteger(data.recordId) || data.recordId < 1 || data.recordId > 2147483647) throw new ActionError(0, "WORKFLOW_OUTCOME_UNCONFIRMED");
+  return { warnings: data.warnings === true, recordId: data.recordId as number };
+}
+
 /** Keep MySQL DECIMAL precision, including SUMs larger than JS safe integers. */
 export function formatAmount(value: string): string {
   if (!/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error("Invalid amount");

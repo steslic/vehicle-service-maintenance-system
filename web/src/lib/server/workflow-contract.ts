@@ -97,9 +97,21 @@ export type WorkflowProcedure = keyof typeof adapters;
 export function workflowEntity(procedure: WorkflowProcedure) { return adapters[procedure].entityType; }
 
 export type WorkflowCommand = {
-  entityType: string; recordId: number; procedureName: string;
+  entityType: string; recordId: number | null; procedureName: string;
   sql: string; values: (string | number | null)[]; resultColumn: string;
 };
+
+/** Creation has no caller-selected record ID. The creator is always the verified
+ * actor; the procedure returns its newly allocated AppointmentID. */
+export function appointmentCreationCommand(parameters: unknown, actor: WorkflowActor): WorkflowCommand {
+  const p = object(parameters);
+  keys(p, ["customerId", "vehicleId", "technicianId", "appointmentDateTime", "serviceRequestDescription", "estimatedDuration"]);
+  const duration = id(p.estimatedDuration);
+  if (duration > 1440 || typeof p.appointmentDateTime !== "string" || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(p.appointmentDateTime)) invalid();
+  return { entityType: "ServiceAppointment", recordId: null, procedureName: "sp_CreateServiceAppointment",
+    sql: "CALL sp_CreateServiceAppointment(?, ?, ?, ?, ?, ?, ?)",
+    values: [id(p.customerId), id(p.vehicleId), id(p.technicianId), id(actor.userId), p.appointmentDateTime, text(p.serviceRequestDescription, 500), duration], resultColumn: "AppointmentID" };
+}
 
 export function workflowCommand(body: unknown, actor: WorkflowActor): WorkflowCommand {
   const input = object(body);

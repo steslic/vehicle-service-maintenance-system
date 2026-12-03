@@ -4,6 +4,7 @@ import { workflowCommand } from "@/lib/server/workflow-contract";
 import { checkWorkflowOrigin, readWorkflowBody } from "@/lib/server/workflow-request";
 import { executeWorkflowAction } from "@/lib/server/workflow-write";
 import { executePresentedAction } from "@/lib/server/presented-action";
+import { executeAppointmentCreation } from "@/lib/server/appointment-creation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,6 +14,9 @@ export async function POST(request: Request): Promise<Response> {
     checkWorkflowOrigin(request);
     const actor = await authenticateWorkflowActor(request);
     const body = await readWorkflowBody(request);
+    if (body && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "intent")) {
+      return jsonResponse(await executeAppointmentCreation(body as Record<string, unknown>, actor));
+    }
     if (body && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "actionId")) {
       return jsonResponse(await executePresentedAction(body as Record<string, unknown>, actor));
     }

@@ -128,6 +128,40 @@ class ServiceProvisioningTests(CurrentBuildTestCase):
         self.value(f"DELETE FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost' AND UserID={mike} AND ProcedureName='sp_ListAuditTrailForActor';")
         self.assertIn('ERROR 52004', self.service(call(mike), check=False).stderr)
 
+    def test_appointment_create_profile_grants_only_capability_reads_and_approved_booking(self):
+        amy = int(self.value("SELECT UserID FROM UserAccount WHERE Username='sa_amy' AND RoleType='Service Advisor';"))
+        path = self.manifest([{'userId': amy, 'procedure': 'sp_CreateServiceAppointment'}])
+        self.ok(self.provision('--plan', '--read-profile', 'appointment-create', '--delegations', path))
+        self.absent()
+        self.ok(self.provision('--apply', '--read-profile', 'appointment-create', '--delegations', path))
+        self.service('SELECT EntityType,Status,IsInitial FROM WorkflowState LIMIT 1;')
+        self.service('SELECT RoleType,ProcedureName FROM RoleProcedurePermission LIMIT 1;')
+        self.service('SELECT SessionAccount,UserID,ProcedureName FROM PrincipalDelegation LIMIT 1;')
+        created = self.service(f"CALL sp_CreateServiceAppointment(1,5,1,{amy},TIMESTAMP(UTC_DATE()+INTERVAL 900 DAY,'09:00:00'),'Private booking fixture',60);").stdout.strip()
+        self.assertEqual(self.value(f'SELECT CreatedByUserID FROM ServiceAppointment WHERE AppointmentID={int(created)};'), str(amy))
+        self.assertNotEqual(self.service('SELECT CustomerID FROM Customer;', check=False).returncode, 0)
+        self.assertNotEqual(self.service('SELECT VehicleID FROM Vehicle;', check=False).returncode, 0)
+        self.assertNotEqual(self.service('SELECT Description FROM IndicatorValue;', check=False).returncode, 0)
+        state = self.application_snapshot()
+        self.ok(self.provision('--apply', '--read-profile', 'appointment-create', '--delegations', path))
+        self.assertEqual(self.application_snapshot(), state)
+
+    def test_appointment_options_profile_has_only_lookup_columns_and_preserves_booking_on_rerun(self):
+        amy = int(self.value("SELECT UserID FROM UserAccount WHERE Username='sa_amy' AND RoleType='Service Advisor';"))
+        path = self.manifest([{'userId': amy, 'procedure': 'sp_CreateServiceAppointment'}])
+        options = ('--read-profile', 'appointment-create', '--read-profile', 'appointment-options', '--delegations', path)
+        self.ok(self.provision('--plan', *options))
+        self.absent()
+        self.ok(self.provision('--apply', *options))
+        self.service('SELECT CustomerID,Name FROM Customer LIMIT 1;')
+        self.service('SELECT VehicleID,CustomerID,Make,Model,Year FROM Vehicle WHERE CustomerID=1 LIMIT 1;')
+        self.service('SELECT TechnicianID,Name FROM Technician WHERE ActiveStatus=1 LIMIT 1;')
+        for sql in ('SELECT Email FROM Customer;', 'SELECT Phone FROM Technician;', 'SELECT VIN FROM Vehicle;'):
+            self.assertNotEqual(self.service(sql, check=False).returncode, 0)
+        state = self.application_snapshot()
+        self.ok(self.provision('--apply', *options))
+        self.assertEqual(self.application_snapshot(), state)
+
     def test_audit_wrapper_rejects_accidental_nonmanager_entitlement_and_native_impersonation(self):
         mike = int(self.value("SELECT UserID FROM UserAccount WHERE Username='mgr_mike';"))
         amy = int(self.value("SELECT UserID FROM UserAccount WHERE Username='sa_amy';"))
