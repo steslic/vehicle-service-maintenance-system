@@ -83,6 +83,11 @@ CURRENT_USER/CURRENT_ROLE must not be mistaken for the original session identity
 
 ## Service setup example
 
+For a complete fresh GUI database, [automated setup](gui-metadata.md#automated-fresh-database-setup)
+coordinates the existing safe build and service provisioner, resolves usernames
+to verified live IDs, and installs the reviewed ten exact delegation pairs. It
+does not assume seed IDs or grant Technician workflow delegations.
+
 Use the separate [service provisioner](../scripts/provision_service.py) on an
 existing, validated database. See [exact setup commands and recovery boundaries](build-accounts.md#separate-service-provisioning).
 It never invokes the build/reset path and does not change `--provision-security`.

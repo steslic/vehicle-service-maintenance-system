@@ -6,6 +6,119 @@ configuration is data; fixed SQL projections, typed procedure adapters, authenti
 identity mapping, read policy and native authorization remain code/security boundaries.
 There is no generic SQL executor or metadata permission editor in the browser.
 
+## Automated fresh-database setup
+
+Use [setup_gui.py](../scripts/setup_gui.py) for a **new development database**.
+It coordinates the existing builder and service provisioner; no manual SQL,
+delegation manifest editing, or later GUI activation is required:
+
+```bash
+python3 -B scripts/setup_gui.py \
+  --mysql /usr/local/mysql/bin/mysql --socket /tmp/mysql.sock \
+  --database vsm_dev_gui_fresh \
+  -p --admin-password --service-password
+```
+
+The command prompts privately for the existing schema-owner and `vsm_admin`
+passwords, then a new service password with confirmation. Store that service
+password privately for the web server. Passwords never belong in command arguments,
+SQL source, Git, or logs. The setup does not read or overwrite `web/.env.local`.
+
+Prerequisites are the supported existing MySQL server, its confirmed absolute
+Unix socket, and the trusted setup accounts with their existing approved scope
+for the exact new database. Follow [setup-account provisioning](build-accounts.md#explicit-setup)
+if those accounts/scopes have not been authorized. The setup command cannot grant
+itself missing administrator or owner authority. It uses `vsm_developer` by default;
+`--user` can select a separately authorized non-root schema owner. It does not start
+another MySQL instance or support an implicit server/transport fallback.
+
+**The database must be absent and the project native account/role names unused on
+that server.** MySQL principals are server-wide. The existing architecture permits
+one `shop_service`/`shop_service_calls` project namespace; the provisioner rejects
+cross-schema service grants. Consequently this command deliberately refuses your
+currently configured server while those project principals exist. It does not
+repoint the service, reuse/broaden existing human roles, reset a database, delete
+accounts or modify `vsm_dev_operational`. Replacing an existing installation needs
+separate explicit authorization. Different new `vsm_dev_*` names are reproducible
+on an available project namespace; they do not bypass these collision checks.
+
+For optional read-only preflight, use the same command with `--plan` and omit
+`--service-password`. It validates target absence, account collisions, input hashes,
+environment, owner/admin credentials and required scope; it prints the reviewed
+username/procedure intent without building or granting anything. Numeric IDs are
+resolved only after the fresh build. A plan is not a configured database.
+
+Automation can inject `MYSQL_PWD`, `VSM_ADMIN_PASSWORD`, and `VSM_SERVICE_PASSWORD`
+from a secret manager instead of prompt flags. Alternatively, replace
+`--service-password` with `--service-password-file /absolute/private/password-file`;
+the existing private-file rules require a current-user-owned regular 0600/0400
+file and reject symlinks. The wrapper forwards only the credentials each child
+tool needs. Captured child output and temporary build logs/manifests remain in a
+private temporary directory and are removed on normal exit; public progress and
+failure messages contain no raw SQL, driver output or credentials.
+
+The setup performs these steps in order and stops at the first failure:
+
+1. Validate inputs and privileges and refuse existing databases/project principals.
+   A setup lock serializes cooperating GUI setups. Existing build/security locks
+   and overwrite protection remain in the child tools.
+2. Run `build.py --with-application-security`, including all current SQL, the 120
+   GUI metadata rows, 52 installation assertions and all 282 object/definer checks.
+   It creates the native application roles, **without native demo logins or sample
+   passwords**. `UserAccount` demo identities still come from the ordinary seed.
+3. Resolve `mgr_mike`, `sa_amy`, and `tech_ben` from current `UserAccount` rows and
+   verify exact usernames, expected roles, distinct valid IDs and active technician
+   linkage. Build the ten exact pairs from the reviewed
+   [GUI setup policy](../scripts/gui-setup-policy.json), never assumed numeric IDs.
+4. Run `provision_service.py --plan`, verify the exact fresh plan, then `--apply`
+   with all seven profiles: `operations`, `gui`, `metadata`, `audit`, `history`,
+   `appointment-create`, `appointment-options`. The service receives only their
+   reviewed column SELECTs, its dedicated default role and Service registration.
+5. Require a repeat service plan to be `noop`, verify fresh service connections,
+   actual bounded reads of every approved table, complete GUI metadata, and schema
+   compatibility. Only then print `GUI SETUP SUCCESS` and the resolved identity map.
+
+The complete procedure/delegation matrix is:
+
+| Procedure | Mike — Manager | Amy — Service Advisor | Ben — Technician |
+| --- | --- | --- | --- |
+| `sp_CreateServiceAppointment` | Yes | Yes | No |
+| `sp_SetServiceAppointmentStatus` | Yes | Yes | No |
+| `sp_SetRepairStatus` | Yes | No | No |
+| `sp_CompleteRepair` | Yes | No | No |
+| `sp_OverrideRepairCompletion` | Yes | No | No |
+| `sp_FinalizeInvoice` | Yes | Yes | No |
+| `sp_ListAuditTrailForActor` | Yes | No | No |
+
+This is **seven distinct EXECUTE grants and ten person/procedure delegations**.
+It grants neither the unrestricted audit reader nor internal/estimate procedures,
+business DML, catalog writes, broad SELECT or grant/admin options to the service.
+Technician read scope remains assigned appointments; existing user-role, JWT,
+delegation and native procedure checks remain authoritative.
+
+After success, configure the web server's existing private environment to select
+the new schema: `MYSQL_DATABASE=vsm_dev_gui_fresh`, `MYSQL_USER=shop_service`, the
+same chosen service password, and the one socket transport. Auth0/OIDC, Redis,
+session secrets and HTTPS remain external deployment configuration. Use the
+resolved IDs printed by setup for the existing OIDC subject mapping; no provider
+subjects or secret values are invented. See [web authentication setup](web-authentication.md#auth0-setup).
+
+An error returns nonzero and never reports GUI readiness. DDL/native grants can
+commit before a later failure, so retain partial state for inspection. The command
+does not automatically roll back grants, delete accounts, rotate passwords or
+reset the schema; rerunning against an existing/partial target refuses safely.
+Use the reported stage and existing validation/provisioner diagnostics after
+reviewing that state. A new fresh setup needs an available authorized namespace.
+
+`npm run test:gui-setup` tests this exact command on disposable MySQL/Redis/OIDC
+services, then exercises real protected GUI APIs and allowed/disallowed mutations.
+It does not add the broader workflow delegations used by the legacy API test
+fixture. Initial readiness, reads, booking and status execution are checked with
+no native person logins. Test-only native accounts are created later solely to
+arrange repairs/invoices whose creation is outside the supported GUI; they add no
+service authority. The full database suite also verifies exact grants, ten pairs, changed
+employee IDs, refusal/rerun behavior and failure/secret handling. CI runs both.
+
 ## Catalog contract
 
 The `-- BEGIN GUI METADATA` / `-- END GUI METADATA` block in
@@ -93,6 +206,11 @@ separate from this read-only repair.
 
 ## Existing database installation
 
+This section is for separately approved maintenance of an **existing** database.
+Fresh databases use the automated command above; skip these manual activation
+steps for a fresh setup. They remain necessary for older or deliberately narrower
+installations and must not be used to rebuild an existing database.
+
 The existing `vsm_dev_operational` database must not be reset or rebuilt for this
 change. Object definitions and the 282-object fingerprint inventory are unchanged.
 Only the reviewed `06_sample_data.sql` and `07_tests.sql` input hashes changed; the
@@ -159,10 +277,10 @@ operational list/detail, AuditLog, record history, temporal audit trail and book
 discovery. No new EXECUTE grant or delegation was applied. The remaining 14 metadata
 columns and any transition EXECUTEs/delegations still require separate approval.
 
-Fresh development builds use the ordinary safe `build.py` path and seed these
-rows automatically. Service-account grants and delegations still require the
-separate provisioner; `build.py` does not create `shop_service`. Existing installations require the explicit approved data-only
-installation above; schema validation is not bypassed to hide missing UI data.
+The standalone `build.py` still seeds the rows but does not create `shop_service`.
+For a complete fresh GUI use `setup_gui.py`, which invokes both existing tools.
+Existing installations retain the approved data-only/provisioning path above;
+schema validation is never bypassed to hide missing UI data.
 
 ## Viewport loading
 

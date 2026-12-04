@@ -108,6 +108,10 @@ jobs:
         working-directory: web
         run: npm run test:integration
 
+      - name: Verify fresh GUI setup through protected APIs
+        working-directory: web
+        run: npm run test:gui-setup
+
       - name: Build production web application
         working-directory: web
         env:

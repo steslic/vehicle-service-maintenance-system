@@ -7,6 +7,12 @@ databases. [accounts.py](../scripts/accounts.py) provisions setup accounts
 explicitly and separately. [Installation commands](../README.md#fresh-installation)
 select an exact socket and schema; no tool discovers an installed project server.
 
+For a complete new GUI database, [automated fresh GUI setup](gui-metadata.md#automated-fresh-database-setup)
+coordinates the unchanged safe build and service provisioner in one command. It
+requires these existing authorized setup accounts and an absent database/project
+principal namespace. It does not bootstrap root, broaden setup privileges, reuse
+existing project principals or change the existing `--provision-security` mode.
+
 ## Responsibilities and privileges
 
 | Account | Responsibility | Authority |
@@ -244,7 +250,7 @@ WHERE ROUTINE_SCHEMA = '<your selected schema>'
 GROUP BY ROUTINE_SCHEMA, DEFINER, ROUTINE_TYPE;
 ```
 
-The current contract requires 41 tables, 6 views, 43 procedures, 4 functions, and
+The current contract requires 41 tables, 6 views, 44 procedures, 4 functions, and
 187 triggers. The inventory diagnostic reports visible/required counts; restricted
 metadata visibility can also reduce visible counts. Full definition fingerprints
 and ownership checks still run after counts match. If your only existing databases
@@ -284,8 +290,9 @@ initial-state, role/procedure and exact service/person delegation columns. Add
 `sp_CreateServiceAppointment` only for verified, approved Service Advisor/Manager
 identities in the complete delegation manifest. Preserve current operational and
 audit/history profiles and delegations on reruns. See the
-[GUI booking setup](../web/README.md#narrow-booking-permission-setup) for the exact
-column inventory and plan command. This uses the existing procedure without a
+[service column inventory](../scripts/service-access-policy.json) and
+[existing-database GUI procedure](gui-metadata.md#existing-database-installation)
+for the exact columns and plan command. This uses the existing procedure without a
 schema change, rebuild, or credential replacement.
 
 Booking record dropdowns separately need `appointment-options`: `CustomerID`/`Name`
@@ -297,11 +304,11 @@ to the same reviewed plan while preserving existing profiles and delegation pair
 it adds no procedure EXECUTE or delegation by itself.
 
 The `gui` profile reads only `IndicatorName`, `ValueCode`, `Description` and
-`DisplayOrder` from IndicatorValue. The new namespaced screen/form/filter definitions
-must also be initialized from the marked GUI seed block. This is a data-only
-operation on an existing database, requiring separate approval; the provisioner
-does not insert UI metadata, reset data or grant catalog writes. Follow the
-[GUI installation and compatibility procedure](gui-metadata.md#existing-database-installation).
+`DisplayOrder` from IndicatorValue. Fresh GUI setup seeds all 120 definitions and
+invokes the provisioner automatically. For older existing databases, the marked
+GUI seed block can be installed only through the separately approved data-only
+[maintenance procedure](gui-metadata.md#existing-database-installation). The service
+provisioner itself does not insert UI metadata, reset data or grant catalog writes.
 
 ### Automation, safety, and recovery
 

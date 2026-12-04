@@ -12,6 +12,7 @@
     "test": "vitest run --exclude '**/*.integration.test.ts'",
     "test:db": "vitest run tests/db.integration.test.ts",
     "test:integration": "python3 -B tests/support/run_mysql_integration.py",
+    "test:gui-setup": "python3 -B tests/support/run_mysql_integration.py --gui-setup",
     "test:browser": "playwright test"
   },
   "engines": {

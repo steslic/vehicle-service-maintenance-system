@@ -96,9 +96,19 @@ export async function startFixture() {
   process.env.WORKFLOW_AUTH_ISSUER = issuer;
   process.env.WORKFLOW_AUTH_AUDIENCE = "private-vsm-api";
   process.env.WORKFLOW_AUTH_JWKS_URL = issuer + "jwks";
-  process.env.WORKFLOW_AUTH_SUBJECTS_JSON = JSON.stringify({ manager: 1, advisor: 2, technician: 3 });
   const options = { socketPath: process.env.MYSQL_SOCKET_PATH, database: process.env.MYSQL_DATABASE, dateStrings: true, multipleStatements: false };
   administrator = await createConnection({ ...options, user: "vsm_admin", password: process.env.VSM_FIXTURE_ADMIN_PASSWORD });
+  const [people] = await administrator.query<RowDataPacket[]>("SELECT UserID,Username FROM UserAccount WHERE Username IN ('mgr_mike','sa_amy','tech_ben')");
+  const peopleByName = Object.fromEntries(people.map(person => [person.Username,person.UserID]));
+  if (people.length !== 3 || !['mgr_mike','sa_amy','tech_ben'].every(name => Number.isSafeInteger(peopleByName[name]))) throw new Error('Private employee mappings are incomplete');
+  process.env.WORKFLOW_AUTH_SUBJECTS_JSON = JSON.stringify({manager:peopleByName.mgr_mike,advisor:peopleByName.sa_amy,technician:peopleByName.tech_ben});
+  if (process.env.VSM_FIXTURE_GUI_SETUP !== "1") await connectNativeFixtureActors();
+}
+
+/** Only for native test-record arrangement; the fresh GUI suite first proves
+ * its protected reads and booking work without any native person logins. */
+export async function connectNativeFixtureActors() {
+  const options = { socketPath: process.env.MYSQL_SOCKET_PATH, database: process.env.MYSQL_DATABASE, dateStrings: true, multipleStatements: false };
   advisor = await createConnection({ ...options, user: "sa_amy", password: process.env.VSM_FIXTURE_ADVISOR_PASSWORD });
   manager = await createConnection({ ...options, user: "mgr_mike", password: process.env.VSM_FIXTURE_MANAGER_PASSWORD });
   technician = await createConnection({ ...options, user: "tech_ben", password: process.env.VSM_FIXTURE_TECHNICIAN_PASSWORD });

@@ -60,6 +60,15 @@ fallback or automatic global-setting change occurs.
 
 ## Fresh installation
 
+For a **complete fresh operational GUI database**, use the single
+[`scripts/setup_gui.py` command](docs/gui-metadata.md#automated-fresh-database-setup).
+It runs the safe build and service provisioner, installs the 120 GUI rows and all
+required read profiles, resolves employee IDs by username, and verifies seven
+procedure EXECUTEs plus ten delegations. Existing databases or occupied project
+account/role names cause refusal before creation; the current local operational
+database is never repointed or reset. The lower-level installation below remains
+available for schema-only, native-account and maintenance use.
+
 Run from the repository root on a new disposable MySQL instance for the live demo.
 Set the actual executable/socket paths for your installation:
 
@@ -197,18 +206,20 @@ at `/tmp/mysql.sock`. Its private service configuration is in ignored
 Operational list identifiers open reusable record details and metadata-driven
 workflow forms. Status actions use live transition/indicator metadata and the
 existing authenticated workflow API. See [detail views, supported actions, and
-required service provisioning](web/README.md#metadata-driven-record-details-and-forms).
+required service provisioning](docs/gui-metadata.md).
 Screen fields and validations are authored in the existing INDICATOR/VALUE catalog;
 [the GUI metadata contract](docs/gui-metadata.md) documents the data-only setup and
 security boundaries. Shared grids use measured viewport batches and virtual rows,
 bounded record caches, server-side sorting/filters and filtered page navigation.
-The [audit and history screens](web/README.md#day-6-grids-and-audit-trail) show
+The [audit and history screens](docs/web-api.md#audit-versions-and-temporal-events) show
 manager-authorized operational events and record versions, with who/what/when
 search, reviewed before/after values and links to existing entity details.
 Their native SELECT permissions require the explicit `audit` and `history` read
 profiles; the dashboard's `operations` profile alone does not enable them.
 
-Use the separate [service provisioner](scripts/provision_service.py), starting with
+For a new GUI database, the [automated fresh setup](docs/gui-metadata.md#automated-fresh-database-setup)
+coordinates build and provisioning without separate activation. For a separately
+approved existing-database update, use [service provisioner](scripts/provision_service.py), starting with
 `--plan` and selecting `--read-profile operations` for the dashboard. Explicit
 `--apply` creates the restricted `shop_service` login/default role, exact SELECT
 column grants, and service registration. Workflow EXECUTEs/delegations require a
