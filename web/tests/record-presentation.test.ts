@@ -1,3 +1,4 @@
+import { fixtureGuiCatalog } from "./support/gui-fixtures";
 import { describe, expect, it } from "vitest";
 import { validateActionValues } from "../src/lib/record-contract";
 import { presentActions } from "../src/lib/server/workflow-presentation";
@@ -11,24 +12,24 @@ const grants = new Set(["sp_overriderepaircompletion", "sp_completerepair", "sp_
 
 describe("metadata-driven action presentation", () => {
   it("uses live state labels/reason flags and publishes opaque actions without SQL identifiers", () => {
-    const action = presentActions("Repair", "In Progress", metadata(), grants)[0];
+    const action = presentActions("Repair", "In Progress", metadata(), grants, fixtureGuiCatalog())[0];
     expect(action.public.targetLabel).toBe("Catalog label: Completed");
     expect(action.public.fields).toEqual([{ key: "reason", label: "Override reason", kind: "text", required: true, maxLength: 500 }]);
     expect(action.public.confirmation).toBe(true);
     expect(action.public.id).toMatch(/^[a-f0-9]{64}$/);
     expect(JSON.stringify(action.public)).not.toContain("sp_");
-    expect(presentActions("Repair", "In Progress", metadata(), grants)[0].public.id).toBe(action.public.id);
+    expect(presentActions("Repair", "In Progress", metadata(), grants, fixtureGuiCatalog())[0].public.id).toBe(action.public.id);
   });
   it("intersects live transitions with supported adapters, current state and native EXECUTE", () => {
     const data = metadata(); data.transitions.push(transition("sp_UnknownProcedure"));
-    expect(presentActions("Repair", "In Progress", data, new Set())).toEqual([]);
-    expect(presentActions("Invoice", "In Progress", data, grants)).toEqual([]);
-    expect(presentActions("Repair", "Open", data, grants)).toEqual([]);
-    expect(presentActions("Repair", "In Progress", data, grants)).toHaveLength(1);
+    expect(presentActions("Repair", "In Progress", data, new Set(), fixtureGuiCatalog())).toEqual([]);
+    expect(presentActions("Invoice", "In Progress", data, grants, fixtureGuiCatalog())).toEqual([]);
+    expect(presentActions("Repair", "Open", data, grants, fixtureGuiCatalog())).toEqual([]);
+    expect(presentActions("Repair", "In Progress", data, grants, fixtureGuiCatalog())).toHaveLength(1);
   });
   it("keeps normal completion and manager override distinct even with the same destination", () => {
     const data = metadata(); data.transitions.push({ ...transition("sp_CompleteRepair"), requiresReason: false });
-    const actions = presentActions("Repair", "In Progress", data, grants);
+    const actions = presentActions("Repair", "In Progress", data, grants, fixtureGuiCatalog());
     expect(new Set(actions.map(action => action.public.id)).size).toBe(2);
     expect(actions[1].public.fields[0].kind).toBe("parts");
   });
@@ -36,21 +37,25 @@ describe("metadata-driven action presentation", () => {
     const data = metadata();
     data.states = data.states.map(state => ({ ...state, entityType: "ServiceAppointment" }));
     data.transitions = data.transitions.map(transition => ({ ...transition, entityType: "ServiceAppointment" }));
-    expect(presentActions("ServiceAppointment", "In Progress", data, grants)).toEqual([]);
+    expect(presentActions("ServiceAppointment", "In Progress", data, grants, fixtureGuiCatalog())).toEqual([]);
   });
   it("suppresses terminal, missing-target and unsupported required-reason operations", () => {
     const data = metadata(); data.states[0].isTerminal = true;
-    expect(presentActions("Repair", "In Progress", data, grants)).toEqual([]);
+    expect(presentActions("Repair", "In Progress", data, grants, fixtureGuiCatalog())).toEqual([]);
     data.states[0].isTerminal = false; data.states.pop();
-    expect(presentActions("Repair", "In Progress", data, grants)).toEqual([]);
+    expect(presentActions("Repair", "In Progress", data, grants, fixtureGuiCatalog())).toEqual([]);
     data.states.push(state("Completed", true)); data.transitions = [transition("sp_SetRepairStatus")];
-    expect(presentActions("Repair", "In Progress", data, grants)).toEqual([]);
+    expect(presentActions("Repair", "In Progress", data, grants, fixtureGuiCatalog())).toEqual([]);
   });
 });
 
 describe("shared form validation", () => {
   const reason = [{ key: "reason", label: "Reason", kind: "text", required: true, maxLength: 500 }] as const;
-  const parts = [{ key: "parts", label: "Parts used", kind: "parts", required: false, maxItems: 100 }] as const;
+  const parts = fixtureGuiCatalog().action("sp_CompleteRepair", ["parts"]).fields;
+  it("refuses incomplete constraints instead of inventing validation defaults", () => {
+    expect(validateActionValues([{key:"reason",label:"Reason",kind:"text",required:true}],{reason:"Example"}).errors.form).toContain("metadata is unavailable");
+    expect(validateActionValues([{key:"parts",label:"Parts",kind:"parts",required:false,maxItems:100}],{}).errors.form).toContain("metadata is unavailable");
+  });
   it("validates required reasons and maximum lengths", () => {
     for (const value of ["", "  ", "a".repeat(501), 1, null]) expect(validateActionValues(reason, { reason: value }).errors.reason).toBeTruthy();
     expect(validateActionValues(reason, { reason: " Verified repair " })).toEqual({ values: { reason: "Verified repair" }, errors: {} });

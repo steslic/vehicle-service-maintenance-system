@@ -1,17 +1,20 @@
 "use client";
 
+import { ViewportGrid } from "./viewport-grid";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import type { Page } from "@/lib/operational-contract";
 import { defaultGridSort, gridHref, gridSortKeys, type GridResource } from "@/lib/grid-contract";
 
+const noop = () => {};
 export type GridColumn<T> = { key: string; label: string; render: (record: T) => ReactNode };
 /** Shared server-paginated grid. Changing a sort/page size resets the page. */
-export function DataGrid<T>({ resource, path, params, data, columns, rowKey }: {
-  resource: GridResource; path: string; params: URLSearchParams; data: Page<T>; columns: GridColumn<T>[]; rowKey: (record: T) => string | number;
+export function DataGrid<T>({ resource, path, params, data, columns, rowKey, onExpire }: {
+  resource: GridResource; path: string; params: URLSearchParams; data?: Page<T>; onExpire?: () => void; columns: GridColumn<T>[]; rowKey: (record: T) => string | number;
 }) {
   const router = useRouter();
+  if (!data) return <ViewportGrid resource={resource} path={path} params={params} columns={columns} rowKey={rowKey} onExpire={onExpire ?? noop} />;
   const last = Math.max(1, Math.ceil(data.total / data.pageSize));
   const active = params.get("sort") ?? defaultGridSort[resource].key;
   const direction = params.get("direction") ?? (params.has("sort") ? "asc" : defaultGridSort[resource].direction);

@@ -1,3 +1,4 @@
+import { fixtureGuiCatalog } from "./support/gui-fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DashboardSummary } from "../src/components/dashboard-summary";
@@ -31,14 +32,14 @@ describe("dashboard presentation and drill-down navigation", () => {
     expect(html.match(/No records in this period/g)).toHaveLength(2);
   });
   it("keeps filters and page size on Previous and Next links", () => {
-    const html = renderToStaticMarkup(<OperationalList view="invoices" data={{ records: [{ invoiceId: 10, appointmentId: 20, invoiceDate: "2026-12-02", status: "Finalized", totalAmount: "12.34" }], total: 3, page: 2, pageSize: 1 }} />);
+    const html = renderToStaticMarkup(<OperationalList screen={fixtureGuiCatalog().screen("invoices")} view="invoices" data={{ records: [{ invoiceId: 10, appointmentId: 20, invoiceDate: "2026-12-02", status: "Finalized", totalAmount: "12.34" }], total: 3, page: 2, pageSize: 1 }} />);
     expect(html).toContain("3 matching records");
     expect(html).toContain("12.34");
     expect(html).toContain("date=2026-12-02&amp;status=Finalized&amp;page=1&amp;pageSize=1");
     expect(html).toContain("date=2026-12-02&amp;status=Finalized&amp;page=3&amp;pageSize=1");
   });
   it("shows an empty page with a filtered first-page link", () => {
-    const html = renderToStaticMarkup(<OperationalList view="invoices" data={{ records: [], total: 0, page: 2, pageSize: 1 }} />);
+    const html = renderToStaticMarkup(<OperationalList screen={fixtureGuiCatalog().screen("invoices")} view="invoices" data={{ records: [], total: 0, page: 2, pageSize: 1 }} />);
     expect(html).toContain("No records on this page");
     expect(html).toContain("date=2026-12-02&amp;status=Finalized&amp;page=1&amp;pageSize=1");
     expect(html).toContain('aria-disabled="true"');
@@ -50,6 +51,7 @@ describe("dashboard presentation and drill-down navigation", () => {
     [true, new ReadError(403, "FORBIDDEN"), "Access restricted"],
     [true, new ReadError(503, "DATABASE_UNAVAILABLE"), "service is unavailable"],
     [true, new ReadError(503, "AUTHENTICATION_UNAVAILABLE"), "Identity provider settings are unavailable"],
+    [true, new ReadError(503, "GUI_METADATA_UNAVAILABLE"), "Screen configuration unavailable"],
   ] as const)("renders connection/loading/authorization/error state %#", (connected, error, message) => {
     const html = renderToStaticMarkup(<ReadState connected={connected} error={error} retry={() => {}} />);
     expect(html).toContain(message);

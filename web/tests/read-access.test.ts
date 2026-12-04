@@ -8,6 +8,7 @@ import { GET as appointmentCreate } from "../src/app/api/appointments/create/rou
 import { GET as appointmentOptions } from "../src/app/api/appointments/options/route";
 import { GET as dashboard } from "../src/app/api/dashboard/route";
 import { GET as metadata } from "../src/app/api/metadata/route";
+import { GET as screenMetadata } from "../src/app/api/metadata/screens/route";
 import { GET as filterMetadata } from "../src/app/api/metadata/filters/route";
 import { GET as audit } from "../src/app/api/audit/route";
 import { GET as temporalTrail } from "../src/app/api/audit-trail/route";
@@ -26,6 +27,7 @@ const routes: { path: string; get: (request: Request) => Promise<Response> }[] =
   { path: "dashboard", get: dashboard },
   { path: "metadata", get: metadata },
   { path: "metadata/filters", get: filterMetadata },
+  { path: "metadata/screens", get: screenMetadata },
   { path: "audit", get: audit },
   { path: "audit-trail", get: temporalTrail },
   { path: "history", get: history },

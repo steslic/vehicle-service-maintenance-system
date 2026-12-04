@@ -114,6 +114,16 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm run build
 
+      - name: Install Chromium for viewport regression tests
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser metadata and scrolling tests
+        # UI transport fixtures; real authorization is covered by API/OIDC tests.
+        # The test web server explicitly blanks deployment configuration.
+        working-directory: web
+        run: npm run test:browser
+
       - name: Check TypeScript including generated routes
         working-directory: web
         run: npm run typecheck

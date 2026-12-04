@@ -1,3 +1,4 @@
+import { fixtureGuiCatalog } from "./support/gui-fixtures";
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -21,41 +22,41 @@ const settle = async () => { await act(async () => { await new Promise(resolve =
 
 describe("audit and version grids", () => {
   it("renders who/what/when, safe entity links, and before/after values", () => {
-    const html = renderToStaticMarkup(<AuditGrid data={{ records: [event], total: 3, page: 2, pageSize: 1 }} params={new URLSearchParams("entityType=Repair&actorUserId=2&sort=timestamp&direction=asc&page=2&pageSize=1")} />);
+    const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [event], total: 3, page: 2, pageSize: 1 }} params={new URLSearchParams("entityType=Repair&actorUserId=2&sort=timestamp&direction=asc&page=2&pageSize=1")} />);
     for (const text of ["User #2", "Update", "2026-12-03 12:00:00", "Open", "In Progress", 'href="/repairs/11"', "/history?entityType=Repair", "page=1", 'aria-sort="ascending"']) expect(html).toContain(text);
     expect(html).toContain("actorUserId=2"); expect(html).toContain("Sort by Who");
   });
   it("does not render rejected payloads or arbitrary private keys", () => {
-    const html = renderToStaticMarkup(<AuditGrid data={{ records: [{ ...event, action: "Rejected", actor: null, previousValue: { Status: "private-before" }, newValue: { Status: "private-after" } }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
+    const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [{ ...event, action: "Rejected", actor: null, previousValue: { Status: "private-before" }, newValue: { Status: "private-after" } }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
     expect(html).toContain("Unknown / not attributed"); expect(html).toContain("Request values and change details are withheld"); expect(html).not.toMatch(/private-before|private-after/);
     const changes = renderToStaticMarkup(<ChangeComparison before={{ Status: "Open" }} after={{ Status: "Closed", Email: "private@example.invalid", Error: "private-driver" }} />);
     expect(changes).not.toMatch(/private@example|private-driver/);
   });
   it("separates the recorded attempted operation, rejection status and reviewed reason", () => {
-    const html = renderToStaticMarkup(<AuditGrid data={{ records: [{ ...event, action: "Rejected", rejection: { operation: "sp_CompleteRepair", reason: "INSUFFICIENT_STOCK" }, previousValue: null, newValue: null }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
+    const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [{ ...event, action: "Rejected", rejection: { operation: "sp_CompleteRepair", reason: "INSUFFICIENT_STOCK" }, previousValue: null, newValue: null }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
     for (const text of ["Complete repair", "Rejection status", "Rejected", "Insufficient parts inventory."]) expect(html).toContain(text);
     expect(html).not.toContain("sp_CompleteRepair");
   });
   it("does not invent missing metadata or render unknown, mismatched or untrusted rejection descriptions", () => {
     for (const rejection of [undefined, { operation: "private-attempt", reason: "private-error" }, { operation: "sp_CreateCustomer", reason: "INSUFFICIENT_STOCK" }]) {
-      const html = renderToStaticMarkup(<AuditGrid data={{ records: [{ ...event, action: "Rejected", rejection, previousValue: null, newValue: null }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
+      const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [{ ...event, action: "Rejected", rejection, previousValue: null, newValue: null }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
       expect(html).toContain("Attempted operation unavailable"); expect(html).toContain("Not available for publication"); expect(html).not.toMatch(/private-attempt|private-error|Insufficient parts inventory/);
     }
   });
   it("keeps a business Reject action distinct from a rejected attempt", () => {
-    const html = renderToStaticMarkup(<AuditGrid data={{ records: [{ ...event, action: "Reject", rejection: { operation: "sp_CompleteRepair", reason: "INSUFFICIENT_STOCK" } }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
+    const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [{ ...event, action: "Reject", rejection: { operation: "sp_CompleteRepair", reason: "INSUFFICIENT_STOCK" } }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
     expect(html).toContain("Reject"); expect(html).not.toContain("Complete repair"); expect(html).not.toContain("Insufficient parts inventory");
   });
   it("preserves exact BIGINT strings, NULLs, version linkage, and deletion attribution", () => {
-    const html = renderToStaticMarkup(<HistoryGrid data={{ records: [version], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams("entityType=Repair&recordId=11")} />);
+    const html = renderToStaticMarkup(<HistoryGrid screen={fixtureGuiCatalog().screen("history")} data={{ records: [version], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams("entityType=Repair&recordId=11")} />);
     for (const text of ["9007199254740993", "9007199254740994", "Previous version 1", "NULL (cleared or unknown)", "Delete", "User #1", "2026-12-03 13:00:00"]) expect(html).toContain(text);
   });
   it("does not invent snapshot actors, prior versions, or validity", () => {
-    const html = renderToStaticMarkup(<HistoryGrid data={{ records: [{ ...version, origin: "Snapshot", actor: null, previousVersion: null, previousValue: null, validFrom: null, validTo: null, closure: null }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams("entityType=Repair")} />);
+    const html = renderToStaticMarkup(<HistoryGrid screen={fixtureGuiCatalog().screen("history")} data={{ records: [{ ...version, origin: "Snapshot", actor: null, previousVersion: null, previousValue: null, validFrom: null, validTo: null, closure: null }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams("entityType=Repair")} />);
     expect(html).toContain("Initial observed snapshot"); expect(html).toContain("Not recorded"); expect(html).toContain("Unknown / not attributed");
   });
   it("resets the page but preserves search and sorting when page size changes", async () => {
-    await act(async () => root.render(<AuditGrid data={{ records: [event], total: 100, page: 3, pageSize: 25 }} params={new URLSearchParams("actorUserId=2&from=2026-12-01&sort=action&direction=desc&page=3")} />));
+    await act(async () => root.render(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [event], total: 100, page: 3, pageSize: 25 }} params={new URLSearchParams("actorUserId=2&from=2026-12-01&sort=action&direction=desc&page=3")} />));
     const select = container.querySelector("select")!;
     await act(async () => { select.value = "50"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     const url = new URL(navigation.push.mock.calls[0][0], "https://app.example.invalid");
@@ -68,7 +69,7 @@ describe("audit and version grids", () => {
     for (const [key, value] of Object.entries({ entityType: "Repair", actorUserId: "2", action: "Update", from: "2026-12-01", sort: "timestamp", page: "1", pageSize: "50" })) expect(url.searchParams.get(key)).toBe(value);
   });
   it("shows empty results with a filtered first-page link", () => {
-    const html = renderToStaticMarkup(<AuditGrid data={{ records: [], total: 3, page: 99, pageSize: 25 }} params={new URLSearchParams("actorUserId=2")} />);
+    const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [], total: 3, page: 99, pageSize: 25 }} params={new URLSearchParams("actorUserId=2")} />);
     expect(html).toContain("No records on this page"); expect(html).toContain("actorUserId=2&amp;page=1");
   });
 });
@@ -81,7 +82,7 @@ describe("protected audit workspace states", () => {
   });
   it("clears the grid on session expiry and does not reload audit data anonymously", async () => {
     let signedIn = true;
-    const fetch = vi.fn(async path => path === "/api/auth/session" ? Response.json({ authenticated: signedIn, expiresAt: Math.floor(Date.now()/1000)+300 }) : String(path).startsWith("/api/metadata/filters") ? Response.json(fixtureFilterMetadata("audit")) : Response.json({ records: [event], total: 1, page: 1, pageSize: 25 })); vi.stubGlobal("fetch", fetch);
+    const fetch = vi.fn(async path => path === "/api/auth/session" ? Response.json({ authenticated: signedIn, expiresAt: Math.floor(Date.now()/1000)+300 }) : String(path).startsWith("/api/metadata/filters") ? Response.json(fixtureFilterMetadata("audit")) : String(path).startsWith("/api/metadata/screens") ? Response.json(fixtureGuiCatalog().screen("audit")) : Response.json({ records: [event], total: 1, page: Number(new URL(String(path),"https://app.invalid").searchParams.get("page")), pageSize: Number(new URL(String(path),"https://app.invalid").searchParams.get("pageSize")) })); vi.stubGlobal("fetch", fetch);
     await act(async () => root.render(<AccessProvider><AuditWorkspace view="audit" /></AccessProvider>)); await settle(); await settle();
     expect(container.textContent).toContain("User #2"); const calls = fetch.mock.calls.filter(([path]) => path !== "/api/auth/session").length;
     signedIn = false; await act(async () => window.dispatchEvent(new Event("focus"))); await settle();

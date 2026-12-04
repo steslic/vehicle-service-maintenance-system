@@ -17,6 +17,7 @@ import type { RecordOptionPage } from "../src/lib/record-options";
 import { dashboardLinks } from "../src/lib/operational-contract";
 import { GET as metadata } from "../src/app/api/metadata/route";
 import { GET as filterMetadata } from "../src/app/api/metadata/filters/route";
+import { GET as screenMetadata } from "../src/app/api/metadata/screens/route";
 import { GET as history } from "../src/app/api/history/route";
 import { GET as audit } from "../src/app/api/audit/route";
 import { GET as temporalTrail } from "../src/app/api/audit-trail/route";
@@ -563,6 +564,77 @@ describe("Day 6 grids and audit search against real MySQL", () => {
   });
 });
 
+describe("live database-authored GUI screens and validation", () => {
+  it.each(["appointments","repairs","parts","invoices","audit","history","audit-trail"])("loads the %s screen from the validated IndicatorValue catalog",async resource=>{
+    const response=await screenMetadata(await apiRequest(`metadata/screens?resource=${resource}`,"manager"));
+    expect(response.status).toBe(200);const body=await response.json();expect(body.resource).toBe(resource);expect(body.gridFields.length).toBeGreaterThan(0);
+    expect(JSON.stringify(body)).not.toMatch(/ProcedureName|SessionAccount|MYSQL_PASSWORD|SELECT /);
+  });
+  it("reorders fields and changes labels and category descriptions without a code change",async()=>{
+    const [fields]=await administrator.execute<RowDataPacket[]>("SELECT Description,DisplayOrder FROM IndicatorValue WHERE IndicatorName='gui_detail_invoices' AND ValueCode='totalAmount'");
+    const [states]=await administrator.execute<RowDataPacket[]>("SELECT Description FROM IndicatorValue WHERE IndicatorName='invoice_status' AND ValueCode='Finalized'");
+    try{
+      await administrator.execute("UPDATE IndicatorValue SET Description=JSON_SET(Description,'$.label','Catalog amount'),DisplayOrder=0 WHERE IndicatorName='gui_detail_invoices' AND ValueCode='totalAmount'");
+      await administrator.execute("UPDATE IndicatorValue SET Description='Catalog posted state' WHERE IndicatorName='invoice_status' AND ValueCode='Finalized'");
+      const screen=await(await screenMetadata(await apiRequest("metadata/screens?resource=invoices","manager"))).json();
+      expect(screen.gridFields[0]).toMatchObject({key:"totalAmount",label:"Catalog amount",kind:"money"});
+      const filters=await(await filterMetadata(await apiRequest("metadata/filters?view=invoices","manager"))).json();
+      expect(filters.fields.find((field:{key:string})=>field.key==="status").options).toContainEqual({value:"Finalized",label:"Catalog posted state"});
+      const id=await scalar("SELECT MIN(InvoiceID) FROM Invoice");
+      const detail=await(await recordDetail(await apiRequest(`records/invoices/${id}`,"manager"),{params:Promise.resolve({resource:"invoices",recordId:String(id)})})).json();
+      expect(detail.fields[0]).toMatchObject({key:"totalAmount",label:"Catalog amount"});
+    }finally{
+      await administrator.execute("UPDATE IndicatorValue SET Description=?,DisplayOrder=? WHERE IndicatorName='gui_detail_invoices' AND ValueCode='totalAmount'",[fields[0].Description,fields[0].DisplayOrder]);
+      await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName='invoice_status' AND ValueCode='Finalized'",[states[0].Description]);
+    }
+  });
+  it("revalidates metadata constraints on submission and rejects forms loaded before a metadata change",async()=>{
+    const before=await(await appointmentCreate(await apiRequest("appointments/create"))).json();
+    const [rows]=await administrator.execute<RowDataPacket[]>("SELECT Description,DisplayOrder FROM IndicatorValue WHERE IndicatorName='gui_form_appointment_create' AND ValueCode='estimatedDuration'");
+    try{
+      await administrator.execute("UPDATE IndicatorValue SET Description=JSON_SET(Description,'$.max',30,'$.label','Catalog minutes'),DisplayOrder=0 WHERE IndicatorName='gui_form_appointment_create' AND ValueCode='estimatedDuration'");
+      const after=await(await appointmentCreate(await apiRequest("appointments/create"))).json();
+      expect(after.action.fields[0]).toMatchObject({key:"estimatedDuration",label:"Catalog minutes",max:30});expect(after.action.id).not.toBe(before.action.id);
+      const time=await scalar("SELECT DATE_FORMAT(TIMESTAMP(UTC_DATE()+INTERVAL 2500 DAY,'09:00:00'),'%Y-%m-%dT%H:%i')");
+      const parameters={customerId:1,vehicleId:5,technicianId:1,appointmentDateTime:time,serviceRequestDescription:"Metadata validation fixture",estimatedDuration:31};
+      const submit=async(id:string)=>workflow(await apiRequest("workflow/actions","advisor",{intent:"create",resource:"appointments",actionId:id,parameters}));
+      const count=Number(await scalar("SELECT COUNT(*) FROM ServiceAppointment"));
+      expect((await submit(before.action.id)).status).toBe(403);expect((await submit(after.action.id)).status).toBe(400);
+      expect(Number(await scalar("SELECT COUNT(*) FROM ServiceAppointment"))).toBe(count);
+      parameters.estimatedDuration=30;expect((await submit(after.action.id)).status).toBe(200);
+    }finally{await administrator.execute("UPDATE IndicatorValue SET Description=?,DisplayOrder=? WHERE IndicatorName='gui_form_appointment_create' AND ValueCode='estimatedDuration'",[rows[0].Description,rows[0].DisplayOrder]);}
+  });
+  it("cannot expand read projections or role access through GUI metadata",async()=>{
+    await administrator.execute("INSERT INTO IndicatorValue(IndicatorName,ValueCode,Description,DisplayOrder) VALUES ('gui_detail_appointments','CustomerPhone','{\"label\":\"Private contact\",\"kind\":\"text\"}',99)");
+    try{
+      const response=await screenMetadata(await apiRequest("metadata/screens?resource=appointments"));expect(response.status).toBe(503);expect(JSON.stringify(await response.json())).not.toContain("CustomerPhone");
+    }finally{await administrator.execute("DELETE FROM IndicatorValue WHERE IndicatorName='gui_detail_appointments' AND ValueCode='CustomerPhone'");}
+    for(const resource of ["repairs","invoices","audit","history","audit-trail"]){
+      const response=await screenMetadata(await apiRequest(`metadata/screens?resource=${resource}`,"technician",undefined,{role:"Manager",userId:1}));expect(response.status).toBe(403);
+    }
+    expect((await screenMetadata(await apiRequest("metadata/screens?resource=appointments","technician"))).status).toBe(200);
+  });
+  it("fails closed when GUI catalog read columns are missing",async()=>{
+    const schema=`\`${process.env.MYSQL_DATABASE}\``;await administrator.query(`REVOKE SELECT (Description) ON ${schema}.IndicatorValue FROM 'shop_service_calls'@'%'`);await closeDatabasePool();
+    try{
+      const response=await screenMetadata(await apiRequest("metadata/screens?resource=parts"));expect(response.status).toBe(503);expect((await response.json()).error.code).toBe("GUI_METADATA_UNAVAILABLE");
+      const filters=await filterMetadata(await apiRequest("metadata/filters?view=parts"));expect(filters.status).toBe(503);expect((await filters.json()).error.code).toBe("GUI_METADATA_UNAVAILABLE");
+      const denied=await screenMetadata(await apiRequest("metadata/screens?resource=audit","advisor"));expect(denied.status).toBe(403);expect((await denied.json()).error.code).toBe("FORBIDDEN");
+      expect((await dashboard(await apiRequest("dashboard","manager"))).status).toBe(200);
+    }
+    finally{await administrator.query(`GRANT SELECT (Description) ON ${schema}.IndicatorValue TO 'shop_service_calls'@'%'`);await closeDatabasePool();}
+  });
+  it("requires installed screen definitions even with catalog read grants, without coded fallbacks",async()=>{
+    const [rows]=await administrator.execute<RowDataPacket[]>("SELECT Description,DisplayOrder FROM IndicatorValue WHERE IndicatorName='gui_screen' AND ValueCode='parts'");
+    await administrator.execute("DELETE FROM IndicatorValue WHERE IndicatorName='gui_screen' AND ValueCode='parts'");
+    try{
+      const response=await screenMetadata(await apiRequest("metadata/screens?resource=parts"));expect(response.status).toBe(503);expect((await response.json()).error.code).toBe("GUI_METADATA_UNAVAILABLE");
+      expect((await parts(await apiRequest("parts"))).status).toBe(200);
+    }finally{await administrator.execute("INSERT INTO IndicatorValue(IndicatorName,ValueCode,Description,DisplayOrder) VALUES('gui_screen','parts',?,?)",[rows[0].Description,rows[0].DisplayOrder]);}
+    expect((await screenMetadata(await apiRequest("metadata/screens?resource=parts"))).status).toBe(200);
+  });
+});
+
 describe("authorized appointment record dropdowns", () => {
   it.each(["advisor", "manager"])("returns minimal real customer labels and deterministic pagination for %s", async subject => {
     const first = await appointmentOptions(await apiRequest("appointments/options?resource=customers&pageSize=2", subject));
@@ -707,11 +779,11 @@ describe("filter metadata using real policy and reference values", () => {
     if (view === "appointments" || view === "repairs" || view === "invoices") {
       const tables = { appointments: "ServiceAppointment", repairs: "Repair", invoices: "Invoice" };
       const domain = String(await scalar(`SELECT StatusIndicator FROM ${tables[view]} LIMIT 1`));
-      const [reference] = await administrator.execute<RowDataPacket[]>("SELECT ValueCode FROM IndicatorValue WHERE IndicatorName=? ORDER BY ValueCode", [domain]);
+      const [reference] = await administrator.execute<RowDataPacket[]>("SELECT ValueCode FROM IndicatorValue WHERE IndicatorName=? ORDER BY DisplayOrder, ValueCode", [domain]);
       expect(body.fields.find((field: { key: string }) => field.key === "status").options.map((option: { value: string }) => option.value)).toEqual(reference.map(row => row.ValueCode));
     }
     if (view === "audit") {
-      const [reference] = await administrator.query<RowDataPacket[]>("SELECT ValueCode FROM IndicatorValue WHERE IndicatorName='audit_action' ORDER BY ValueCode");
+      const [reference] = await administrator.query<RowDataPacket[]>("SELECT ValueCode FROM IndicatorValue WHERE IndicatorName='audit_action' ORDER BY DisplayOrder, ValueCode");
       expect(body.fields.find((field: { key: string }) => field.key === "action").options.map((option: { value: string }) => option.value)).toEqual(reference.map(row => row.ValueCode));
       const id = body.fields.find((field: { key: string }) => field.key === "auditId"); expect(id).toMatchObject({ kind: "integer", min: 1, max: 2147483647 });
     }
@@ -725,13 +797,14 @@ describe("filter metadata using real policy and reference values", () => {
     for (const subject of ["advisor", "technician"]) for (const view of ["audit", "history", "audit-trail"]) expect((await filterMetadata(await apiRequest(`metadata/filters?view=${view}`, subject))).status).toBe(403);
     expect((await filterMetadata(new Request("https://app.example.invalid/api/metadata/filters?view=audit"))).status).toBe(401);
   });
-  it("honors native catalog SELECT denial without preventing history key metadata", async () => {
+  it("fails closed on missing catalog SELECT for every generated filter while preserving existing history readers", async () => {
     const schema = `\`${process.env.MYSQL_DATABASE}\``;
     await administrator.query(`REVOKE SELECT (IndicatorName,ValueCode) ON ${schema}.IndicatorValue FROM 'shop_service_calls'@'%'`);
     await closeDatabasePool();
     try {
-      expect((await filterMetadata(await apiRequest("metadata/filters?view=appointments", "manager"))).status).toBe(403);
-      expect((await filterMetadata(await apiRequest("metadata/filters?view=history", "manager"))).status).toBe(200);
+      expect((await filterMetadata(await apiRequest("metadata/filters?view=appointments", "manager"))).status).toBe(503);
+      expect((await filterMetadata(await apiRequest("metadata/filters?view=history", "manager"))).status).toBe(503);
+      expect((await history(await apiRequest("history?entityType=Repair", "manager"))).status).toBe(200);
     } finally {
       await administrator.query(`GRANT SELECT (IndicatorName,ValueCode) ON ${schema}.IndicatorValue TO 'shop_service_calls'@'%'`);
       await closeDatabasePool();

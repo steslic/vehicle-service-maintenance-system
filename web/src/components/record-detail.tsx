@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { displayRecordField } from "@/lib/display-field";
 import { useEffect, useState } from "react";
-import { formatAmount, submitRecordAction } from "@/lib/client-api";
+import { submitRecordAction } from "@/lib/client-api";
 import { type DetailField, type RecordAction, type RecordDetail, type RecordResource } from "@/lib/record-contract";
 import { useAccessSession } from "./access-provider";
 import { OperationsNav } from "./operations-nav";
@@ -10,17 +11,10 @@ import { ReadState, useProtectedRead } from "./read-state";
 import { MetadataForm } from "./metadata-form";
 import { historyHref } from "@/lib/audit-contract";
 
-function display(field: DetailField, value: string | number | null | undefined) {
-  if (value === null || value === undefined) return "Not recorded";
-  if (field.kind === "money") return formatAmount(String(value));
-  if (field.kind === "boolean") return value === 1 ? "Yes" : "No";
-  if (field.kind === "status") return field.options?.find(option => option.value === value)?.label ?? String(value);
-  return String(value);
-}
 export function RecordFields({ detail }: { detail: RecordDetail }) {
   return <section className="panel" aria-label="Record details"><dl className="grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-3">
     {detail.fields.map(field => <div key={field.key}><dt className="text-sm font-semibold text-slate-500">{field.label}</dt>
-      <dd className="mt-1 break-words font-medium text-slate-900">{display(field, detail.record[field.key])}</dd></div>)}
+      <dd className="mt-1 break-words font-medium text-slate-900">{displayRecordField(field, detail.record[field.key])}</dd></div>)}
   </dl></section>;
 }
 

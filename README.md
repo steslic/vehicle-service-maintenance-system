@@ -198,7 +198,10 @@ Operational list identifiers open reusable record details and metadata-driven
 workflow forms. Status actions use live transition/indicator metadata and the
 existing authenticated workflow API. See [detail views, supported actions, and
 required service provisioning](web/README.md#metadata-driven-record-details-and-forms).
-Shared grids support server-side sorting, filters and adjustable page sizes.
+Screen fields and validations are authored in the existing INDICATOR/VALUE catalog;
+[the GUI metadata contract](docs/gui-metadata.md) documents the data-only setup and
+security boundaries. Shared grids use measured viewport batches and virtual rows,
+bounded record caches, server-side sorting/filters and filtered page navigation.
 The [audit and history screens](web/README.md#day-6-grids-and-audit-trail) show
 manager-authorized operational events and record versions, with who/what/when
 search, reviewed before/after values and links to existing entity details.
@@ -280,7 +283,8 @@ read-only performance examples are also exercised. The
 cases, and six real-login permission cases with discoverable current test targets.
 
 The same workflow also validates `web/` with Node.js 24: lockfile installation,
-unit/component tests, isolated API/OIDC integration tests, production build, and
+unit/component tests, isolated API/OIDC integration tests, production build,
+Chromium metadata/scrolling regressions, and
 TypeScript checks including generated routes. The integration fixture starts its
 own disposable MySQL, pinned Redis 7.4.7, and HTTPS issuer; CI uses no Auth0, Redis,
 or development-database credentials. Runs trigger on pushes to `main` and

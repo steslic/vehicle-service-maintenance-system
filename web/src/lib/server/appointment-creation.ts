@@ -2,26 +2,19 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { AppointmentCreation } from "../appointment-creation";
-import { validateActionValues, type InputField, type RecordAction } from "../record-contract";
+import { validateActionValues, type RecordAction } from "../record-contract";
 import { ApiError } from "./api-errors";
 import { authorizedReadSnapshot } from "./read-authorization";
+import { readGuiCatalog, guiText, type GuiCatalog } from "./gui-metadata";
 import { nativeExecutableProcedures } from "./metadata";
 import { appointmentCreationCommand, type WorkflowActor } from "./workflow-contract";
 import { executeWorkflowAction } from "./workflow-write";
 
 const procedure = "sp_CreateServiceAppointment";
-const fields: InputField[] = [
-  { key: "customerId", label: "Customer", kind: "record", reference: "customers", required: true },
-  { key: "vehicleId", label: "Vehicle", kind: "record", reference: "vehicles", dependsOn: "customerId", required: true },
-  { key: "technicianId", label: "Assigned technician", kind: "record", reference: "technicians", required: true },
-  { key: "appointmentDateTime", label: "Appointment date and time (UTC)", kind: "datetime", required: true, future: true },
-  { key: "serviceRequestDescription", label: "Service request", kind: "text", required: true, maxLength: 500 },
-  { key: "estimatedDuration", label: "Estimated duration (minutes)", kind: "integer", required: true, min: 1, max: 1440 },
-];
 
 /** Must run inside the caller's authorized snapshot. Lookup reads and creation
  * discovery share live native EXECUTE, person/role entitlement and delegation. */
-export async function appointmentCreationAction(connection: PoolConnection, userId: number): Promise<RecordAction | null> {
+export async function appointmentCreationAction(connection: PoolConnection, userId: number, providedCatalog?: GuiCatalog): Promise<RecordAction | null> {
   const executable = await nativeExecutableProcedures(connection);
   if (!executable.has(procedure.toLowerCase())) return null;
   const [rows] = await connection.execute<(RowDataPacket & { status: string })[]>({
@@ -34,9 +27,12 @@ export async function appointmentCreationAction(connection: PoolConnection, user
   }, [procedure, userId]);
   // The existing procedure creates Scheduled, not a browser-selected state.
   if (rows.length !== 1 || rows[0].status !== "Scheduled") return null;
+  const catalog = providedCatalog ?? await readGuiCatalog(connection);
+  const presentation = catalog.action(procedure, ["customerId", "vehicleId", "technicianId", "appointmentDateTime", "serviceRequestDescription", "estimatedDuration"]);
+  const fields = presentation.fields;
   return {
     id: createHash("sha256").update(JSON.stringify(["create", procedure, rows[0].status, fields])).digest("hex"),
-    label: "Create appointment", target: rows[0].status, targetLabel: rows[0].status,
+    label: presentation.label, target: rows[0].status, targetLabel: rows[0].status,
     confirmation: true, fields: fields.map(field => ({ ...field })),
   };
 }
@@ -47,8 +43,10 @@ export async function getAppointmentCreation(actor: WorkflowActor): Promise<Appo
   try {
     return await authorizedReadSnapshot("appointments", { ...actor, resource: "appointments" }, async (connection, scope) => {
       if (scope.scope !== "shop") throw new ApiError(403, "FORBIDDEN", "Access denied.");
-      const action = await appointmentCreationAction(connection, scope.userId);
-      return { resource: "appointments", title: "New appointment", availability: action ? "ready" : "unavailable", action };
+      const catalog = await readGuiCatalog(connection);
+      const action = await appointmentCreationAction(connection, scope.userId, catalog);
+      const screen = action ? catalog.get("gui_create", "appointments") : null;
+      return { resource: "appointments", title: screen ? guiText(screen.title) : "New appointment", ...(screen ? { help: guiText(screen.help) } : {}), availability: action ? "ready" : "unavailable", action };
     });
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";

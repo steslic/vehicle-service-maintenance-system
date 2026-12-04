@@ -61,7 +61,7 @@ export function FilterForm({ metadata, params }: { metadata: FilterMetadata; par
         {actorModes[field.key] === "id" && <label className="text-sm font-semibold">User ID<input className="field mt-1 block w-40" type="number" inputMode="numeric" name={field.key} min={field.min} max={field.max} step={1} required value={value} onChange={event => change(field.key, event.target.value)} /></label>}
       </div>;
       return <label className="text-sm font-semibold" key={field.key}>{field.label}<input className="field mt-1 block" name={field.key} value={value} onChange={event => change(field.key, event.target.value)}
-        {...(field.kind === "integer" ? { type: "number", inputMode: "numeric" as const, min: field.min, max: field.max, step: 1 } : { type: "date", min: "1000-01-01", max: "9999-12-30" })} /></label>;
+        {...(field.kind === "integer" ? { type: "number", inputMode: "numeric" as const, min: field.min, max: field.max, step: 1 } : { type: "date", min: field.min, max: field.max })} /></label>;
     })}
     <button className="button-primary" type="submit">{metadata.submitLabel}</button><Link className="button-secondary" href={`/${metadata.view}`}>Clear filters</Link>
     {(recordError || error) && <p className="w-full text-sm text-red-800" role="alert">{recordError ?? error}</p>}

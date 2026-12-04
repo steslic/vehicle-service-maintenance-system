@@ -21,6 +21,9 @@
     ]
   },
   "profiles": {
+    "gui": {
+      "IndicatorValue": ["IndicatorName", "ValueCode", "Description", "DisplayOrder"]
+    },
     "operations": {
       "ServiceAppointment": [
         "AppointmentID",

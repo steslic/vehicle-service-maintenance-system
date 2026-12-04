@@ -1,3 +1,4 @@
+import { fixtureGuiRows } from "./support/gui-fixtures";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,7 +25,7 @@ beforeEach(() => {
   for (const [key, value] of Object.entries({ MYSQL_HOST: "localhost", MYSQL_DATABASE: "vsm_private_fixture", MYSQL_USER: "shop_service", MYSQL_PASSWORD: "fixture-secret", MYSQL_SOCKET_PATH: "" })) vi.stubEnv(key, value);
   auth.mockResolvedValue({ userId: 7 }); nativeGrants.mockResolvedValue(new Set(["sp_createserviceappointment"]));
   snapshot.mockImplementation((_resource, _access, read) => read(catalog, { userId: 7, scope: "shop", technicianId: null }));
-  catalog.execute.mockResolvedValue([[{ status: "Scheduled" }], []]);
+  catalog.execute.mockImplementation(command => Promise.resolve([command.sql.includes("FROM IndicatorValue") ? fixtureGuiRows() : [{status:"Scheduled"}], []]));
   db.createConnection.mockResolvedValue(db); db.query.mockResolvedValue([[], []]); db.execute.mockResolvedValue([[[{ AppointmentID: 41 }], {}], []]);
 });
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -46,11 +47,16 @@ describe("appointment creation adapter and capability checks", () => {
   });
   it.each(["native", "delegation", "initial", "columns"])("fails closed when %s access/state is unavailable", async missing => {
     if (missing === "native") nativeGrants.mockResolvedValue(new Set());
-    if (missing === "delegation") catalog.execute.mockResolvedValue([[], []]);
-    if (missing === "initial") catalog.execute.mockResolvedValue([[{ status: "Other state" }], []]);
-    if (missing === "columns") catalog.execute.mockRejectedValue({ code: "ER_COLUMNACCESS_DENIED_ERROR" });
+    if (missing === "delegation") catalog.execute.mockImplementation(command => Promise.resolve([command.sql.includes("FROM IndicatorValue") ? fixtureGuiRows() : [], []]));
+    if (missing === "initial") catalog.execute.mockImplementation(command => Promise.resolve([command.sql.includes("FROM IndicatorValue") ? fixtureGuiRows() : [{status:"Other state"}], []]));
+    if (missing === "columns") catalog.execute.mockImplementation(command => command.sql.includes("FROM IndicatorValue") ? Promise.resolve([fixtureGuiRows(), []]) : Promise.reject({code:"ER_COLUMNACCESS_DENIED_ERROR"}));
     const metadata = await (await GET(new Request("https://app.invalid/api/appointments/create"))).json(); expect(metadata).toMatchObject({ availability: "unavailable", action: null });
     expect((await POST(request({ intent: "create", resource: "appointments", actionId: "a".repeat(64), parameters }))).status).toBe(403); expect(db.createConnection).not.toHaveBeenCalled();
+  });
+  it("reports missing shared catalog access as setup failure and never executes a write",async()=>{
+    catalog.execute.mockRejectedValue({code:"ER_COLUMNACCESS_DENIED_ERROR",sqlMessage:"private-driver"});
+    const response=await GET(new Request("https://app.invalid/api/appointments/create"));expect(response.status).toBe(503);expect((await response.json()).error.code).toBe("GUI_METADATA_UNAVAILABLE");
+    expect((await POST(request({intent:"create",resource:"appointments",actionId:"a".repeat(64),parameters}))).status).toBe(503);expect(db.createConnection).not.toHaveBeenCalled();
   });
   it("rejects assigned-only readers even with an accidental native permission", async () => {
     snapshot.mockImplementation((_resource, _access, read) => read(catalog, { userId: 7, scope: "assigned", technicianId: 1 }));

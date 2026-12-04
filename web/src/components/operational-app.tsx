@@ -1,14 +1,14 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import type { ScreenMetadata } from "@/lib/screen-contract";
 import { useState } from "react";
-import type { Dashboard, Page, View } from "@/lib/operational-contract";
+import type { Dashboard, View } from "@/lib/operational-contract";
 import { useAccessSession } from "./access-provider";
 import { DashboardSummary } from "./dashboard-summary";
 import {
   ListFilters,
   OperationalList,
-  type OperationalRecord,
 } from "./operational-list";
 import { ReadState, useProtectedRead } from "./read-state";
 
@@ -19,14 +19,9 @@ export function OperationalApp({ view }: { view: View }) {
   const session = useAccessSession();
   const params = useSearchParams();
   const [revision, refresh] = useState(0);
-  const path = `/api/${view}${view === "dashboard" ? "" : `?${params}`}`;
-  const result = useProtectedRead<Dashboard | Page<OperationalRecord>>(
-    path,
-    session.authenticated,
-    session.generation,
-    revision,
-    session.expire,
-  );
+  const dashboard = useProtectedRead<Dashboard>("/api/dashboard", session.authenticated && view === "dashboard", session.generation, revision, session.expire);
+  const screen = useProtectedRead<ScreenMetadata>(`/api/metadata/screens?resource=${view}`, session.authenticated && view !== "dashboard", session.generation, revision, session.expire);
+  const result = view === "dashboard" ? dashboard : screen;
   return (
     <>
       <OperationsNav view={view} />
@@ -37,12 +32,12 @@ export function OperationalApp({ view }: { view: View }) {
               Service operations
             </p>
             <h1 className="mt-2 text-3xl font-bold tracking-tight">
-              {titles[view]}
+              {view === "dashboard" ? titles.dashboard : screen?.data?.listTitle ?? "Operations"}
             </h1>
             <p className="mt-2 text-slate-600">
               {view === "dashboard"
                 ? "Daily activity, repair workload, and inventory at a glance."
-                : "Browse current records and narrow your view with filters."}
+                : screen?.data?.help ?? "Loading screen metadata…"}
             </p>
           </div>
           {session.authenticated && (
@@ -65,11 +60,11 @@ export function OperationalApp({ view }: { view: View }) {
             retry={() => refresh((value) => value + 1)}
           />
         ) : view === "dashboard" ? (
-          <DashboardSummary data={result.data as Dashboard} />
+          <DashboardSummary data={dashboard!.data!} />
         ) : (
           <OperationalList
             view={view}
-            data={result.data as Page<OperationalRecord>}
+            key={`${session.generation}:${revision}:${params}`} screen={screen!.data!} onExpire={session.expire}
           />
         )}
       </main>

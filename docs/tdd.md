@@ -843,7 +843,7 @@ sql/07_tests.sql reads the freshly installed business/policy state, records 52 P
 
 | Assertion group | Count | Required result |
 | --- | --- | --- |
-| Seeded business/reference/security row counts | 18 | AuditLog 120; Customer 5; DatabasePrincipal 4; EstimateLineItem 9; IndicatorValue 98; Invoice 4; InvoiceLineItem 9; Part 6; PartsUsage 9; PrincipalDelegation 0; Repair 10; RepairEstimate 4; RoleProcedurePermission 56; ServiceAppointment 16; Technician 3; UserAccount 4; UserRolePolicy 3; Vehicle 6 |
+| Seeded business/reference/security row counts | 18 | AuditLog 120; Customer 5; DatabasePrincipal 4; EstimateLineItem 9; IndicatorValue 219 (99 reference + 120 GUI catalog); Invoice 4; InvoiceLineItem 9; Part 6; PartsUsage 9; PrincipalDelegation 0; Repair 10; RepairEstimate 4; RoleProcedurePermission 57; ServiceAppointment 16; Technician 3; UserAccount 4; UserRolePolicy 3; Vehicle 6 |
 | Initial event/context cleanliness | 3 | TemporalEvent, OperationContext, TemporalWriteContext empty |
 | Stable error / native retry / unknown-outcome decisions | 3 | 51001 maps to VSM_INVALID_APPOINTMENT; 1213/40001 classifies retryable; unknown outcome requests reconcile_outcome |
 | Initial mirrored snapshots | 17 | Each durable source has HistoryVersion 1 Snapshot rows; unknown past validity/person/session/start event remain NULL; snapshot count equals source count |

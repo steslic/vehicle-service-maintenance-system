@@ -75,6 +75,13 @@ export function MetadataForm<Result extends { warnings: boolean }>({ action, onE
           field={field} value={values[field.key]} parentValue={field.dependsOn ? values[field.dependsOn] : undefined}
           parentLabel={action.fields.find(parent => parent.key === field.dependsOn)?.label}
           error={errors[field.key]} onChange={value => change(field.key, value)} onExpire={onExpire} />;
+        if (field.kind === "choice") return <div key={field.key}>
+          <label htmlFor={id} className="block text-sm font-semibold">{field.label}{field.required ? " (required)" : " (optional)"}</label>
+          <select id={id} name={field.key} className="field mt-2 block w-full" value={String(values[field.key] ?? "")} required={field.required}
+            aria-invalid={Boolean(errors[field.key])} onChange={event => change(field.key, event.target.value)}>
+            <option value="">Select {field.label.toLowerCase()}</option>{field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>{errors[field.key] && <p role="alert" className="mt-1 text-sm text-red-800">{errors[field.key]}</p>}
+        </div>;
         if (field.kind === "text") return <div key={field.key}>
           <label htmlFor={id} className="block text-sm font-semibold">{field.label}{field.required ? " (required)" : " (optional)"}</label>
           <textarea id={id} name={field.key} className="field mt-2 block w-full" rows={3} maxLength={field.maxLength} required={field.required}
@@ -85,26 +92,26 @@ export function MetadataForm<Result extends { warnings: boolean }>({ action, onE
         if (field.kind === "integer" || field.kind === "datetime") return <div key={field.key}>
           <label htmlFor={id} className="block text-sm font-semibold">{field.label}{field.required ? " (required)" : " (optional)"}</label>
           <input id={id} name={field.key} className="field mt-2 block w-full" required={field.required}
-            {...(field.kind === "integer" ? { type: "number", inputMode: "numeric" as const, step: 1, min: field.min ?? 1, max: field.max ?? 2147483647 }
+            {...(field.kind === "integer" ? { type: "number", inputMode: "numeric" as const, step: 1, min: field.min, max: field.max }
               : { type: "datetime-local", step: 60 })}
             aria-invalid={Boolean(errors[field.key])} aria-describedby={errors[field.key] ? `${id}-error` : undefined}
             value={String(values[field.key] ?? "")} onChange={event => change(field.key, event.target.value)} />
           {errors[field.key] && <p id={`${id}-error`} role="alert" className="mt-1 text-sm text-red-800">{errors[field.key]}</p>}
         </div>;
-        const parts = (values[field.key] ?? []) as { partId: string | number; qty: string | number }[];
+        const parts = (values[field.key] ?? []) as Record<string, string | number>[];
         const update = (index: number, key: string, value: string) => change(field.key, parts.map((part, row) => row === index ? { ...part, [key]: value } : part));
         return <fieldset key={field.key} className="rounded-lg border border-slate-200 p-4"><legend className="px-1 text-sm font-semibold">{field.label}</legend>
-          <p className="mb-3 text-sm text-slate-600">Enter existing part IDs and quantities. Stock is checked when the repair is completed.</p>
+          <p className="mb-3 text-sm text-slate-600">Add the records required by this action. Availability is checked when the action runs.</p>
           {parts.map((part, index) => <div key={index} className="mb-3 flex flex-wrap items-end gap-3">
-            {(["partId", "qty"] as const).map(key => <label key={key} className="text-sm">{key === "partId" ? "Part ID" : "Quantity"} (row {index + 1})
-              <input className="field mt-1 block w-36" type="number" inputMode="numeric" min={1} max={2147483647} step={1} value={part[key]}
-                aria-invalid={Boolean(errors[`${field.key}.${index}.${key}`])} onChange={event => update(index, key, event.target.value)} />
-              {errors[`${field.key}.${index}.${key}`] && <span role="alert" className="block max-w-48 text-red-800">{errors[`${field.key}.${index}.${key}`]}</span>}
+            {field.items?.map(item => <label key={item.key} className="text-sm">{item.label} (row {index + 1})
+              <input className="field mt-1 block w-36" type="number" inputMode="numeric" min={item.min} max={item.max} step={1} value={part[item.key]}
+                aria-invalid={Boolean(errors[`${field.key}.${index}.${item.key}`])} onChange={event => update(index, item.key, event.target.value)} />
+              {errors[`${field.key}.${index}.${item.key}`] && <span role="alert" className="block max-w-48 text-red-800">{errors[`${field.key}.${index}.${item.key}`]}</span>}
             </label>)}
             <button className="button-secondary" type="button" onClick={() => change(field.key, parts.filter((_, row) => row !== index))}>Remove row {index + 1}</button>
           </div>)}
           {errors[field.key] && <p role="alert" className="mb-2 text-red-800">{errors[field.key]}</p>}
-          <button type="button" className="button-secondary" disabled={parts.length >= (field.maxItems ?? 100)} onClick={() => change(field.key, [...parts, { partId: "", qty: "" }])}>Add part</button>
+          <button type="button" className="button-secondary" disabled={!field.items || parts.length >= (field.maxItems ?? 0)} onClick={() => change(field.key, [...parts, Object.fromEntries(field.items!.map(item => [item.key, ""]))])}>Add row</button>
         </fieldset>;
       })}
     </fieldset>

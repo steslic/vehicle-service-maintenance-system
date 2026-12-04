@@ -1,0 +1,53 @@
+import {describe,expect,it} from "vitest";
+import {GuiCatalog,type IndicatorRow} from "../src/lib/server/gui-metadata";
+import {fixtureGuiRows,fixtureGuiCatalog} from "./support/gui-fixtures";
+import {validateActionValues} from "../src/lib/record-contract";
+import {presentActions} from "../src/lib/server/workflow-presentation";
+const parameters=["customerId","vehicleId","technicianId","appointmentDateTime","serviceRequestDescription","estimatedDuration"];
+function edit(domain:string,key:string,update:(value:Record<string,unknown>)=>Record<string,unknown>,order?:number) {
+  return fixtureGuiRows().map(row=>row.indicatorName===domain&&row.valueCode===key?{...row,description:JSON.stringify(update(JSON.parse(row.description))),displayOrder:order??row.displayOrder}:row);
+}
+describe("database-authored GUI catalog",()=>{
+  it("loads seeded layouts, all form constraints, collection items and live indicator choices",()=>{
+    const catalog=fixtureGuiCatalog();expect(catalog.rows).toHaveLength(219);
+    expect(catalog.rows.filter(row=>row.indicatorName.startsWith("gui_")).length).toBe(120);
+    expect(catalog.screen("appointments").fields.map(field=>field.key)).toEqual(["appointmentId","appointmentDateTime","vehicleId","technicianId","status","estimatedDuration"]);
+    expect(catalog.action("sp_CreateServiceAppointment",parameters).fields.find(field=>field.key==="vehicleId")).toMatchObject({kind:"record",reference:"vehicles",dependsOn:"customerId",required:true});
+    expect(catalog.action("sp_CompleteRepair",["parts"]).fields[0].items?.map(field=>field.key)).toEqual(["partId","qty"]);
+    expect(catalog.screen("appointments").fields.find(field=>field.key==="status")?.options?.[0]).toEqual({value:"Scheduled",label:"Scheduled"});
+  });
+  it("changes field order, labels and validation from data without editing renderer code",()=>{
+    const catalog=new GuiCatalog(edit("gui_form_appointment_create","estimatedDuration",data=>({...data,label:"Slot minutes",max:90}),0));
+    const form=catalog.action("sp_CreateServiceAppointment",parameters);
+    expect(form.fields[0]).toMatchObject({key:"estimatedDuration",label:"Slot minutes",max:90});
+    expect(validateActionValues([form.fields[0]],{estimatedDuration:91}).errors.estimatedDuration).toContain("90");
+    expect(validateActionValues([form.fields[0]],{estimatedDuration:90}).errors).toEqual({});
+  });
+  it("generates choice widgets and membership validation from an INDICATOR/VALUE domain",()=>{
+    const catalog=new GuiCatalog(edit("gui_form_appointment_create","serviceRequestDescription",()=>({label:"Service category",kind:"choice",required:true,indicator:"repair_type"})));
+    const field=catalog.action("sp_CreateServiceAppointment",parameters).fields.find(field=>field.key==="serviceRequestDescription")!;
+    expect(field.kind).toBe("choice");expect(field.options?.some(option=>option.value==="Oil Change")).toBe(true);
+    expect(validateActionValues([field],{serviceRequestDescription:"Oil Change"}).errors).toEqual({});
+    expect(validateActionValues([field],{serviceRequestDescription:"Unpublished category"}).errors.serviceRequestDescription).toBeTruthy();
+  });
+  it.each([
+    (rows:IndicatorRow[])=>rows.filter(row=>!(row.indicatorName==="gui_action"&&row.valueCode==="sp_CreateServiceAppointment")),
+    (rows:IndicatorRow[])=>rows.filter(row=>!(row.indicatorName==="gui_form_appointment_create"&&row.valueCode==="vehicleId")),
+    ()=>edit("gui_form_appointment_create","serviceRequestDescription",data=>({...data,kind:"html"})),
+    ()=>edit("gui_form_appointment_create","customerId",data=>({...data,dependsOn:"vehicleId"})),
+    ()=>edit("gui_form_appointment_create","estimatedDuration",data=>({...data,min:100,max:1})),
+    ()=>edit("gui_form_appointment_create","customerId",data=>({...data,sql:"SELECT * FROM Customer"})),
+  ])("fails closed on incomplete or invalid definitions %#",change=>{
+    expect(()=>new GuiCatalog(change(fixtureGuiRows())).action("sp_CreateServiceAppointment",parameters)).toThrow(/metadata is unavailable/);
+  });
+  it("cannot expand approved data projections or inject executable expressions",()=>{
+    const rows=fixtureGuiRows();rows.push({indicatorName:"gui_detail_appointments",valueCode:"MYSQL_PASSWORD",description:'{"label":"Secret","kind":"text"}',displayOrder:99});
+    expect(()=>new GuiCatalog(rows).screen("appointments")).toThrow();
+    expect(()=>new GuiCatalog(edit("gui_form_appointment_create","customerId",data=>({...data,validate:"process.env"}))).action("sp_CreateServiceAppointment",parameters)).toThrow();
+    const duplicate=fixtureGuiRows();duplicate.push({...duplicate[0]});expect(()=>new GuiCatalog(duplicate)).toThrow();
+  });
+  it("keeps procedure eligibility in native/role/workflow authorization",()=>{
+    const metadata={states:[{entityType:"Repair",status:"Open",indicatorName:"repair_status",description:"Open",displayOrder:1,isInitial:true,isTerminal:false,locksFinancialContent:false},{entityType:"Repair",status:"Completed",indicatorName:"repair_status",description:"Done",displayOrder:2,isInitial:false,isTerminal:true,locksFinancialContent:false}],transitions:[{entityType:"Repair",fromStatus:"Open",toStatus:"Completed",procedureName:"sp_ArbitrarySQL",description:"Untrusted",requiresReason:false}],indicatorValues:[]};
+    expect(presentActions("Repair","Open",metadata,new Set(["sp_arbitrarysql"]),fixtureGuiCatalog())).toEqual([]);
+  });
+});

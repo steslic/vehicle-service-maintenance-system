@@ -11,9 +11,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
 const metadata: AppointmentCreation = { resource: "appointments", title: "New appointment", availability: "ready", action: {
   id: "a".repeat(64), label: "Create appointment", target: "Scheduled", targetLabel: "Scheduled", confirmation: true,
   fields: [
-    { key: "customerId", label: "Customer", kind: "record", reference: "customers", required: true },
-    { key: "vehicleId", label: "Vehicle", kind: "record", reference: "vehicles", dependsOn: "customerId", required: true },
-    { key: "technicianId", label: "Assigned technician", kind: "record", reference: "technicians", required: true },
+    { key: "customerId", label: "Customer", kind: "record", reference: "customers", required: true, min:1,max:2147483647 },
+    { key: "vehicleId", label: "Vehicle", kind: "record", reference: "vehicles", dependsOn: "customerId", required: true, min:1,max:2147483647 },
+    { key: "technicianId", label: "Assigned technician", kind: "record", reference: "technicians", required: true, min:1,max:2147483647 },
     { key: "appointmentDateTime", label: "Appointment date and time (UTC)", kind: "datetime", required: true, future: true },
     { key: "serviceRequestDescription", label: "Service request", kind: "text", required: true, maxLength: 500 },
     { key: "estimatedDuration", label: "Estimated duration (minutes)", kind: "integer", required: true, min: 1, max: 1440 },

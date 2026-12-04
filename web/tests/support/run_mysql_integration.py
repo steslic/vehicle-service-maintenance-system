@@ -106,7 +106,7 @@ def main():
         provision = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/provision_service.py'),
             '--mysql', fixture.mysql, '--socket', fixture.socket, '--database', database,
             '--read-profile', 'operations', '--read-profile', 'metadata', '--read-profile', 'audit',
-            '--read-profile', 'history', '--read-profile', 'appointment-options', '--delegations', str(manifest), '--apply'],
+            '--read-profile', 'history', '--read-profile', 'appointment-options', '--read-profile', 'gui', '--delegations', str(manifest), '--apply'],
             env=dict(env, VSM_SERVICE_PASSWORD=service_password), text=True, capture_output=True, timeout=120)
         if provision.returncode:
             raise RuntimeError('Private service provisioning failed')

@@ -5,6 +5,7 @@ export class ReadError extends Error {
       : status === 400 ? "These filters or page settings are invalid. Clear the filters and try again."
       : status === 404 ? "This record was not found or is outside your assigned records."
       : code === "AUTHENTICATION_UNAVAILABLE" ? "Identity provider settings are unavailable. Ask the administrator to configure authentication."
+      : code === "GUI_METADATA_UNAVAILABLE" ? "Screen configuration is unavailable. Ask the administrator to finish GUI setup."
       : "The service is unavailable. Try again, or ask the administrator to check the connection and configuration.");
   }
 }

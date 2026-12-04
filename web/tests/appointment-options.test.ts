@@ -63,7 +63,7 @@ describe("booking record option API", () => {
     expect(() => scopeForRole("Technician", "appointment-options")).toThrow();
   });
   it("validates record selections as positive bounded IDs without accepting client labels", () => {
-    const fields = [{ key: "customerId", label: "Customer", kind: "record" as const, required: true, reference: "customers" as const }];
+    const fields = [{ key: "customerId", label: "Customer", kind: "record" as const, required: true, reference: "customers" as const, min:1,max:2147483647 }];
     expect(validateActionValues(fields, { customerId: "5" }).values).toEqual({ customerId: 5 });
     for (const value of ["", 0, 1.5, "Existing customer", { value: 5, label: "Client supplied" }]) expect(validateActionValues(fields, { customerId: value }).errors.customerId).toBeTruthy();
   });

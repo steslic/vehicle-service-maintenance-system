@@ -255,8 +255,8 @@ this check. Keep `web/.env.local` aligned with the schema actually validated.
 
 ### Optional profiles and workflow delegations
 
-Repeat `--read-profile` for `metadata`, `audit`, `history`, `appointment-create`, or
-`appointment-options` only when those APIs
+Repeat `--read-profile` for `metadata`, `audit`, `history`, `appointment-create`,
+`appointment-options`, or `gui` only when those APIs
 are required. Common authentication-profile columns are included automatically.
 [service-access-policy.json](../scripts/service-access-policy.json) lists every
 allowed SELECT column, the nine existing transition workflow procedures,
@@ -295,6 +295,13 @@ pairs to current authorized, delegated booking users. It excludes contacts and
 VIN and filters vehicles by owner and technicians by active status. Add the profile
 to the same reviewed plan while preserving existing profiles and delegation pairs;
 it adds no procedure EXECUTE or delegation by itself.
+
+The `gui` profile reads only `IndicatorName`, `ValueCode`, `Description` and
+`DisplayOrder` from IndicatorValue. The new namespaced screen/form/filter definitions
+must also be initialized from the marked GUI seed block. This is a data-only
+operation on an existing database, requiring separate approval; the provisioner
+does not insert UI metadata, reset data or grant catalog writes. Follow the
+[GUI installation and compatibility procedure](gui-metadata.md#existing-database-installation).
 
 ### Automation, safety, and recovery
 

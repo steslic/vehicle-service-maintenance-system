@@ -6,7 +6,7 @@ type BaseField = { key: string; label: string };
 export type FilterField =
   | (BaseField & { kind: "choice"; options: FilterOption[]; emptyLabel?: string; defaultValue?: string; dependsOn?: string })
   | (BaseField & { kind: "integer"; min: number; max: number })
-  | (BaseField & { kind: "date" })
+  | (BaseField & { kind: "date"; min?: string; max?: string; notAfter?: string })
   | (BaseField & { kind: "actor"; allowUnknown: boolean; min: number; max: number })
   | (BaseField & { kind: "record"; entityField: string; keys: Record<string, IntegerFilter[]> });
 export type FilterMetadata = { view: FilterView; fields: FilterField[]; help: string; submitLabel: string; pagination: "offset" | "cursor" };
@@ -69,13 +69,13 @@ export function filterDestination(metadata: FilterMetadata, current: URLSearchPa
       if (field.kind === "integer" || field.kind === "actor") next.set(field.key, String(integer(value, field)));
       else {
         const date = new Date(`${value}T00:00:00.000Z`);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "1000-01-01" || value >= "9999-12-31"
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < (field.min ?? "1000-01-01") || value > (field.max ?? "9999-12-30")
             || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) invalid(field.label);
+        if (field.notAfter && values[field.notAfter] && value > values[field.notAfter]) throw new Error(`${field.label} must not follow ${metadata.fields.find(target=>target.key===field.notAfter)?.label.toLowerCase() ?? "the end date"}.`);
         next.set(field.key, value);
       }
     }
   }
-  if (next.has("from") && next.has("to") && next.get("from")! > next.get("to")!) throw new Error("The start date must not follow the end date.");
   const preserved = metadata.pagination === "offset" ? ["sort", "direction", "pageSize"] : ["pageSize"];
   for (const key of preserved) if (current.has(key)) next.set(key, current.get(key)!);
   if (metadata.pagination === "offset") next.set("page", "1");

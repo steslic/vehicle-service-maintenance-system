@@ -6,7 +6,8 @@ import { useState } from "react";
 import type { Page } from "@/lib/operational-contract";
 import { displayedChangeKeys, historyHref, recordHref, type AuditEvent, type ChangeValues, type HistoryVersion } from "@/lib/audit-contract";
 import { useAccessSession } from "./access-provider";
-import { DataGrid } from "./data-grid";
+import type { ScreenMetadata } from "@/lib/screen-contract";
+import { DataGrid, type GridColumn } from "./data-grid";
 import { OperationsNav } from "./operations-nav";
 import { ReadState, useProtectedRead } from "./read-state";
 import { ReadError } from "@/lib/client-api";
@@ -36,54 +37,58 @@ function EntityLinks({ entity, id }: { entity: string; id: number | Record<strin
   </span>;
 }
 
-export function AuditGrid({ data, params }: { data: Page<AuditEvent>; params: URLSearchParams }) {
-  return <DataGrid resource="audit" path="/audit" params={params} data={data} rowKey={row => row.auditId} columns={[
-    { key: "auditId", label: "Event", render: row => <Link className="font-semibold text-teal-800 underline" href={`/audit?auditId=${row.auditId}`}>#{row.auditId}</Link> },
-    { key: "actorUserId", label: "Who", render: row => actor(row.actor) },
-    { key: "action", label: "What", render: row => row.action === "Rejected" ? rejectionLabels(row.entityType, row.rejection).operation ?? "Attempted operation unavailable" : row.action },
-    { key: "rejectionStatus", label: "Rejection status", render: row => row.action === "Rejected" ? <span className="rounded-full bg-amber-50 px-2 py-1 font-medium text-amber-900">Rejected</span> : "—" },
-    { key: "timestamp", label: "When (UTC)", render: row => <span className="whitespace-nowrap">{row.timestamp}</span> },
-    { key: "entityType", label: "Entity", render: row => <>{row.entityType}<EntityLinks entity={row.entityType} id={row.entityId} /></> },
-    { key: "entityId", label: "Record", render: row => row.entityId ?? "Not recorded" },
-    { key: "changes", label: "Details", render: row => <details className="min-w-64"><summary className="cursor-pointer font-semibold text-teal-800">View event #{row.auditId}</summary>
+export function AuditGrid({ data, params, screen, onExpire }: { data?: Page<AuditEvent>; params: URLSearchParams; screen: ScreenMetadata; onExpire?: () => void }) {
+  // Reviewed renderers protect publication rules; metadata chooses labels/order.
+  const renderers: Omit<GridColumn<AuditEvent>, "label">[] = [
+    { key: "auditId", render: row => <Link className="font-semibold text-teal-800 underline" href={`/audit?auditId=${row.auditId}`}>#{row.auditId}</Link> },
+    { key: "actorUserId", render: row => actor(row.actor) },
+    { key: "action", render: row => row.action === "Rejected" ? rejectionLabels(row.entityType, row.rejection).operation ?? "Attempted operation unavailable" : row.action },
+    { key: "rejectionStatus", render: row => row.action === "Rejected" ? <span className="rounded-full bg-amber-50 px-2 py-1 font-medium text-amber-900">Rejected</span> : "—" },
+    { key: "timestamp", render: row => <span className="whitespace-nowrap">{row.timestamp}</span> },
+    { key: "entityType", render: row => <>{row.entityType}<EntityLinks entity={row.entityType} id={row.entityId} /></> },
+    { key: "entityId", render: row => row.entityId ?? "Not recorded" },
+    { key: "changes", render: row => <details className="min-w-64"><summary className="cursor-pointer font-semibold text-teal-800">View event #{row.auditId}</summary>
       <p className="mt-3">{actor(row.actor)} · {row.action === "Rejected" ? rejectionLabels(row.entityType, row.rejection).operation ?? "Attempted operation unavailable" : row.action} · {row.timestamp} UTC</p>
       {row.action === "Rejected" ? <><p className="mt-2">Reason: {rejectionLabels(row.entityType, row.rejection).reason ?? "Not available for publication."}</p>
         <p className="mt-2 text-sm text-slate-500">Request values and change details are withheld.</p></> : <ChangeComparison before={row.previousValue} after={row.newValue} />}
     </details> },
-  ]} />;
+  ];
+  return <DataGrid<AuditEvent> resource="audit" path="/audit" params={params} data={data} onExpire={onExpire} rowKey={row => row.auditId} columns={screen.gridFields.map(field => ({...renderers.find(renderer => renderer.key === field.key)!, label: field.label}))} />;
 }
 
-export function HistoryGrid({ data, params }: { data: Page<HistoryVersion>; params: URLSearchParams }) {
-  return <DataGrid resource="history" path="/history" params={params} data={data} rowKey={row => row.historyId} columns={[
-    { key: "historyId", label: "History ID", render: row => row.historyId },
-    { key: "record", label: "Record", render: row => <>{Object.entries(row.recordId).map(([key, value]) => `${key}: ${value}`).join(", ")}<EntityLinks entity={row.entityType} id={row.recordId} /></> },
-    { key: "version", label: "Version", render: row => <>{row.version} · {row.origin}{row.isCurrent ? " · Current" : ""}</> },
-    { key: "actorUserId", label: "Who recorded", render: row => actor(row.actor) },
-    { key: "timestamp", label: "Recorded (UTC)", render: row => row.timestamp },
-    { key: "validFrom", label: "Valid from", render: row => row.validFrom ?? "Not recorded" },
-    { key: "validTo", label: "Valid until", render: row => row.validTo ?? "No end recorded" },
-    { key: "changes", label: "History details", render: row => <details className="min-w-72"><summary className="cursor-pointer font-semibold text-teal-800">View version {row.version}</summary>
+export function HistoryGrid({ data, params, screen, onExpire }: { data?: Page<HistoryVersion>; params: URLSearchParams; screen: ScreenMetadata; onExpire?: () => void }) {
+  // Reviewed renderers protect publication rules; metadata chooses labels/order.
+  const renderers: Omit<GridColumn<HistoryVersion>, "label">[] = [
+    { key: "historyId", render: row => row.historyId },
+    { key: "record", render: row => <>{Object.entries(row.recordId).map(([key, value]) => `${key}: ${value}`).join(", ")}<EntityLinks entity={row.entityType} id={row.recordId} /></> },
+    { key: "version", render: row => <>{row.version} · {row.origin}{row.isCurrent ? " · Current" : ""}</> },
+    { key: "actorUserId", render: row => actor(row.actor) },
+    { key: "timestamp", render: row => row.timestamp },
+    { key: "validFrom", render: row => row.validFrom ?? "Not recorded" },
+    { key: "validTo", render: row => row.validTo ?? "No end recorded" },
+    { key: "changes", render: row => <details className="min-w-72"><summary className="cursor-pointer font-semibold text-teal-800">View version {row.version}</summary>
       {row.origin === "Snapshot" && <p className="mt-3 text-slate-600">Initial observed snapshot. Earlier actors, changes, and validity may not have been recorded.</p>}
       {row.previousVersion && <p className="mt-3">Previous version {row.previousVersion.version} (history #{row.previousVersion.historyId})</p>}
       <ChangeComparison before={row.previousValue} after={row.newValue} />
       <p className="mt-3 text-sm">Start event: {row.startEventId ?? "Not recorded"} · End event: {row.endEventId ?? "Not recorded"}</p>
       {row.closure && <p className="mt-3 font-medium">{row.closure.operation ?? "Closure"} · {actor(row.closure.actor)} · {row.closure.timestamp} UTC</p>}
     </details> },
-  ]} />;
+  ];
+  return <DataGrid<HistoryVersion> resource="history" path="/history" params={params} data={data} onExpire={onExpire} rowKey={row => row.historyId} columns={screen.gridFields.map(field => ({...renderers.find(renderer => renderer.key === field.key)!, label: field.label}))} />;
 }
 
 export function AuditWorkspace({ view }: { view: "audit" | "history" }) {
   const session = useAccessSession(); const search = useSearchParams(); const params = new URLSearchParams(search.toString());
   if (view === "history" && !params.has("entityType")) params.set("entityType", "Repair");
   const [revision, refresh] = useState(0);
-  const result = useProtectedRead<Page<AuditEvent> | Page<HistoryVersion>>(`/api/${view}?${params}`, session.authenticated, session.generation, revision, session.expire);
+  const result = useProtectedRead<ScreenMetadata>(`/api/metadata/screens?resource=${view}`, session.authenticated, session.generation, revision, session.expire);
   return <><OperationsNav view={view} /><main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
-    <div className="mb-6 flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-3xl font-bold">{view === "audit" ? "Audit trail" : "Record version history"}</h1>
-      <p className="mt-3 max-w-3xl text-slate-600">{view === "audit" ? "Search operational events by who acted, what changed, and when. Rejected attempts are included; protected payloads are omitted." : "Inspect observed versions, published before/after values, validity periods, and closing actors. Deleted records remain discoverable here."}</p></div>
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-3xl font-bold">{result?.data?.listTitle ?? "History"}</h1>
+      <p className="mt-3 max-w-3xl text-slate-600">{result?.data?.help ?? "Loading screen metadata…"}</p></div>
       {session.authenticated && <button className="button-secondary" onClick={() => refresh(value => value + 1)}>Refresh</button>}</div>
     <TrailFilters view={view} params={params} />
     {!session.authenticated || !result || result.error ? <><ReadState connected={session.authenticated} error={result?.error} retry={() => refresh(value => value + 1)} />
       {session.authenticated && result?.error instanceof ReadError && [403, 503].includes(result.error.status) && <p className="mt-4 text-sm text-slate-600">These views require Manager read access and the corresponding audit/history service read profiles. Contact the administrator if access is expected.</p>}</>
-      : view === "audit" ? <AuditGrid data={result.data as Page<AuditEvent>} params={params} /> : <HistoryGrid data={result.data as Page<HistoryVersion>} params={params} />}
+      : view === "audit" ? <AuditGrid key={`${session.generation}:${revision}:${params}`} screen={result.data!} onExpire={session.expire} params={params} /> : <HistoryGrid key={`${session.generation}:${revision}:${params}`} screen={result.data!} onExpire={session.expire} params={params} />}
   </main></>;
 }

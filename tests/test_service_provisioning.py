@@ -146,6 +146,19 @@ class ServiceProvisioningTests(CurrentBuildTestCase):
         self.ok(self.provision('--apply', '--read-profile', 'appointment-create', '--delegations', path))
         self.assertEqual(self.application_snapshot(), state)
 
+    def test_gui_profile_reads_only_catalog_columns_and_never_grants_metadata_writes_or_workflow_execution(self):
+        self.ok(self.provision('--plan', '--read-profile', 'gui'))
+        self.absent()
+        self.ok(self.provision('--apply', '--read-profile', 'gui'))
+        self.service("SELECT IndicatorName,ValueCode,Description,DisplayOrder FROM IndicatorValue WHERE IndicatorName='gui_screen' LIMIT 1;")
+        for sql in ("INSERT INTO IndicatorValue VALUES ('gui_screen','forged','invalid',1);",
+                    "SELECT ProcedureName FROM WorkflowTransition;",
+                    "CALL sp_CreateServiceAppointment(1,5,1,2,UTC_DATE()+INTERVAL 900 DAY,'Denied',60);"):
+            self.assertNotEqual(self.service(sql, check=False).returncode, 0)
+        state = self.application_snapshot()
+        self.ok(self.provision('--apply', '--read-profile', 'gui'))
+        self.assertEqual(self.application_snapshot(), state)
+
     def test_appointment_options_profile_has_only_lookup_columns_and_preserves_booking_on_rerun(self):
         amy = int(self.value("SELECT UserID FROM UserAccount WHERE Username='sa_amy' AND RoleType='Service Advisor';"))
         path = self.manifest([{'userId': amy, 'procedure': 'sp_CreateServiceAppointment'}])

@@ -14,7 +14,7 @@ export function AppointmentCreateLink() {
   const session = useAccessSession();
   const result = useProtectedRead<AppointmentCreation>("/api/appointments/create", session.authenticated, session.generation, 0, session.expire);
   if (result?.data?.resource !== "appointments" || result.error) return null;
-  return <Link className="button-primary" href="/appointments/new">New appointment</Link>;
+  return <Link className="button-primary" href="/appointments/new">{result.data.title}</Link>;
 }
 
 export function AppointmentCreate() {
@@ -24,8 +24,8 @@ export function AppointmentCreate() {
   const reload = () => refresh(value => value + 1);
   return <><OperationsNav view="appointments" /><main className="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
     <Link className="text-sm font-semibold text-teal-800 hover:underline" href="/appointments">← Back to appointments</Link>
-    <h1 className="mt-6 text-3xl font-bold">New appointment</h1>
-    <p className="mb-6 mt-3 text-slate-600">Select a customer, one of their vehicles and an active technician. Enter the appointment time in UTC, service request and duration. Your signed-in identity is recorded as the creator. Availability and scheduling conflicts are checked when you submit.</p>
+    <h1 className="mt-6 text-3xl font-bold">{result?.data?.title ?? "New appointment"}</h1>
+    <p className="mb-6 mt-3 text-slate-600">{result?.data?.help ?? "Select existing records and enter appointment details. Times use UTC; your signed-in identity is recorded as creator."}</p>
     {!session.authenticated || !result || result.error ? <ReadState connected={session.authenticated} error={result?.error} retry={reload} />
       : created?.generation === session.generation ? <section className="panel" role="status"><h2 className="text-xl font-semibold">Appointment #{created.recordId} created</h2>
         <p className="mt-3">{created.warnings ? "The database returned a notice. Review the new appointment before continuing." : "Opening the new appointment."}</p><Link className="button-primary mt-4" href={`/appointments/${created.recordId}`}>Open appointment</Link></section>

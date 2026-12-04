@@ -292,7 +292,7 @@ password in ignored `web/.env.local` as `MYSQL_PASSWORD`, together with
 Next.js after changing its environment.
 
 Additional API profiles (`metadata`, `audit`, `history`, `appointment-create`,
-`appointment-options`) are explicit opt-ins.
+`appointment-options`, `gui`) are explicit opt-ins.
 Workflow execution also requires a reviewed `--delegations` JSON file of actual
 target-database user IDs and approved public procedure names. Omitted delegations
 mean read-only service provisioning. The existing TypeScript read policy and
@@ -335,15 +335,21 @@ appointments and missing records both return 404. Parts are read-only because th
 existing workflow action API has no inventory-adjustment adapter.
 
 One record-field renderer and one action-form renderer handle every supported
-resource. The existing database has workflow states, transitions, and
-`IndicatorValue` labels, but no general form-field/type catalog. Reviewed server
-descriptors therefore define the existing projections and typed adapter parameter
-shapes (reason text and repeatable part-ID/quantity rows). They do not define role
-permissions, transitions, financial rules, or arbitrary CRUD operations. Live
+resource. Namespaced `gui_*` rows in `IndicatorValue` now define screen titles,
+field order/types, labels, dropdown domains, dependencies, required flags and
+validation bounds. The same validated descriptors generate controls and validate
+submissions on the server. Fixed SQL projections and typed procedure bindings remain
+reviewed security allowlists; metadata cannot expand them. Live
 `WorkflowState`/`WorkflowTransition`/`WorkflowTransitionRole`, indicator labels,
 `RoleProcedurePermission`, exact person/procedure delegations, and active native
 EXECUTE grants determine which supported actions are presented. No new SQL schema,
 stored procedure or migration is introduced by these transition forms.
+
+See [database-authored GUI metadata](../docs/gui-metadata.md) for the catalog
+contract, supported primitives, existing-database installation and tests. The seed
+adds 120 GUI definitions to the existing reference catalog. Existing databases need
+the separately approved data-only installation and `gui` read profile; there is no
+fallback to coded field definitions when configuration is missing or invalid.
 
 | Existing adapter exposed by this milestone | Rendered inputs |
 | --- | --- |
@@ -473,9 +479,14 @@ The local service has the approved operations/audit/history and booking reads,
 booking EXECUTE/delegations, and Mike's protected audit-reader delegation. It
 still has no transition-procedure EXECUTEs or full `metadata` read profile.
 The narrow booking profile reads only initial-state and entitlement/delegation
-columns; it does not grant `WorkflowTransition` access. Record details and booking
-work; transition discovery displays an explicit unavailable state until its
-separate reviewed configuration is applied.
+columns; it does not grant `WorkflowTransition` access. The approved local repair
+installed the 120 `gui_*` rows and added the `gui` read profile: only the two
+previously missing IndicatorValue columns, `Description` and `DisplayOrder`.
+All screen/filter metadata, operational details, audit/history readers and booking
+discovery passed protected live Manager checks. The repeat provisioning plan is a
+no-op. No transition EXECUTEs or delegation pairs were added; transition actions
+still require their separate reviewed setup. Other databases must follow the
+[data-only installation procedure](../docs/gui-metadata.md#existing-database-installation).
 
 An authorized administrator must review the actual target `UserAccount` records
 and prepare a private JSON array of exact `{ "userId": <verified integer>,
@@ -488,7 +499,9 @@ selecting both read profiles and the complete approved delegation manifest:
 python3 -B scripts/provision_service.py \
   --mysql /usr/local/mysql/bin/mysql --socket /tmp/mysql.sock \
   --database vsm_dev_operational \
-  --read-profile operations --read-profile metadata \
+  --read-profile operations --read-profile audit --read-profile history \
+  --read-profile appointment-create --read-profile appointment-options \
+  --read-profile gui --read-profile metadata \
   --delegations /private/path/reviewed-delegations.json \
   -p --admin-password --service-password --plan
 ```
@@ -794,12 +807,16 @@ only inside the disposable integration fixture.
 
 ## Day 6 grids and audit trail
 
-The existing appointment, repair, part and invoice lists now share `DataGrid`
-with sortable headers, a rows-per-page selector, matching totals and Previous/Next
-navigation. Existing date/status/low-inventory filters and record detail/forms
-are reused. Sort, filters and page size remain in the URL; changing filters,
-sort or page size returns to page 1. Tables scroll on small screens. Loading,
-empty, signed-out, denied and retryable error states reuse the protected read UI.
+Operational, audit and history grids now use the shared measured `ViewportGrid`.
+It fetches only the visible range plus small overscan, renders virtual rows, and
+retains at most three bounded record pages. Large scrollbar jumps load the target
+offset directly; evicted pages reload when revisited. Expanded audit/history rows
+are remeasured. Batch sizes adapt to viewport height and remain within API limits.
+Sortable headers, authorized totals, filters and Previous/Next links remain.
+Bookmarks retain their starting record offset, and filter/sort changes discard
+old caches. Role/session failures clear records and totals. The temporal trail
+keeps exact EventID cursors and exposes no fabricated total. See
+[viewport behavior and limitations](../docs/gui-metadata.md#viewport-loading).
 
 ### Metadata-driven search controls
 
@@ -810,12 +827,12 @@ registered-service check and current read-policy authorization as that view.
 Supported views are `appointments`, `repairs`, `parts`, `invoices`, `audit`,
 `history` and `audit-trail`; callers cannot request arbitrary indicator domains.
 
-Entity/action categories for the operational log and status categories for the
-lists come from the existing `IndicatorValue` domains. Only `IndicatorName` and
-`ValueCode` are read; labels use the reference codes, without requiring workflow
-execution metadata or additional descriptions/grants. History/event entities and
-record-key shapes derive from the existing reviewed business-history inventory.
-Inventory/date-field choices describe the existing API's fixed filter modes.
+Filter layout, labels, controls, bounds, defaults and date dependencies now come
+from the GUI catalog. Entity/action/status choices use the reference descriptions
+and `DisplayOrder`. History key controls combine catalog-authored labels/bounds
+with the existing reader's approved key inventory. Inventory/date-field modes are
+reference choices within the existing API contract. This needs the four-column
+`gui` catalog read profile; it grants no workflow execution or metadata writes.
 
 Known categories render as dropdowns. Record IDs, event IDs and specific user IDs
 render as whole-number controls bounded to their existing SQL INT ranges. A
@@ -830,9 +847,9 @@ The existing APIs still independently validate and authorize all filters. Stale
 categories, malformed bookmarks, incomplete keys and invalid IDs receive clear
 validation feedback. Loading/unavailable metadata never substitutes fabricated
 choices or silently changes URL filters; existing results remain usable and
-filter discovery can be retried. Local catalog reads use existing approved
-permissions. Other deployments need native SELECT on those two indicator
-columns for catalog-backed controls; no grants are automatically changed.
+filter discovery can be retried. Catalog initialization and any additional native
+SELECT/EXECUTE/delegation provisioning require separate approval; no grants are
+automatically changed by loading a screen.
 
 `/audit` searches operational events by entity/record, event ID, action, actor
 and UTC dates. Expand an event for its published before/after values. `/history`
@@ -908,6 +925,7 @@ python3 -B scripts/provision_service.py \
   --mysql /usr/local/mysql/bin/mysql --socket /tmp/mysql.sock \
   --database vsm_dev_operational \
   --read-profile operations --read-profile audit --read-profile history \
+  --read-profile gui \
   -p --admin-password --service-password --plan
 ```
 
@@ -919,6 +937,9 @@ reviewed profiles and complete private manifest as documented; do not discard or
 silently expand them. These read-only screens require no procedure EXECUTEs or
 delegations. The provisioner preserves credentials and rejects unexpected grants.
 No rebuild, SQL migration, grant bypass or OIDC mapping change is needed.
+The metadata-driven screen also requires the approved GUI catalog rows described
+in the [existing-database installation](../docs/gui-metadata.md#existing-database-installation);
+the `gui` profile adds only the four catalog read columns.
 
 Day 6 tests cover grid/navigation state, safe sorting, combined search counts,
 UTC dates, composite/deleted-record history, redaction, role/assignment boundaries,
@@ -1363,6 +1384,8 @@ npm test
 npm run test:integration
 npm run typecheck
 npm run build
+npx playwright install chromium  # One-time browser test dependency
+npm run test:browser      # Real viewport/metadata rendering; mocked UI transport
 ```
 
 `MYSQL_BIN`/`MYSQLD_BIN` can select executable files as in the existing Python
@@ -1453,7 +1476,7 @@ The Node test runner alone aliases `server-only` to an empty module. Next.js use
 the real boundary for application builds. The build uses the supported Webpack
 compiler. [GitHub Actions](../.github/workflows/database-ci.yml) runs the full Python
 database suite followed by `npm ci`, unit/component tests, isolated API/OIDC tests,
-the production build, and TypeScript checks. It uses Node.js 24, the pinned MySQL
+the production build, Chromium viewport/metadata regressions, and TypeScript checks. It uses Node.js 24, the pinned MySQL
 binaries, and a checksum-verified Redis 7.4.7 executable. No local `.env.local` or
 deployment secrets are required. The live read-only `test:db` command is an optional
 local check and is not part of CI.

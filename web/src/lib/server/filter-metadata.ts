@@ -1,66 +1,86 @@
 import "server-only";
-import type { RowDataPacket } from "mysql2/promise";
-import { filterViews, type FilterField, type FilterMetadata, type FilterOption, type FilterView, type IntegerFilter } from "../filter-contract";
+import { filterViews, type FilterField, type FilterMetadata, type FilterView, type IntegerFilter } from "../filter-contract";
 import { historyKeys } from "../audit-contract";
-import { recordSchemas } from "./record-schema";
 import { authorizedReadSnapshot } from "./read-authorization";
 import type { ReadResource } from "./read-policy";
 import { ApiError } from "./api-errors";
+import { GuiCatalog, guiText, invalidGui, readGuiCatalog } from "./gui-metadata";
 
-const max = 2147483647;
-const label = (key: string) => key.replace(/ID$/, " ID").replace(/([a-z])([A-Z])/g, "$1 $2");
-const positive = (key: string, title: string): IntegerFilter => ({ key, label: title, min: 1, max });
-const historyKeyMetadata = Object.fromEntries(Object.entries(historyKeys).map(([entity, keys]) => [entity, keys.map(key => ({ key, label: label(key), min: key === "LineNumber" ? -2147483648 : 1, max }))]));
-const statusIndicators = { ServiceAppointment: "appointment_status", Repair: "repair_status", Invoice: "invoice_status" } as const;
-type Catalogs = Record<string, FilterOption[]>;
-
+// API parameter/key allowlists remain code-owned security contracts.
+const parameterKeys: Record<FilterView, readonly string[]> = {
+  appointments: ["date", "status"], repairs: ["date", "dateField", "status"], parts: ["lowInventory"], invoices: ["date", "status"],
+  audit: ["entityType", "entityId", "action", "auditId", "actorUserId", "from", "to"],
+  history: ["entityType", "recordId", "actorUserId", "from", "to"], "audit-trail": ["entityType", "recordId", "actorUserId", "from", "to"],
+};
 export function parseFilterView(params: URLSearchParams): FilterView {
   const views = params.getAll("view");
   if (views.length !== 1 || !filterViews.includes(views[0] as FilterView) || [...params.keys()].some(key => key !== "view")) throw new ApiError(400, "INVALID_FILTER_VIEW", "Choose a supported filter view.");
   return views[0] as FilterView;
 }
 export function filterReadResource(view: FilterView): ReadResource { return view === "audit-trail" ? "audit" : view; }
-
-/** Public descriptors derive key shapes from the existing reader whitelist and
- * category values from the selected reference domains, never from record scans. */
-export function buildFilterMetadata(view: FilterView, catalogs: Catalogs): FilterMetadata {
-  const choice = (key: string, title: string, options: FilterOption[], emptyLabel?: string): FilterField => ({ key, label: title, kind: "choice", options, ...(emptyLabel === undefined ? {} : { emptyLabel }) });
-  const dates: FilterField[] = [{ key: "from", label: "From date (UTC)", kind: "date" }, { key: "to", label: "Through date (UTC)", kind: "date" }];
-  let fields: FilterField[];
-  if (view === "audit" || view === "history" || view === "audit-trail") {
-    const entities = view === "audit" ? catalogs.audit_entity ?? [] : Object.keys(historyKeys).map(value => ({ value, label: label(value) }));
-    fields = [choice("entityType", "Entity", entities, view === "audit" ? "All entities" : undefined)];
-    if (view !== "audit") fields[0] = { ...fields[0] as Extract<FilterField, {kind: "choice"}>, defaultValue: "Repair" };
-    fields.push({ kind: "record", key: view === "audit" ? "entityId" : "recordId", label: "Record ID", entityField: "entityType",
-      keys: view === "audit" ? Object.fromEntries(entities.map(entity => [entity.value, [positive("entityId", "Record ID")]])) : historyKeyMetadata });
-    if (view === "audit") fields.push(choice("action", "Action", catalogs.audit_action ?? [], "All actions"), { kind: "integer", ...positive("auditId", "Audit event ID") });
-    fields.push({ kind: "actor", ...positive("actorUserId", view === "history" ? "Version actor ID" : "Responsible user ID"), allowUnknown: view !== "audit-trail" }, ...dates);
-  } else if (view === "parts") fields = [{ ...choice("lowInventory", "Inventory", [{ value: "false", label: "All parts" }, { value: "true", label: "Below minimum inventory" }]) as Extract<FilterField, {kind: "choice"}>, defaultValue: "false" }];
-  else {
-    const entity = recordSchemas[view].entityType;
-    fields = [{ key: "date", label: "Report date (UTC)", kind: "date" }];
-    if (view === "repairs") fields.push({ ...choice("dateField", "Date applies to", [{ value: "repair", label: "Repair date" }, { value: "completion", label: "Completion date" }]) as Extract<FilterField, {kind: "choice"}>, defaultValue: "repair", dependsOn: "date" });
-    fields.push(choice("status", "Status", catalogs[statusIndicators[entity]] ?? [], "All statuses"));
-  }
-  return { view, fields, pagination: view === "audit-trail" ? "cursor" : "offset", submitLabel: ["audit", "history", "audit-trail"].includes(view) ? "Search" : "Apply filters",
-    help: view === "history" ? "Dates and actor filter version recording, not closure events. Enter every part of a composite key, or leave it empty. Dates include both selected UTC days."
-      : view === "audit-trail" ? "Dates include both selected UTC days. Responsible user filters the recorded actor; your authenticated identity determines access."
-      : view === "audit" ? "Dates include both selected UTC days. Record ID requires an entity. User IDs identify application users."
-      : "Dates use the UTC report calendar. Categories match the current reference catalog." };
+function bounds(data: Record<string, unknown>, key: string): IntegerFilter {
+  if (typeof data.min !== "number" || !Number.isSafeInteger(data.min) || data.min < -2147483648
+      || typeof data.max !== "number" || !Number.isSafeInteger(data.max) || data.max > 2147483647 || data.min > data.max) invalidGui();
+  return { key, label: guiText(data.label), min: data.min, max: data.max };
 }
 
+/** Layout, labels, catalog choices, dependencies and validation bounds are data.
+ * The referenced entities and query parameters cannot exceed approved readers. */
+export function buildFilterMetadata(view: FilterView, catalog: GuiCatalog): FilterMetadata {
+  const settings = catalog.get("gui_filters", view);
+  const pagination = view === "audit-trail" ? "cursor" : "offset";
+  if (settings.pagination !== pagination || Object.keys(settings).some(key => !["help", "submitLabel", "pagination"].includes(key))) invalidGui();
+  const fields: FilterField[] = catalog.entries(`gui_filter_${view}`).map(row => {
+    if (!parameterKeys[view].includes(row.valueCode)) invalidGui();
+    const data = catalog.definition(row); const key = row.valueCode; const label = guiText(data.label);
+    if (Object.keys(data).some(key => !["label", "kind", "min", "max", "notAfter", "indicator", "emptyLabel", "defaultValue", "dependsOn", "entityField", "keysSource", "allowUnknown"].includes(key))) invalidGui();
+    if (data.kind === "date") {
+      const min=guiText(data.min),max=guiText(data.max);
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(min)||!/^\d{4}-\d{2}-\d{2}$/.test(max)||min>max)invalidGui();
+      return {key,label,kind:"date",min,max,...(data.notAfter===undefined?{}:{notAfter:guiText(data.notAfter)})};
+    }
+    if (data.kind === "integer") return { kind: "integer", ...bounds(data, key) };
+    if (data.kind === "actor") {
+      if (typeof data.allowUnknown !== "boolean") invalidGui();
+      return { kind: "actor", ...bounds(data, key), allowUnknown: data.allowUnknown };
+    }
+    if (data.kind === "choice") {
+      let options = catalog.choices(guiText(data.indicator, 64));
+      if (data.keysSource === "history") options = options.filter(option => Object.hasOwn(historyKeys, option.value));
+      else if (data.keysSource !== undefined) invalidGui();
+      if (data.defaultValue !== undefined && !options.some(option => option.value === data.defaultValue)) invalidGui();
+      return { key, label, kind: "choice", options,
+        ...(data.emptyLabel === undefined ? {} : {emptyLabel: guiText(data.emptyLabel)}),
+        ...(data.defaultValue === undefined ? {} : {defaultValue: guiText(data.defaultValue)}),
+        ...(data.dependsOn === undefined ? {} : {dependsOn: guiText(data.dependsOn)}) };
+    }
+    if (data.kind === "record") {
+      const keys: Record<string, IntegerFilter[]> = Object.create(null);
+      if (data.keysSource === "history") {
+        for (const [entity, nativeKeys] of Object.entries(historyKeys)) {
+          keys[entity] = catalog.entries(`gui_keys_${entity}`).map(row => {
+            if (!(nativeKeys as readonly string[]).includes(row.valueCode)) invalidGui();
+            return bounds(catalog.definition(row), row.valueCode);
+          });
+          if (keys[entity].length !== nativeKeys.length) invalidGui();
+        }
+      } else if (data.keysSource === "audit") {
+        const descriptor = catalog.get("gui_keys", "audit");
+        for (const entity of catalog.choices("audit_entity")) keys[entity.value] = [bounds(descriptor, key)];
+      } else invalidGui();
+      return { key, label, kind: "record", entityField: guiText(data.entityField), keys };
+    }
+    return invalidGui();
+  });
+  if (!fields.length || fields.length > 32) invalidGui();
+  for (const field of fields) {
+    if (field.kind === "record" && !fields.some(parent => parent.key === field.entityField && parent.kind === "choice")) invalidGui();
+    if (field.kind === "choice" && field.dependsOn && !fields.some(parent => parent.key === field.dependsOn && parent.key !== field.key)) invalidGui();
+    if (field.kind === "date" && field.notAfter && !fields.some(target=>target.key===field.notAfter&&target.kind==="date"&&target.key!==field.key)) invalidGui();
+  }
+  return { view, fields, pagination, help: guiText(settings.help), submitLabel: guiText(settings.submitLabel) };
+}
 export async function getFilterMetadata(view: FilterView, userId: number): Promise<FilterMetadata> {
   const resource = filterReadResource(view);
-  return authorizedReadSnapshot(resource, { userId, resource }, async connection => {
-    const domains = view === "audit" ? ["audit_entity", "audit_action"]
-      : view === "appointments" || view === "repairs" || view === "invoices" ? [statusIndicators[recordSchemas[view].entityType]] : [];
-    const catalogs: Catalogs = {};
-    if (domains.length) {
-      const [rows] = await connection.execute<(RowDataPacket & { domain: string; value: string })[]>({
-        sql: `SELECT IndicatorName AS domain, ValueCode AS value FROM IndicatorValue WHERE IndicatorName IN (${domains.map(() => "?").join(",")}) ORDER BY IndicatorName ASC, ValueCode ASC`, timeout: 5000,
-      }, domains);
-      for (const row of rows) (catalogs[row.domain] ??= []).push({ value: row.value, label: label(row.value) });
-    }
-    return buildFilterMetadata(view, catalogs);
-  });
+  return authorizedReadSnapshot(resource, { userId, resource }, async connection => buildFilterMetadata(view, await readGuiCatalog(connection)));
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { readGuiCatalog } from "./gui-metadata";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { MetadataReadAccess } from "./read-access";
 import { authorizedReadSnapshot } from "./read-authorization";
@@ -82,7 +83,7 @@ export function getActionMetadata(access: MetadataReadAccess) {
   return authorizedReadSnapshot("metadata", access, async connection => {
     const metadata = await readMetadata(connection, access.userId);
     const executable = await nativeExecutableProcedures(connection);
-    return { metadata, executable };
+    return { metadata, executable, catalog: await readGuiCatalog(connection) };
   });
 }
 
