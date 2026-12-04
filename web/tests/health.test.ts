@@ -43,6 +43,16 @@ describe("MySQL pool and GET /api/health", () => {
     expect(await response.json()).toEqual({ status: "ok" });
   });
 
+  it("accepts the integer string returned with bigNumberStrings enabled", async () => {
+    driver.query.mockResolvedValueOnce([[{ ok: "1" }], []]);
+    expect((await GET()).status).toBe(200);
+  });
+
+  it.each([0, "0", true, "01", "1.0", null])("rejects an unexpected probe scalar %s", async (ok) => {
+    driver.query.mockResolvedValueOnce([[{ ok }], []]);
+    expect((await GET()).status).toBe(503);
+  });
+
   it.each(["ECONNREFUSED", "ER_ACCESS_DENIED_ERROR", "ETIMEDOUT", "POOL_CONNLIMIT"])(
     "returns sanitized 503 for %s without logging driver details",
     async (code) => {

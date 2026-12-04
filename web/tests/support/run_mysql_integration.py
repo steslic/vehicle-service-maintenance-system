@@ -5,10 +5,14 @@ Uses the repository's private-server bootstrap, not its full regression suite.
 """
 
 from pathlib import Path
+import argparse
+import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -21,25 +25,65 @@ class WebFixture(DisposableMySQLTestCase):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--gui-setup', action='store_true', help='Use the production fresh GUI setup and its exact seven-procedure/ten-pair policy')
+    args = parser.parse_args()
     fixture = WebFixture
     try:
         fixture.setUpClass()
+        redis_binary = os.environ.get("REDIS_SERVER_BIN") or shutil.which("redis-server")
+        if not redis_binary or not Path(redis_binary).is_file():
+            raise RuntimeError("Set REDIS_SERVER_BIN to an installed Redis 6.2+ executable")
+        with socket.socket() as candidate:
+            candidate.bind(("127.0.0.1", 0))
+            redis_port = candidate.getsockname()[1]
+        redis_password = uuid.uuid4().hex
+        redis_log = open(fixture.server_dir / "redis.log", "w+")
+        fixture.addClassCleanup(redis_log.close)
+        redis = subprocess.Popen([redis_binary, "-"], stdin=subprocess.PIPE, stdout=redis_log, stderr=subprocess.STDOUT, text=True)
+        def stop_redis():
+            if redis.poll() is None:
+                redis.terminate()
+                try:
+                    redis.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    redis.kill()
+                    redis.wait(timeout=5)
+        fixture.addClassCleanup(stop_redis)
+        # Generated test secret goes through stdin, never command-line arguments.
+        redis.stdin.write(f"bind 127.0.0.1\nport {redis_port}\nprotected-mode yes\nrequirepass {redis_password}\nsave \"\"\nappendonly no\ndir {fixture.server_dir}\n")
+        redis.stdin.close()
+        for attempt in range(100):
+            if redis.poll() is not None:
+                raise RuntimeError("Private Redis exited")
+            try:
+                with socket.create_connection(("127.0.0.1", redis_port), timeout=0.1):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise RuntimeError("Private Redis did not become ready")
         database = "vsm_dev_web_" + uuid.uuid4().hex[:12]
         fixture.grant_database(database)
         env = os.environ.copy()
         env["MYSQL_PWD"] = fixture.developer_password
         env["VSM_ADMIN_PASSWORD"] = fixture.admin_password
-        build = subprocess.run(
+        service_password = uuid.uuid4().hex
+        common = ['--mysql', fixture.mysql, '--socket', fixture.socket, '--database', database]
+        build_command = ([sys.executable, '-B', str(ROOT / 'scripts/setup_gui.py'), *common] if args.gui_setup else
             [sys.executable, "-B", str(ROOT / "scripts/build.py"), "--mysql", fixture.mysql,
              "--socket", fixture.socket, "--database", database, "--with-application-security",
-             "--log-dir", str(fixture.server_dir / "build-logs")],
-            env=env, text=True, capture_output=True, timeout=120,
-        )
+             "--log-dir", str(fixture.server_dir / "build-logs")])
+        build = subprocess.run(build_command, env=dict(env, VSM_SERVICE_PASSWORD=service_password), text=True, capture_output=True, timeout=120)
         if build.returncode:
             raise RuntimeError("Fresh private schema build failed; no installed server was used")
-        print("Private MySQL schema: built from unchanged production SQL; 52 assertions and schema contract passed.", flush=True)
+        if args.gui_setup:
+            if 'GUI SETUP SUCCESS:' not in build.stdout:
+                raise RuntimeError('GUI setup did not verify complete readiness')
+            print('Fresh GUI setup: production command verified all metadata, seven EXECUTEs and ten exact delegations.', flush=True)
+        else:
+            print("Private MySQL schema: built from unchanged production SQL; 52 assertions and schema contract passed.", flush=True)
 
-        service_password = uuid.uuid4().hex
         advisor_password = uuid.uuid4().hex
         manager_password = uuid.uuid4().hex
         technician_password = uuid.uuid4().hex
@@ -50,39 +94,34 @@ def main():
             ("mgr_mike", manager_password, "role_manager"),
             ("tech_ben", technician_password, "role_technician"),
         ]
-        statements = [f"CREATE USER 'shop_service'@'localhost' IDENTIFIED BY '{service_password}';"]
+        statements = []
         for user, password, role in principals:
             statements += [f"CREATE USER '{user}'@'localhost' IDENTIFIED BY '{password}';",
                            f"GRANT '{role}' TO '{user}'@'localhost';",
                            f"SET DEFAULT ROLE '{role}' TO '{user}'@'localhost';"]
-        procedures = [
-            "sp_SetServiceAppointmentStatus", "sp_SetRepairStatus", "sp_CompleteRepair",
-            "sp_OverrideRepairCompletion", "sp_SubmitRepairEstimate", "sp_ExpireRepairEstimate",
-            "sp_DecideRepairEstimate", "sp_FinalizeRepairEstimate", "sp_FinalizeInvoice",
-        ]
-        for procedure in procedures:
-            statements.append(f"GRANT EXECUTE ON PROCEDURE `{database}`.{procedure} TO 'shop_service'@'localhost';")
-        tables = [
-            "ServiceAppointment", "Repair", "Part", "AuditLog", "IndicatorValue", "UserAccount", "UserRolePolicy",
-            "Technician", "DatabasePrincipal", "RoleProcedurePermission", "PrincipalDelegation",
-            "WorkflowState", "WorkflowTransition", "WorkflowTransitionRole",
-        ]
-        histories = ["Customer", "Vehicle", "Technician", "Part", "ServiceAppointment", "Repair",
-                     "RepairEstimate", "EstimateLineItem", "Invoice", "InvoiceLineItem", "PartsUsage"]
-        tables += [name + "History" for name in histories]
-        for table in tables:
-            statements.append(f"GRANT SELECT ON `{database}`.`{table}` TO 'shop_service'@'localhost';")
-        statements += [
-            f"USE `{database}`;",
-            "INSERT INTO DatabasePrincipal (SessionAccount, PrincipalType, UserID) VALUES ('shop_service@localhost','Service',NULL);",
-            "INSERT INTO PrincipalDelegation (SessionAccount, UserID, ProcedureName) "
-            "SELECT 'shop_service@localhost', u.UserID, permission.ProcedureName "
-            "FROM UserAccount u JOIN RoleProcedurePermission permission ON permission.RoleType=u.RoleType "
-            "WHERE u.UserID IN (1,2,3) AND permission.ProcedureName IN (" + ",".join("'"+name+"'" for name in procedures) + ");",
-        ]
-        result = fixture.admin_sql("\n".join(statements), check=False)
-        if result.returncode:
-            raise RuntimeError("Private test account provisioning failed")
+        if not args.gui_setup:
+            result = fixture.admin_sql("\n".join(statements), check=False)
+            if result.returncode:
+                raise RuntimeError("Private test account provisioning failed")
+
+        # Exercise the production provisioner instead of granting a broader
+        # test-only service identity. User IDs come from this disposable DB.
+        if not args.gui_setup:
+            procedures = json.loads((ROOT / 'scripts/service-access-policy.json').read_text())['publicProcedures']
+            approved = fixture.admin_sql(f"USE `{database}`; SELECT JSON_OBJECT('userId',u.UserID,'procedure',p.ProcedureName) "
+                "FROM UserAccount u JOIN RoleProcedurePermission p ON p.RoleType=u.RoleType "
+                "WHERE u.Username IN ('sa_amy','tech_ben','mgr_mike') AND p.ProcedureName IN (" +
+                ','.join("'" + name + "'" for name in procedures) + ');').stdout
+            manifest = fixture.server_dir / 'approved-delegations.json'
+            manifest.write_text(json.dumps([json.loads(line) for line in approved.splitlines()]))
+            provision = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/provision_service.py'),
+                '--mysql', fixture.mysql, '--socket', fixture.socket, '--database', database,
+                '--read-profile', 'operations', '--read-profile', 'metadata', '--read-profile', 'audit',
+                '--read-profile', 'history', '--read-profile', 'appointment-options', '--read-profile', 'gui', '--delegations', str(manifest), '--apply'],
+                env=dict(env, VSM_SERVICE_PASSWORD=service_password), text=True, capture_output=True, timeout=120)
+            if provision.returncode:
+                raise RuntimeError('Private service provisioning failed')
+            print('Private service: exact column grants and approved workflow delegations provisioned by the separate command.', flush=True)
 
         config = fixture.server_dir / "tls.cnf"
         config.write_text("[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n"
@@ -95,19 +134,24 @@ def main():
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         key.chmod(0o600)
         env = {key: value for key, value in os.environ.items()
-               if not key.startswith(("MYSQL_", "WORKFLOW_AUTH_", "VSM_ADMIN_"))}
+               if not key.startswith(("MYSQL_", "WORKFLOW_AUTH_", "OIDC_", "VSM_ADMIN_", "VSM_SERVICE_"))}
         env.update({
             "VSM_WEB_PRIVATE_FIXTURE": "1", "MYSQL_USER": "shop_service", "MYSQL_PASSWORD": service_password,
             "MYSQL_DATABASE": database, "MYSQL_SOCKET_PATH": fixture.socket,
             "VSM_FIXTURE_ADMIN_PASSWORD": fixture.admin_password, "VSM_FIXTURE_ADVISOR_PASSWORD": advisor_password,
+            "VSM_FIXTURE_MANAGER_PASSWORD": manager_password,
             "VSM_FIXTURE_TECHNICIAN_PASSWORD": technician_password,
             "VSM_FIXTURE_TLS_CERT": str(cert), "VSM_FIXTURE_TLS_KEY": str(key), "NODE_EXTRA_CA_CERTS": str(cert),
+            "OIDC_REDIS_URL": f"redis://default:{redis_password}@127.0.0.1:{redis_port}/0",
+            "OIDC_SESSION_SECRET": uuid.uuid4().hex + uuid.uuid4().hex,
+            "VSM_FIXTURE_GUI_SETUP": '1' if args.gui_setup else '0',
         })
-        print("Integration scope: real MySQL + local HTTPS JWKS/test-issued JWTs; production read policy, no external OIDC login.", flush=True)
+        print("Integration scope: real MySQL + private Redis + local HTTPS OIDC code/PKCE flow; no external provider account.", flush=True)
         node = os.environ.get("VSM_TEST_NODE") or shutil.which("node")
         if not node:
             raise RuntimeError("Node.js is required")
-        return subprocess.run([node, "node_modules/vitest/vitest.mjs", "run", "tests/api.integration.test.ts"],
+        suite = 'tests/gui-setup.integration.test.ts' if args.gui_setup else 'tests/api.integration.test.ts'
+        return subprocess.run([node, "node_modules/vitest/vitest.mjs", "run", suite],
                               cwd=ROOT / "web", env=env, timeout=180).returncode
     except Exception as error:
         # Driver/setup exceptions can carry SQL containing generated credentials.

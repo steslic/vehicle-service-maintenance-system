@@ -1,808 +1,204 @@
-# Application service — authenticated reads and workflow actions
+# Operational GUI and application service
 
-Next.js App Router, TypeScript, Tailwind CSS, and `mysql2/promise`. Provides
-OIDC-protected appointments, dashboard metrics, workflow metadata, operational
-audit and temporal version-history reads, plus the existing nine workflow actions.
-The server read policy is implemented and tested against disposable MySQL.
-Deployment still requires real OIDC settings, reviewed subject mappings and
-independently provisioned native service grants. No GUI or provider login UI is
-implemented.
+Next.js App Router, React, TypeScript and Tailwind CSS provide the operational
+workspace. Protected Node.js API routes use the existing MySQL service and stored
+procedures. Sign In / Sign Out use OIDC Authorization Code with S256 PKCE and
+encrypted server-side Redis sessions; users do not paste tokens into the GUI.
 
-## Local setup
+## Features
 
-Use Node.js 24 LTS and npm (also supported: Node 22.12+ in the 22.x line or 26+).
-From this directory:
+| Screen | Route | Behavior |
+| --- | --- | --- |
+| Dashboard | `/dashboard` | Daily appointments, repairs/completions, finalized invoice value, low inventory and status breakdowns; metrics open filtered lists. |
+| Operational lists | `/appointments`, `/repairs`, `/parts`, `/invoices` | Authorized filters, sorting, paged virtual grids and record-detail links. |
+| Record details | `/<resource>/<recordId>` | Metadata-driven fields and eligible status actions; parts are read-only. |
+| New appointment | `/appointments/new` | Paged customer/vehicle/technician dropdowns, user-entered details, validation and confirmation. |
+| Operational log | `/audit` | Manager-only events and safely published rejected-attempt summaries. |
+| Record history | `/history` | Manager-only versions, snapshots, validity and before/after values. |
+| Temporal trail | `/audit-trail` | Manager-only successful changes with EventID cursor navigation. |
+
+`/` redirects to `/dashboard`. Technicians use assigned appointments; the dashboard
+and other shop-wide lists are restricted. Service Advisors and Managers can use
+operational screens; audit/history require a Manager. Actions additionally depend
+on current workflow state, role entitlement, native EXECUTE and exact delegation.
+
+Screens and validation come from the existing workflow and INDICATOR/VALUE
+catalogs. Grids fetch viewport-sized API pages, render visible rows and keep a
+bounded cache; they never preload a business table. URL filters/bookmarks, refresh,
+loading/empty/error states and responsive layouts are shared components. Writes
+require confirmation where appropriate and are never automatically retried.
+See [metadata, supported forms and grid behavior](../docs/gui-metadata.md).
+
+## Getting started
+
+### Database provisioning
+
+For a new development database, follow the single
+[automated fresh GUI setup command](../docs/gui-metadata.md#automated-fresh-database-setup)
+from the repository root. `scripts/setup_gui.py` coordinates the unchanged builder
+and provisioner, seeds all 120 GUI definitions, selects seven read profiles, resolves
+employees by verified username, and verifies seven EXECUTEs and ten delegations.
+Passwords are supplied privately; no separate GUI activation or edited ID manifest
+is needed for that path.
+
+The command requires an absent database, approved setup-account scope and unused
+project native account/role names. MySQL principals are server-wide: it refuses
+an occupied project namespace rather than repointing the current service. For an
+existing database, use the separately approved
+[maintenance/provisioning procedure](../docs/gui-metadata.md#existing-database-installation).
+Never rebuild an existing database merely to repair GUI access, reset credentials,
+reuse human roles for the service, or bypass schema/definer validation.
+
+### Local development
+
+Use Node.js 24 and npm; [package.json](package.json) lists other supported runtimes.
+Database setup requires the project's supported MySQL tools and authorized owner/
+admin accounts. Browser login also needs your real OIDC provider, a dedicated
+Redis 6.2+ store, reviewed subject mappings and trusted HTTPS.
+
+From the repository root:
+
+```bash
+cd web
+npm ci
+test -f .env.local || cp .env.example .env.local
+```
+
+Fill the private configuration described below, then run from `web/`:
+
+```bash
+npm run auth:check
+npm run dev -- --experimental-https
+```
+
+Open **https://localhost:3000/dashboard**, trust the development certificate and
+select **Sign In**. A successful callback returns to the dashboard. Plain
+`npm run dev` does not enable HTTPS. Restart Next.js after environment changes.
+
+## Configuration
+
+[.env.example](.env.example) is the variable template. Keep `.env.local` and private
+keys ignored; never commit credentials or use `NEXT_PUBLIC_*` for service secrets.
+The application accepts only `MYSQL_USER=shop_service`, with no admin, owner or
+native-person fallback.
+
+| MySQL setting | Requirement |
+| --- | --- |
+| `MYSQL_PASSWORD`, `MYSQL_DATABASE` | Current private service password and the exact installed schema. Select the new name after fresh setup; the template name is not proof of a local database. |
+| `MYSQL_SOCKET_PATH` or `MYSQL_HOST` | Choose exactly one transport. Use a confirmed absolute Unix socket for local development. `localhost` as HOST still means TCP. |
+| `MYSQL_PORT`, `MYSQL_SSL_CA` | TCP port defaults to 3306. Non-loopback TCP requires a trusted PEM CA with certificate/hostname verification. Leave TCP settings empty for a socket. |
+| `MYSQL_POOL_SIZE` | 1–20, default 5 per Node process; budget separately for pooled reads and fresh concurrent writes across replicas. |
+
+For the nine `OIDC_*`/`WORKFLOW_AUTH_*` variables, exact Auth0 settings, callback/
+logout URLs, Redis ACLs and HTTPS deployment, follow the
+[authentication configuration guide](../docs/web-authentication.md). The API audience
+is not the web Client ID; provider subjects must map to verified database employees,
+not assumed sample IDs. `auth:check` checks syntax only, not connectivity, credentials
+or grants. For production-mode environment selection use
+`npm run auth:check -- --production`.
+
+## Architecture and security
+
+The request path is: React components → protected App Router API → verified
+OIDC subject/current database read scope → parameterized service queries or an
+allowlisted public stored procedure. Database modules are `server-only`; the browser
+receives neither MySQL credentials nor access tokens.
+
+Read policy comes from [read-policy.json](src/lib/server/read-policy.json). Current
+roles, active technician profiles and Service registration are resolved with the
+data/count snapshot; signed role claims and client-selected actor IDs have no
+authority. Stored procedures independently enforce native permissions, exact
+person/procedure delegation, protected actor context and business rules.
+
+Screen definitions cannot expand fixed SQL/privacy projections or select arbitrary
+procedures. HttpOnly/Secure/SameSite cookies contain opaque identifiers; Redis
+holds encrypted tokens. Origin checks protect cookie writes. Secret/header/callback
+logging must be redacted. Missing configuration and authorization fail closed.
+
+The [API reference](../docs/web-api.md) covers all endpoints, filters, pagination,
+response fields, roles and errors. In particular:
+
+- Daily revenue is **finalized invoice value by InvoiceDate**, not cash receipts;
+  no currency or accounting policy is invented.
+- AuditLog, record versions and successful temporal events remain separate, with
+  reviewed privacy projections and unknown attribution preserved.
+- The temporal API calls only the protected audit wrapper; its Manager delegation
+  does not grant unrestricted history access.
+- A timeout or lost mutation response may follow a committed operation. Refresh
+  and reconcile before resubmission; browser cancellation does not prove rollback.
+
+Authoritative references: [GUI setup/catalog](../docs/gui-metadata.md),
+[account/grant boundaries](../docs/build-accounts.md),
+[identity/delegation](../docs/reference-and-identity.md),
+[protected audit reader](../docs/audit-reader-service-design.md), and
+[native procedure/error contracts](../docs/procedure-operations.md).
+
+## Development and testing
+
+Run npm commands from `web/`. Disposable integration tests need Python 3, MySQL
+client/server binaries, Redis and OpenSSL. Browser tests need Playwright Chromium.
+On a clean checkout, build before checking TypeScript to generate Next route types.
+
+| Command | Scope |
+| --- | --- |
+| `npm test` | Unit/component tests; mocks are identified in test files. |
+| `npm run test:integration` | Real disposable MySQL/Redis/HTTPS OIDC tests of the wider existing API. |
+| `npm run test:gui-setup` | The production fresh-setup command followed by GUI readiness and authorized/unauthorized API operations with the exact seven-procedure/ten-pair policy. |
+| `npm run build` | Production Webpack build; no live database/provider credentials required. |
+| `npm run typecheck` | TypeScript, including generated routes. |
+| `npx playwright install chromium`, then `npm run test:browser` | Real browser rendering/scrolling tests with mocked UI transport and deployment settings blanked. |
+| `npm run test:db` | Optional **live, read-only** connectivity check using the configured service and `.env.local`; not a schema/authorization audit. |
+
+The integration runners accept executable overrides `MYSQL_BIN`, `MYSQLD_BIN`,
+`REDIS_SERVER_BIN` and `VSM_TEST_NODE`, not an installed socket/database or production
+credentials. They create and clean up private services and ephemeral credentials.
+Tests verify local protocol behavior, not an external provider or deployed proxy.
+See [database tests and CI](../README.md#tests-and-ci), the
+[integration runner](tests/support/run_mysql_integration.py) and
+[CI workflow](../.github/workflows/database-ci.yml) for full coverage and tooling.
+
+## Deployment
+
+Deploy a Node server behind trusted HTTPS; this application is not an Edge or
+static-export service. From `web/`:
 
 ```bash
 npm ci
-cp .env.example .env.local
-# Edit .env.local with your confirmed database settings and existing service secret.
-npm run dev
-```
-
-Open `http://localhost:3000`. Environment files containing credentials are ignored
-by Git. Never send MySQL credentials to the browser or put secrets in command
-arguments or `NEXT_PUBLIC_` variables. Workflow API callers send an issuer-provided
-access token in the Authorization header; tokens must not be logged or placed in
-URLs. Restart the server after changing configuration.
-
-| Variable | Meaning |
-| --- | --- |
-| `MYSQL_USER` | Required: `shop_service`, the intended native service login. Other logins, including setup/admin/demo users, are rejected. |
-| `MYSQL_PASSWORD` | Required: the existing service account's nonempty password. No fallback. |
-| `MYSQL_DATABASE` | Required: explicitly select the installed schema; the repository default is `vehicle_service_maintenance`. Disposable builds can have a `vsm_dev_*` name. |
-| `MYSQL_SOCKET_PATH` | Absolute path to the explicitly confirmed Unix socket. Configure this or `MYSQL_HOST`, never both. |
-| `MYSQL_HOST` | TCP hostname, only when not using a socket. There is no implicit host. |
-| `MYSQL_PORT` | TCP port, default `3306`; leave empty for a socket. |
-| `MYSQL_SSL_CA` | PEM CA certificate for verified TLS; required for non-loopback TCP, optional for loopback, empty for a socket. Use a quoted multiline value in the env file. |
-| `MYSQL_POOL_SIZE` | Optional maximum per process: `1`–`20`, default `5`. Account for all worker processes/replicas when sizing MySQL capacity. |
-| `WORKFLOW_AUTH_ISSUER` | Exact trusted HTTPS issuer for workflow API access tokens. No discovery from browser/token URLs. |
-| `WORKFLOW_AUTH_AUDIENCE` | Dedicated API audience issued by that provider, not an interactive login client ID. |
-| `WORKFLOW_AUTH_JWKS_URL` | Reviewed HTTPS public signing-key endpoint from the provider's configuration. |
-| `WORKFLOW_AUTH_SUBJECTS_JSON` | Server-only JSON object mapping exact verified `sub` strings to reviewed existing integer `UserAccount.UserID` values. No default subjects or fixture identities. Empty object maps nobody. |
-
-The repository's [installation instructions](../README.md#fresh-installation)
-select a Unix socket explicitly. They do not establish a universal socket path or
-confirm a locally installed database. `localhost` in the TCP setting means TCP;
-mysql2 uses a socket only when `MYSQL_SOCKET_PATH` is set.
-
-## Service account and current setup blocker
-
-The repository does **not** automatically provision `shop_service`. Its native
-login, restricted role, principal registration, and delegation appear only in the
-[service setup example](../docs/reference-and-identity.md#service-setup-example).
-The optional demo accounts are people, not service accounts. No local environment
-file was present when this stage was implemented. Live service-account connectivity
-and grants therefore remain unverified; a socket's existence does not prove either.
-
-Before live validation:
-
-1. Confirm the intended existing MySQL instance, its socket (or TCP address), and
-   exact schema name. Fill in those values in `.env.local`.
-2. Obtain the existing `shop_service` secret through your local secret-management
-   process and put it only in `.env.local` or server runtime environment variables.
-3. Connect **as the service**, using a password prompt, to inspect its own identity
-   and native/default-role grants. Substitute the confirmed socket and schema:
-
-   ```bash
-   /usr/local/mysql/bin/mysql --no-defaults --protocol=SOCKET \
-     --socket=/absolute/confirmed/mysql.sock --user=shop_service -p \
-     --database=vehicle_service_maintenance
-   ```
-
-   ```sql
-   SELECT USER(), CURRENT_USER(), CURRENT_ROLE(), DATABASE();
-   SHOW GRANTS;
-   SELECT 1 AS ok;
-   ```
-
-4. If the login, default role, or service registration is missing, have the database
-   owner review and perform the linked **explicit service setup** for the selected
-   database and exact session host. The documented example creates `shop_service`,
-   `shop_service_calls`, assigns/defaults that role, grants only its three named
-   public procedure EXECUTEs, registers a `DatabasePrincipal` of type `Service`
-   with NULL `UserID`, and adds separately reviewed per-person/per-operation
-   `PrincipalDelegation` rows. Replace its sample database/password and review
-   actor mappings; do not copy fixture actor IDs into a real deployment. Do not
-   rerun CREATE statements against existing principals or silently broaden grants.
-5. Verify effective role grants with the database owner. No global/admin privileges,
-   grant options, business-table DML, internal routine EXECUTE, or policy/context/
-   audit/history writes are appropriate. The health probe needs no table SELECT
-   and invokes no stored procedure; the login must be permitted to select the
-   configured schema. The example's schema-scoped routine grants provide access.
-6. Run `npm run test:db`, then request `/api/health` from the running app.
-
-No account, grant, delegation, or database SQL was changed by this application.
-The application never uses root, admin, developer, or a demo-person login as a
-fallback. Review the policy and read dependencies below before provisioning read
-grants; health success alone does not authorize business reads.
-
-## Read-authorization policy
-
-[read-policy.json](src/lib/server/read-policy.json) is the versioned, server-only
-role/scope matrix. It follows the existing native role boundaries in
-`sql/08_application_security.sql`: technician assignment views, advisor/manager
-business reads, shared indicator discovery, and manager-only audit access.
-It grants no write authority. Policy changes require source review and deployment;
-there is no browser policy input, runtime enable-all flag, or default role.
-
-| Current database role | Appointments | Dashboard | Workflow metadata | Audit events | Temporal history |
-| --- | --- | --- | --- | --- | --- |
-| Service Advisor | Shop-wide | Shop-wide | Filtered transitions | Denied | Denied |
-| Technician | Assigned technician only | Denied | Filtered transitions | Denied | Denied |
-| Manager | Shop-wide | Shop-wide | Filtered transitions | Shop-wide | Shop-wide |
-| Unknown/unlisted | Denied | Denied | Denied | Denied | Denied |
-
-Every protected read has two independent checks:
-
-1. Verify the OIDC access token and map its exact subject through the server-only
-   subject map. Query parameters, headers, cookies and signed role/user/technician
-   claims cannot select the person or their authority.
-2. In the **same read-only REPEATABLE READ transaction as the data**, resolve the
-   mapped `UserAccount` through `UserRolePolicy` and require the actual SQL
-   `USER()` to be a registered `DatabasePrincipal` of type `Service` with NULL
-   `UserID`. Apply the policy to the canonical database role. Profiles requiring
-   a technician must have a currently active linked technician; other profiles
-   must have NULL `TechnicianID`. Missing, ineligible or unlisted profiles deny.
-
-The functions in `read-access.ts` return an identity context, not a permission
-grant. Every reader requires that context and uses `authorizedReadSnapshot` to
-check its resource and resolve scope before selecting data. There is no database
-role/profile cache. The next request observes committed role/profile changes even
-with the same valid token; an in-flight transaction retains its consistent
-snapshot. Short JWT lifetime and server mapping removal apply separately to
-provider identity revocation; there is no token introspection.
-
-Technician appointment queries bind the resolved technician ID into **both** the
-count and page WHERE clauses. They never accept a browser-selected technician.
-The `USER()`-filtered `vw_MyAppointments` identifies a native person login, so
-querying it as the shared service cannot identify the OIDC person. The explicit
-filter implements its assignment boundary; integration tests compare returned IDs
-and counts against that native view using a separate technician fixture login.
-Shop-wide dashboard metrics remain denied to technicians.
-
-Workflow metadata admits all three roles but intersects transitions with current
-`WorkflowTransitionRole`, `RoleProcedurePermission` and exact service/person/
-procedure `PrincipalDelegation` rows. These mutation delegations restrict action
-discovery; they do **not** independently grant business, audit or history SELECT.
-Missing delegations can yield an empty transition array without revoking otherwise
-authorized reads. Workflow procedures remain authoritative for writes.
-
-### Native service read dependencies
-
-The documented service setup example is EXECUTE-only and does not provision this
-read interface. The database owner must review the matrix and grant `shop_service`
-(or its dedicated default role) SELECT on only the columns actually referenced by
-these readers in the selected schema. The following is a dependency inventory,
-not a request for schema-wide SELECT or human role membership:
-
-| Reader | Required SELECT objects in addition to the common profile check |
-| --- | --- |
-| Common profile check | `UserAccount` (`UserID`, `RoleType`, `TechnicianID`), `UserRolePolicy` (`RoleType`, `RequiresTechnician`), `Technician` (`TechnicianID`, `ActiveStatus`), `DatabasePrincipal` (`SessionAccount`, `PrincipalType`, `UserID`) |
-| Appointments | `ServiceAppointment`: projected IDs, date/time, status, duration; technician predicate column |
-| Dashboard | `ServiceAppointment` date/status; `Repair` date/completion/status; `Part` inventory/minimum columns |
-| Metadata | `WorkflowState`, `WorkflowTransition`, `WorkflowTransitionRole`, `IndicatorValue`, `RoleProcedurePermission`, `PrincipalDelegation`, and the common `UserAccount` columns |
-| Audit | `AuditLog` projected actor/action/time/entity/change columns; `IndicatorValue` catalog lookup |
-| History | The 11 business `<Table>History` tables listed below; version/validity/event-link/actor fields, record keys and the reviewed projections in `history-sources.ts` |
-
-No raw policy table, full user list, SQL account/session details, contact fields,
-free text or arbitrary history/audit JSON is returned. Native SELECT is checked
-independently by MySQL: missing table/column rights yield sanitized `403`, without
-retries under an elevated identity. Existing manager rights on `vw_AuditTrail`
-do not grant the service direct history SELECT. No new schema, SQL routine,
-privileged helper, native grant, user or production data is installed by this
-change. Configure only the read resources intended for the deployment; denied or
-unprovisioned resources stay unavailable.
-
-| Read request state | Response |
-| --- | --- |
-| Missing/unavailable provider configuration | `503 AUTHENTICATION_UNAVAILABLE` |
-| Configured provider, missing/invalid/expired token | `401` with `WWW-Authenticate: Bearer` |
-| Unmapped subject, invalid profile/service registration, denied role/scope, or native read denial | `403 FORBIDDEN` |
-| Malformed policy document | `503 READ_AUTHORIZATION_UNAVAILABLE` |
-| Authorized request with invalid filters/pagination | Structured `400 INVALID_*` |
-| Connection/login/query failure | `503 DATABASE_UNAVAILABLE` |
-| Authorized request with configured native SELECT | `200` with projected data |
-
-OIDC verification precedes all input parsing and database access. Pure syntax
-validation follows verified identity and can return `400` before database role
-resolution. Catalog validation and data queries occur after the snapshot policy
-check. All read responses are uncached. SQL, secrets and internal grant details
-are never serialized or logged.
-
-## Endpoints
-
-Except for health, examples require a real API access token. To keep it out of
-command arguments, make `WORKFLOW_ACCESS_TOKEN` available through your local secret
-process and use this example from `web/` (change the path/query as needed):
-
-```bash
-node --input-type=module - <<'JS'
-const token = process.env.WORKFLOW_ACCESS_TOKEN;
-if (!token) throw new Error('Supply a real API access token through the environment.');
-const response = await fetch('http://localhost:3000/api/appointments?page=2&pageSize=25', {
-  headers: { Authorization: `Bearer ${token}` },
-});
-console.log(response.status, await response.json());
-JS
-```
-
-The curl examples below illustrate URLs only; without a token they receive `401`
-when authentication is configured, or `503` when it is not. Use HTTPS outside
-local development.
-
-### `GET /api/health`
-
-```bash
-curl -i http://localhost:3000/api/health
-```
-
-`GET /api/health` is an intentionally unauthenticated, minimal readiness check.
-Each request runs `SELECT 1 AS ok` against the configured database through the
-service pool. It returns `200` with `{"status":"ok"}` only after a successful
-probe. Configuration, login, connection, timeout, and pool-capacity failures return
-`503` with:
-
-```json
-{"error":{"code":"DATABASE_UNAVAILABLE","message":"Service temporarily unavailable."}}
-```
-
-Both responses include `Cache-Control: no-store`. No SQL errors, grants, accounts,
-hostnames, schema names, or credentials are returned or logged. Health success
-proves connectivity to the configured schema, not application schema compatibility,
-actor registration, business authorization, or least-privilege grant correctness.
-
-### `GET /api/appointments?page=1&pageSize=25`
-
-```bash
-curl -i 'http://localhost:3000/api/appointments?page=2&pageSize=25'
-```
-
-Advisors and managers receive shop-wide records; technicians receive only their
-currently assigned appointments. The success contract is:
-
-| Field | Meaning |
-| --- | --- |
-| `records` | Requested page only: `appointmentId`, `vehicleId`, `technicianId`, `appointmentDateTime`, `status`, `estimatedDuration`. No customer contact/provenance details. |
-| `total` | Exact row count from MySQL `COUNT(*)`, converted without integer precision loss. |
-| `page` | Positive integer, default `1`. |
-| `pageSize` | Positive integer from `1` to `100`, default `25`. |
-
-Pagination rejects zero, negative, fractional, empty, nonnumeric, repeated, unsafe
-integer, and overflowing offset values with structured `400 INVALID_PAGINATION`
-after identity verification. An unavailable identity integration always takes
-precedence, including for invalid pagination. Pages beyond the total return an
-empty array with the actual total. MySQL applies prepared `LIMIT ? OFFSET ?`;
-ordering is `AppointmentDateTime ASC, AppointmentID ASC`, including a unique tie
-breaker. No complete table is loaded into application memory. Count and page
-queries share one read-only repeatable-read transaction with the profile check. Separate HTTP requests
-can observe later data changes and shifted offsets; this is not a cursor API.
-
-`appointmentDateTime` preserves the stored MySQL DATETIME string, without inventing
-an offset or converting scheduled wall-clock values.
-
-### `GET /api/dashboard`
-
-```bash
-curl -i http://localhost:3000/api/dashboard
-```
-
-Advisors and managers may read these shop-wide metrics. Technicians receive
-`403`; there is no partial dashboard that could leak shop-wide aggregates.
-The success contract is:
-
-| Field | Database definition |
-| --- | --- |
-| `date`, `timeZone` | One captured MySQL `UTC_DATE()` formatted `YYYY-MM-DD`; report calendar is `UTC`. |
-| `daily.appointmentsScheduled` | Appointments whose `AppointmentDateTime` falls in the report day, including every status. This is the scheduled day, not the booking/creation day. |
-| `daily.appointmentsByStatus` | Counts for that day grouped by the stored appointment `Status`, ordered by status. |
-| `daily.repairsDated` | Repairs whose `RepairDateTime` falls in the report day. The schema has no repair creation timestamp, so this metric does not claim creation time. |
-| `daily.repairsCompleted` | Repairs with `CompletionDateTime` in the report day. |
-| `repairsByStatus` | All-time repair counts grouped by stored `Status`, ordered by status. |
-| `lowInventoryParts` | Parts with `QuantityOnHand < MinimumInventoryLevel`, matching existing report RQ-04, including inactive parts. |
-
-All day ranges are half-open (`>= date`, `< date + 1 day`) and bind the captured
-date as parameters. No `DATE(column)` filter obscures the appointment date index.
-The same captured date is used even if midnight passes between queries. The
-report compares stored DATETIME values against UTC calendar bounds; it does not
-reinterpret existing local scheduling data. Confirm the deployment's scheduling
-time convention before enabling the report. Statuses come from database grouping,
-with no workflow-state or role-permission lists embedded in the API. Empty data
-produces zero counts and empty status arrays. All metrics share one snapshot;
-no individual repairs, parts, customer details, or financial amounts are returned.
-
-All protected routes disable caching and use the Node runtime. Failed reads roll
-back; a connection whose setup or rollback fails is destroyed rather than returned
-to the pool. Native table/column/procedure access denials return sanitized
-`403 FORBIDDEN`; connection/login/query failures return sanitized
-`503 DATABASE_UNAVAILABLE`. Driver errors are neither serialized nor logged.
-
-### `GET /api/metadata`
-
-```bash
-curl -i http://localhost:3000/api/metadata
-```
-
-All three supported roles may read this catalog; available transitions are
-filtered to the verified person's current database permissions and delegation.
-There are no supported query parameters, and none select a role or user.
-The success contract is:
-
-| Field | Meaning |
-| --- | --- |
-| `states` | Workflow states with `entityType`, `status`, `indicatorName`, catalog `description`/`displayOrder`, and boolean `isInitial`, `isTerminal`, `locksFinancialContent`. Ordered by entity, catalog display order, then status. |
-| `transitions` | Eligible policy edges with `entityType`, `fromStatus`, `toStatus`, `procedureName`, catalog `description`, and boolean `requiresReason`. Ordered by entity, source, destination, procedure. |
-| `indicatorValues` | `indicatorName`, `valueCode`, `description`, and `displayOrder` from the status domains referenced by `WorkflowState.StatusIndicator`. Ordered by indicator, display order, then code. |
-
-States and status-domain values are descriptive catalogs; transitions are filtered
-to the mapped person's database role. A profile check uses `UserRolePolicy` and
-active technician requirements, and verifies the original SQL session is a
-registered service. Transition discovery intersects `WorkflowTransitionRole`,
-`UserAccount`, `RoleProcedurePermission`, and the exact service/person/procedure
-`PrincipalDelegation`. An ineligible person or unregistered service gets `403`;
-an eligible person with no matching transitions gets an empty transition array.
-The frontend receives neither the full role matrix nor other users' identity data.
-All reads share one read-only snapshot, and no catalog or identity is cached.
-
-Workflow states and transition edges come from SQL. Read permissions are declared
-in the separate server policy; transition permissions remain database-driven. The metadata query derives relevant indicator domains from the database
-rather than dumping `user_role`, `principal_type`, or all procedure codes. This
-endpoint currently supplies workflow **status** catalogs, not every reference
-domain such as repair types. A frontend can match a record's current state to the
-returned source states, render catalog labels, and request a reason where required.
-The nine workflow actions are documented below. Discovery is advisory: native EXECUTE,
-record ownership/current state, protected procedure context, independent W1–W4
-rules, and business prerequisites must still be checked by the operation. Metadata
-does not prove that a particular action will succeed or authorize a write.
-
-### `GET /api/audit`
-
-```bash
-curl -i 'http://localhost:3000/api/audit?entityType=Repair&entityId=11&page=1&pageSize=25'
-curl -i 'http://localhost:3000/api/audit?entityType=Part&page=2&pageSize=25'
-```
-
-This resource requires a current manager profile, separately from business or
-metadata access. A shared service credential alone grants no human audit scope.
-
-This endpoint reads the existing **operational `AuditLog`**, including recorded
-rejected attempts. Its success contract is `records`, `total`, `page`, `pageSize`:
-
-| Record field | Meaning |
-| --- | --- |
-| `auditId` | Existing `AuditLogID`. |
-| `actor` | `{ "userId": <verified stored UserID> }`, or NULL when attribution is unknown/unverified. No actor is inferred from request payloads or sessions. |
-| `action`, `timestamp` | Stored operation and database UTC DATETIME string. |
-| `entityType`, `entityId` | Stored `AffectedEntity` and `AffectedRecordID`; record ID can be NULL when unknown. |
-| `previousValue`, `newValue` | Limited change projection, or NULL for absent payloads/rejected attempts. |
-
-`entityType` is optional; when supplied it must be a nonblank value of at most
-100 characters and exist in `IndicatorValue`'s `audit_entity` domain. No entity
-allowlist is hard-coded. `entityId` is optional but requires `entityType`; it must
-be a positive integer up to `2147483647`, matching the operational log's SQL INT.
-Repeated filters, malformed IDs, and unknown entity types return structured
-`400 INVALID_AUDIT_FILTER` after identity verification (catalog membership is checked after authorization). IDs are interpreted within their
-entity type, not as global record keys. Omitting both filters lists the authorized
-operational log. Valid filters with no records return an empty page with total 0.
-Composite temporal identifiers are not accepted by this operational endpoint.
-
-Pagination uses the shared defaults (`page=1`, `pageSize=25`), maximum page size
-100, positive safe integers, overflow checks, and structured validation errors.
-Filters are bound parameters in both the MySQL count and page queries. Data rows
-use `LIMIT ? OFFSET ?`, ordered by `Timestamp DESC, AuditLogID DESC` with a unique
-tie breaker. Count and page share one read-only repeatable-read snapshot; no full
-log is loaded before pagination. Independent requests can observe new records and
-shifted offsets. The existing entity/record/time index is preserved; unfiltered
-counts and deep offsets can still be costly. No new indexes or SQL changes are made.
-
-Change fields are restricted to the existing structured audit keys `Status`,
-`AppointmentDateTime`, `EstimatedDuration`, `CompletionDateTime`, `QuantityOnHand`,
-`QuantityUsed`, and `CompletionMode`. SQL projects only these keys, then the server
-enforces the same response field boundary. Unavailable/NULL keys are omitted;
-an existing payload with no permitted fields becomes `{}`. This is a partial
-projection and does not distinguish missing fields from fields cleared to NULL.
-All details for action `Rejected` are suppressed because request values may be
-unvalidated. No customer contacts, names, login/session identifiers, free-text
-descriptions/reasons, financial values, diagnostic messages, request bodies, or
-arbitrary JSON properties are returned. Raw evidence remains in the database.
-
-The separate [temporal audit reader](../docs/temporal-audit.md#denormalized-read-interface-and-pagination)
-(`sp_ListAuditTrail`) returns successful row-version changes with composite JSON
-keys and cursor pagination. It is intentionally not merged with operational log
-entries, initial observations, or rejected attempts. This endpoint does not provide
-complete temporal history, point-in-time reconstruction, or a full security audit.
-
-### Audit Trail requirements review
-
-Against the professor's requirements supplied for this task, `/api/audit` alone
-is insufficient: it reports operational/security events rather than the mirrored
-record versions required for the Audit Trail screen. It remains available for
-that operational purpose. The new `/api/history` is the separate data foundation
-for the temporal Audit Trail screen; no GUI is built by this change.
-
-| Requirement | Existing database evidence and endpoint behavior |
-| --- | --- |
-| Mirrored core business records | The SQL has 17 `<Table>History` tables preserving original source columns. `/api/history` reads 11 core business histories, not `AuditLog`. |
-| Preserved record versions | `HistoryID`, `HistoryVersion`, `HistoryOrigin`, and start/end event links identify observed or changed versions. The endpoint returns versions, including initial snapshots and subsequently deleted records. |
-| Validity periods | Each history has nullable `HistoryValidFrom`, nullable `HistoryValidTo`, and required `HistoryRecordedAt`. All are preserved without inventing unknown initial validity. |
-| Actor/timestamp | Version opening and closing person IDs and timestamps are returned when stored. Unknown/system person attribution stays NULL. Private SQL login/session details are withheld. |
-| Previous/new values | Prior and current history rows provide limited before/after values, linked through actual event IDs. NULL-valued fields remain NULL, so an explicit cleared value is distinguishable from an omitted private field. |
-| Search and server pagination | Required entity type, optional complete record key, SQL count and bounded page in one read-only snapshot. |
-
-The inspected `vw_AuditTrail` already denormalizes successful temporal events into
-before/after payloads, and `sp_ListAuditTrail` paginates those events. They do not
-expose version-validity columns or initial observation rows. Selecting the mirror
-tables directly lets this endpoint return both without creating a new view, table,
-procedure, or migration. The event view's raw payloads also contain personal data,
-so it must not simply be serialized into a web response.
-
-### `GET /api/history`
-
-```bash
-curl -i 'http://localhost:3000/api/history?entityType=Repair&recordId=11&page=1&pageSize=25'
-# Browse an entity's recorded versions without restricting the record key:
-curl -i 'http://localhost:3000/api/history?entityType=Part&page=1&pageSize=25'
-# A composite key requires all components, not just its parent estimate ID:
-curl -i --get http://localhost:3000/api/history \
-  --data-urlencode 'entityType=EstimateLineItem' \
-  --data-urlencode 'recordId={"EstimateID":8,"LineNumber":2}'
-```
-
-This manager-only resource reuses the verified OIDC identity, resource-specific
-snapshot policy check, error, no-store and pagination helpers. Browser-supplied
-roles and actors cannot grant access.
-
-`entityType` is required and case-sensitive. Supported entities/record keys are:
-
-| Entity | Record key |
-| --- | --- |
-| `Customer` | `CustomerID` |
-| `Vehicle` | `VehicleID` |
-| `Technician` | `TechnicianID` |
-| `Part` | `PartID` |
-| `ServiceAppointment` | `AppointmentID` |
-| `Repair` | `RepairID` |
-| `RepairEstimate` | `EstimateID` |
-| `EstimateLineItem` | `{EstimateID, LineNumber}` |
-| `Invoice` | `InvoiceID` |
-| `InvoiceLineItem` | `InvoiceLineItemID` |
-| `PartsUsage` | `PartsUsageID` |
-
-`recordId` is optional. Single-column keys accept a positive SQL INT up to
-`2147483647` or a JSON object containing exactly that key and a numeric value.
-Composite keys require the complete JSON object with no extra fields. IDs must
-be positive; `LineNumber` accepts the signed SQL INT range because the actual
-schema has no positivity check on that column. Malformed/duplicate parameters,
-unsupported entities, wrong key names/types, excessive input, and incomplete
-composite keys return `400 INVALID_HISTORY_FILTER` after identity verification.
-Entity names select only fixed, reviewed table/column definitions in
-[history-sources.ts](src/lib/server/history-sources.ts); browser input is never
-interpolated as a SQL identifier. All record-key values and page bounds are bound
-parameters. This registry describes schema and privacy scope, not role permissions.
-
-The success envelope is `records`, `total`, `page`, and `pageSize`. The existing
-defaults are page 1/size 25, with maximum size 100 and safe-integer/overflow checks.
-`total` counts **versions**, not operations or distinct business records. A
-missing record or page beyond the result set returns an empty array with the
-actual total. Record fields are:
-
-| Field | Stored meaning |
-| --- | --- |
-| `entityType`, `recordId` | Business entity and complete stored primary-key object. |
-| `historyId`, `version`, `origin` | Mirrored version ID, per-key version number, and `Snapshot`/`Insert`/`Update` origin. BIGINT values are decimal strings to preserve precision. |
-| `actor`, `timestamp` | `{userId}` from `HistoryUserID`, or NULL; timestamp is the stored `HistoryRecordedAt` UTC DATETIME(6) string. For Snapshot this is an observation time, not a fabricated creation event. |
-| `validFrom`, `validTo`, `isCurrent` | Stored half-open validity bounds and current-version flag. NULL `validFrom` is unknown; NULL `validTo` means the version has not been closed. |
-| `startEventId`, `endEventId` | Available temporal event links as decimal strings, or NULL. No context/session identifiers are returned. |
-| `previousVersion` | Prior history ID, version, and validity bounds if an actual event-linked predecessor exists; otherwise NULL. |
-| `previousValue`, `newValue` | Privacy-limited predecessor and stored version contents. Initial observations and insertions have no predecessor. SQL NULL column values are preserved in the selected fields. |
-| `closure` | NULL while open; otherwise stored closing operation, `HistoryValidTo` timestamp, and closing `{userId}` or NULL. |
-
-The endpoint returns a **version timeline**, not one row per mutation event.
-Deletion closes the last version rather than inserting a synthetic empty version:
-its contents remain in `newValue`, `isCurrent` becomes false, and
-`closure.operation` is `Delete` with the available deleting actor/time. An update
-can close an earlier Snapshot without inventing that Snapshot's original actor
-or start time. An insertion after deletion has no predecessor even when its
-version number continues the old key's sequence. Before/after links use
-`previous.HistoryEndEventID = current.HistoryStartEventID`, rather than assuming
-version minus one or joining by the current primary key; this preserves evidence
-when a key changes. Key filters match the stored key exactly. A search spanning a
-rename should consider both keys; the response does not automatically follow an
-entire renamed-key lineage.
-
-SQL first counts matching versions, then selects at most `pageSize` history IDs
-using `HistoryRecordedAt DESC, HistoryID DESC`. Only that bounded page is joined
-to the mirrored rows and their indexed predecessors. All queries use one
-read-only repeatable-read transaction. Independent requests can observe later
-changes and shifted offsets; entity-wide sorting and deep offsets can still cost
-database work. This does not materialize the full history in application memory
-or sort the full denormalized UNION view to serve a page.
-
-Privacy projections cover business keys, relevant state/date/quantity fields,
-vehicle make/model/year, and repair category/labor hours. The exact projection
-is in `history-sources.ts`, checked against the authoritative SQL by focused tests.
-Contacts, names, VINs, personal login information, free-text descriptions/reasons,
-financial amounts, and arbitrary JSON fields are not selected into payloads or
-returned. Customer values therefore show only their record key; other changes
-remain redacted. User/security/reference histories are intentionally outside this
-endpoint's current scope; they are not missing from the database.
-
-The database supports the described core temporal requirement, with explicit
-limits: initial snapshots cannot recover pre-observation values, original actors,
-or unknown prior validity; there are no mirrored histories for the three workflow
-policy tables; and native account/grant changes are outside the temporal model.
-This endpoint does not fabricate those records or claim a complete security audit.
-Authenticated reads require the deployment settings and native grants described
-above. Current manager grants
-on `vw_AuditTrail`/`sp_ListAuditTrail` do not grant `shop_service` direct SELECT on
-these history tables. A database owner must review least-privilege access
-separately. No grants, procedures, views, histories, triggers, or production SQL
-were changed to make the endpoint work.
-
-## Connection and security boundaries
-
-`src/lib/server/db-config.ts` and `db.ts` import `server-only`, which makes an
-accidental Client Component import fail in Next.js. Credentials are read only at
-runtime on the server; the Next config does not inject env values into bundles.
-No database connection is needed for TypeScript checks or builds.
-
-The lazy process-wide pool survives development hot reloads. Connections have a
-five-second connect timeout; the health query has a five-second query timeout.
-Overload fails immediately instead of creating an unbounded queue. mysql2 returns
-connections after pool queries. Multiple SQL statements are disabled. The probe
-is fixed SQL and accepts no browser input. Future input-dependent SQL must use
-bound values. Remote TCP requires certificate verification; socket connections
-use the selected local instance. This is a Node server application, not an Edge
-or static-export application.
-
-Reads and writes use the same verified OIDC subject mapping. Missing configuration
-fails closed. Read authorization is described above; native procedure grants,
-`DatabasePrincipal`, `PrincipalDelegation`, `UserRolePolicy`,
-`RoleProcedurePermission` and the protected actor-context procedures continue to
-authorize writes. The read policy does not replace or weaken any mutation check.
-Do not grant internal resolvers/context routines, impersonate native people, use
-actor session variables, or add manager role membership as a workaround.
-
-## Task 2 — authenticated workflow actions
-
-### `POST /api/workflow/actions`
-
-This is a backend API for an existing OIDC provider's JWT access tokens. It does
-not create an issuer, implement a login/password store, mint tokens, or treat the
-fictional MySQL demo people as web sessions. The provider's login flow remains
-responsible for authenticating the end user and obtaining an API access token.
-There is no unauthenticated workflow bypass, token query parameter, or cookie
-authentication fallback.
-
-Set the four `WORKFLOW_AUTH_*` variables only from your real provider and a reviewed
-subject-to-person registration. The issuer and public key endpoint must be HTTPS,
-without URL credentials, query strings, or fragments. Verification uses JOSE with
-an explicit RS256/ES256 algorithm allowlist, exact issuer and API audience,
-required `sub`/`iat`/`exp`, token type `at+jwt`, maximum age 15 minutes, expiration
-and not-before checks, and five seconds of clock tolerance. The `at+jwt` header is
-required to distinguish this access-token profile from ID tokens. If your provider
-does not issue this profile, its integration needs explicit review; do not disable
-signature/type/audience checks just to accept a token. The implementation follows
-[JOSE verification options](https://github.com/panva/jose/blob/main/docs/jwt/verify/interfaces/JWTVerifyOptions.md),
-[trusted remote key resolution](https://github.com/panva/jose/blob/main/docs/jwks/remote/functions/createRemoteJWKSet.md),
-and [JWT audience/algorithm guidance](https://www.rfc-editor.org/rfc/rfc8725.html).
-
-The key resolver uses only the configured URL, with a five-second fetch timeout,
-30-second refresh cooldown, and five-minute key cache. No token-provided issuer,
-`jku`, role, group, `userId`, or actor claim selects keys or grants authority.
-Only the signed, verified subject is mapped, within the single configured issuer,
-to the server's reviewed person ID. Usernames/emails are not implicit fallback
-identifiers. A valid but unmapped subject gets `403`. JWTs are bearer credentials:
-the app stores neither tokens nor private signing keys, and does not provide
-immediate provider-side revocation/introspection. Short token age, mapping removal,
-and current database delegation/permission checks bound continuing access. Treat
-tokens as secrets and serve the deployed API over HTTPS.
-
-The JSON request contract is:
-
-```json
-{
-  "entityType": "Repair",
-  "recordId": 11,
-  "procedureName": "sp_SetRepairStatus",
-  "parameters": { "status": "In Progress" }
-}
-```
-
-IDs in examples identify request shape, not records installed by this task.
-The top-level object accepts only `entityType`, `recordId`, `procedureName`, and
-optional `parameters`. IDs must be positive SQL INTs. The procedure is a requested
-action, not a permission claim: it must match one of the fixed typed adapters below
-and the matching entity. Arbitrary routine/table/column dispatch is forbidden.
-Actor IDs, roles, captured prices, and SQL supplied in the body are rejected,
-including extra fields inside `parameters` or parts entries.
-
-| Entity | Procedure | Parameters |
-| --- | --- | --- |
-| `ServiceAppointment` | `sp_SetServiceAppointmentStatus` | `status` (nonblank, max 20), optional `cancellationReason` (NULL or nonblank, max 500) |
-| `Repair` | `sp_SetRepairStatus` | `status` (nonblank, max 20) |
-| `Repair` | `sp_CompleteRepair` | `technicianId`, optional `parts` (NULL or array of `{partId, qty}`); maximum 100 entries, positive integer IDs/quantities |
-| `Repair` | `sp_OverrideRepairCompletion` | `reason` (nonblank, max 500) |
-| `RepairEstimate` | `sp_SubmitRepairEstimate` | No parameters |
-| `RepairEstimate` | `sp_ExpireRepairEstimate` | No parameters |
-| `RepairEstimate` | `sp_DecideRepairEstimate` | `decision` (nonblank, max 20) |
-| `RepairEstimate` | `sp_FinalizeRepairEstimate` | No parameters |
-| `Invoice` | `sp_FinalizeInvoice` | No parameters |
-
-The adapter registry is an interface/signature boundary, not a hard-coded
-workflow-state, transition, or role-permission matrix. Status and decision codes
-are checked by the database's existing indicator/workflow policy, and the public
-procedure remains authoritative. Duplicate part entries stay intact for the
-procedure's validation, aggregation, locking, price capture, and stock deduction.
-`technicianId` is a claimed business assignment, not authenticated identity: the
-database verifies it against the current assignment and the responsible person.
-Generic repair status completion still fails; normal completion and reasoned
-manager override retain their dedicated paths and all W1–W4 checks.
-
-Example request without placing the access token in process arguments or printing
-it: make `WORKFLOW_ACCESS_TOKEN` available through your local secret process, then
-run from `web/` while the app is serving. For nonlocal use, use the HTTPS app URL.
-
-```bash
-node --input-type=module - <<'JS'
-const token = process.env.WORKFLOW_ACCESS_TOKEN;
-if (!token) throw new Error('Supply a real API access token through the environment.');
-const response = await fetch('http://localhost:3000/api/workflow/actions', {
-  method: 'POST',
-  headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ entityType: 'Repair', recordId: 11,
-    procedureName: 'sp_SetRepairStatus', parameters: { status: 'In Progress' } }),
-});
-console.log(response.status, await response.json());
-JS
-```
-
-The endpoint authenticates before reading/parsing the body or opening MySQL.
-Only JSON is accepted, and the streamed body is bounded to 16 KiB regardless of
-claimed Content-Length. Cross-site browser requests or a mismatching Origin are
-denied; no credentialed CORS or cookie fallback is enabled. Nonbrowser requests
-without Origin still require a valid bearer token. Responses use `no-store`.
-
-Each authorized action opens a **fresh `shop_service` connection**, sets session
-autocommit=1, completion_type=0, and UTC, then executes exactly one fixed,
-parameterized public `CALL`. The mapped person is supplied in the procedure's
-actual actor parameter position, including the distinct repair-completion
-signature. The application does not begin/commit its own transaction, set actor
-session variables, write context/business tables directly, or call internal
-resolvers. Native EXECUTE, exact service `DatabasePrincipal` registration,
-`PrincipalDelegation`, current `RoleProcedurePermission`/profile, protected
-OperationContext, ownership, and workflow/business checks remain in the database.
-
-Write connections are separate from the existing read pool, with concurrent
-write sessions bounded per Node process by `MYSQL_POOL_SIZE`. Budget for both
-read-pool and write-session limits across workers/replicas. Setup has a five-second
-query timeout; the one CALL has a 30-second timeout. Success closes the fresh
-session; failure destroys it, so no user hint or uncertain transaction state can
-return to a shared pool. Cleanup errors do not overwrite the known operation
-result. No action is automatically retried.
-
-A `200` response contains `status: "completed"`, `entityType`, `recordId`,
-`procedureName`, and boolean `warnings`. Here `completed` means the procedure
-returned its expected record ID; it is not a fabricated business workflow state.
-Nonfatal server warnings retain success with `warnings: true`; raw diagnostics
-are not returned. Never replay a completed action just to clear a warning.
-
-| Status | Meaning |
-| --- | --- |
-| `400` | Invalid request/parameters, invalid indicator or business data. |
-| `401` | With configured authentication, missing/invalid/expired/wrong-profile access token; includes a Bearer challenge. |
-| `403` | Unmapped person, cross-site request, native EXECUTE/delegation/role/ownership denial, or protected-entry violation. |
-| `404` | A required business record no longer exists. |
-| `409` | Current lifecycle, schedule, stock, financial-total, lock, or other published conflict. Refresh and resolve before resubmitting. |
-| `413` / `415` | Oversized body / non-JSON content type. |
-| `500` | Published internal consistency failure, with no internal details exposed. |
-| `503` | Missing/unavailable provider setup, unavailable database/capacity, or an unconfirmed mutation outcome. |
-
-Connection loss, timeout, unexpected CALL output, and other unclassified failures
-after CALL begins return `WORKFLOW_OUTCOME_UNCONFIRMED`. The database may already
-have committed. Refresh/reconcile the record before any resubmission; there is no
-idempotency key or exactly-once execution guarantee. Even a numeric conflict is
-not an instruction for automatic replay. Public errors contain neither SQL,
-credentials, tokens, actor context, server messages, nor grant details.
-
-### Remaining Task 2 setup and validation limits
-
-No real provider endpoints, access-token audience/profile, reviewed subject map,
-service credentials, or target records were supplied/configured locally. The
-default new POST therefore remains `503 AUTHENTICATION_UNAVAILABLE`; configuring
-real issuer/mapping values enables actual verification rather than a hard-coded
-successful identity. Review and set the four auth variables through server-only
-deployment configuration. Do not use test signing keys, test tokens, sample
-subjects, or fixture actor IDs as production authentication.
-
-The documented service example grants only booking, repair completion, and
-indicator reading, with limited example delegations. It does not grant all nine
-actions. A database owner must independently verify the service registration,
-appropriate native EXECUTEs and exact person/operation delegations, and each
-person's current permissions, for the actions actually intended. Application
-deployment creates no SQL accounts, grants, person records, delegations,
-migrations or production data. Missing authority produces a denial, never an
-admin/root/person fallback.
-
-Read policy is now implemented, but installed service SELECT grants and real
-provider configuration remain deployment prerequisites. No installed database or
-external provider was connected during verification.
-
-## Integration and verification
-
-### Reproduce the focused disposable integration suite
-
-Requirements: the recommended Node.js 24 runtime, Python 3, installed MySQL
-client/server binaries, and OpenSSL. Run from `web/`:
-
-```bash
-npm test
-npm run test:integration
-npm run typecheck
 npm run build
-```
-
-`MYSQL_BIN`/`MYSQLD_BIN` can select executable files as in the existing Python
-harness. `VSM_TEST_NODE` can select the Node executable. The integration runner
-does **not** accept a database name, installed socket, production password, or
-reset option. It creates a fresh `/tmp/vsm-tests-*` data directory and a unique
-`vsm_dev_web_*` schema, starts MySQL with networking disabled, and builds the
-unchanged production SQL with the existing contract/assertion gate. It does not
-run Python unittest discovery or make Git commits.
-
-The existing private-server bootstrap uses root once on that newly initialized
-server, provisions separate fixture admin/developer identities, and immediately
-locks root. Administration is used only for isolated fixture setup/inspection and
-negative tests. Application calls always use the restricted `shop_service`
-identity. Test people receive generated native secrets and the existing native
-roles. The fixture service gets only the nine public workflow EXECUTEs, selected
-test read grants, a Service principal registration, and delegations matching the
-fixture people's current role/procedure policy. It gets no business DML, grant
-options, system-table access, or internal helper EXECUTE.
-
-Database secrets and JWT signing keys remain in process environment or memory;
-no app `.env.local` is generated or printed. The disposable TLS private key is confined to the private
-temporary directory. A local HTTPS JWKS server supplies an ephemeral test signing
-key. TLS certificate verification stays enabled, with a generated test CA trusted
-only by the child test process via `NODE_EXTRA_CA_CERTS`. The test does not disable
-TLS, install a global CA, create a production issuer, or mint production tokens.
-The Node test closes its HTTPS/server/database connections, and the runner stops
-MySQL and removes its temporary data and credentials on exit.
-
-### Verification scope and results
-
-| Layer | Verification | Result |
-| --- | --- | --- |
-| Focused unit tests | Mocked identity or SQL/JWKS transport where documented; real policy and cryptographic tests | **368 passed** |
-| Disposable MySQL integration | Real schema, native grants, all nine stored procedures, production read authorization and projected queries | **42 passed** |
-| Local token verification | Real HTTPS JWKS fetch, trusted test CA, signed JWTs and issuer/audience/time/signature checks | Passed with a local test issuer |
-| Fresh database build | Existing 52 SQL assertions and 281-object schema contract | Passed |
-| TypeScript / production Webpack build | No database or provider credentials required | Passed |
-| External OIDC provider / installed service account | No real settings, subject map or service credentials available | **Not verified** |
-
-Integration tests have **no read-authorization substitute** and no SQL-driver,
-stored-procedure or JWT-verifier mock. Route handlers run in process using real
-`Request`/`Response` objects; local HTTPS/JWKS and MySQL connections are real. This
-does not claim external provider login, deployed HTTP/proxy verification, or
-provisioned production grants. Unit tests remain separate from those results.
-
-Read coverage includes all role/resource combinations, ignored signed/browser
-privilege claims, valid/invalid profiles, actual service registration, technician
-assignment/count/page equality with the native view, inactive technicians, role
-changes with a previously issued token, native profile/history SELECT revocation,
-metadata role/procedure/delegation filtering, all 11 mirrored histories,
-Snapshot unknowns, before/after validity, deletion/key reuse, scalar/composite
-filters, ordering ties, LIMIT/OFFSET, exact totals, empty pages, invalid input,
-privacy projections, and database login/permission failures. Authorization and
-data use the same transaction and connection.
-
-Workflow coverage retains every permitted action plus independent native EXECUTE,
-delegation, role-entitlement, protected principal, generic-completion and manager
-override denials. It verifies stock effects, mandatory reasons, invalid
-transitions, unchanged versions on rejection, context cleanup and actual actor/
-session/context evidence in audit/history. The nine-procedure API allowlist and
-all production SQL remain unchanged.
-
-## Validation commands and remaining setup
-
-```bash
-npm test                 # Focused unit tests; mocked dependencies documented per file
-npm run test:integration  # Fresh isolated MySQL + local HTTPS issuer; production policy
 npm run typecheck
-npm run build
-npm run test:db           # Optional live read-only health test; requires real service config
+npm run auth:check -- --production
 npm run start
 ```
 
-The Node test runner alone aliases `server-only` to an empty module. Next.js uses
-the real boundary for application builds. The build uses the supported Webpack
-compiler. No complete Python database regression suite is run by this task.
+Provide private runtime MySQL/OIDC/Redis configuration, preserve the canonical
+external origin at the proxy, and register exact callback/logout URLs. Replicas
+must share the environment's Redis store/encryption key. Size both read and write
+connection capacity for all workers. The running web app never provisions database
+accounts, grants or delegations; use the reviewed setup/maintenance tools first.
 
-Before deployment, configure real issuer/JWKS/API audience and reviewed subject
-mappings, confirm the intended database/socket or TLS connection, and have the
-database owner verify/provision the restricted service registration, referenced
-SELECT columns, public EXECUTEs and exact per-person procedure delegations. Review
-the policy matrix and data projections for that deployment. Missing configuration
-or grants remain errors or denials, without an administrative fallback. No
-production data, schema, native grants or accounts were changed. No GUI is built;
-changes are left uncommitted for review.
+## Troubleshooting
+
+| Symptom | First checks |
+| --- | --- |
+| Authentication unavailable / no provider redirect | Run `auth:check`, verify all nine auth variables, then provider discovery/TLS and Redis. See [login troubleshooting](../docs/web-authentication.md#check-configuration-and-troubleshoot-login). |
+| Callback or Secure cookie fails | Trusted HTTPS, identical origin throughout, exact provider allowlists, correct Client Secret (Basic), unexpired PKCE state and shared session settings. |
+| Access restricted | Current employee role/profile, subject mapping and resource policy. A Technician's dashboard denial is expected; use Appointments. Action access also needs exact delegation/EXECUTE. |
+| Screen configuration unavailable | GUI catalog rows and approved catalog column reads. Fresh setup installs them; existing databases require the reviewed maintenance path. Do not replace metadata with hardcoded forms. |
+| Unable to load / database unavailable | Selected schema/socket or verified TCP TLS, existing service password, Service registration, grants and pool capacity. Health proves connectivity only. |
+| Appointment/action unavailable | Current state, read scope, native EXECUTE, entitlement and exact employee delegation; dropdowns also need their lookup profile. |
+| Rejected reason unavailable | The reason was absent or not in the safe publication allowlist; do not expose raw errors/request values. See [audit publication](../docs/web-api.md#operational-auditlog). |
+| Mutation result unconfirmed | Inspect current records/audit evidence before another attempt; never automatically replay it. |
+| Fresh setup refuses the target | Existing database/project principals or missing setup authority; inspect the reported stage. Do not reset/repoint the current installation to bypass the refusal. |
+
+## Project map
+
+| Location | Responsibility |
+| --- | --- |
+| [src/app](src/app) | Pages and [API route handlers](src/app/api). |
+| [src/components](src/components) | Shared session, metadata form, filter, detail and virtual-grid UI. |
+| [src/lib/server](src/lib/server) | Authentication/session store, read policy/snapshots, fixed SQL projections and workflow adapters. |
+| [src/lib](src/lib) | Shared public DTOs, validation and client helpers. |
+| [tests](tests), [e2e](e2e) | Unit/integration fixtures and browser regressions. |
+| [GUI guide](../docs/gui-metadata.md) | Automated database setup, supported forms, catalog rules and viewport behavior. |
+| [Authentication guide](../docs/web-authentication.md) | Provider/environment setup, secure sessions and login troubleshooting. |
+| [API reference](../docs/web-api.md) | Endpoint index, response contracts, revenue and audit semantics. |

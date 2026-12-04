@@ -4,12 +4,23 @@ import { getDatabasePool } from "./db";
 
 /** Consistent count/page and metric reads; never call mutation procedures here. */
 export async function readSnapshot<T>(read: (connection: PoolConnection) => Promise<T>): Promise<T> {
+  return snapshot(read, "READ ONLY");
+}
+
+/** The reviewed temporal procedure creates temporary tables, which READ ONLY
+ * transactions forbid. Caller privileges still deny persistent DML/DDL; only
+ * the fixed definer wrapper is invoked. Ordinary SELECT readers stay READ ONLY. */
+export async function temporaryTableReadSnapshot<T>(read: (connection: PoolConnection) => Promise<T>): Promise<T> {
+  return snapshot(read, "READ WRITE");
+}
+
+async function snapshot<T>(read: (connection: PoolConnection) => Promise<T>, mode: "READ ONLY" | "READ WRITE"): Promise<T> {
   const connection = await getDatabasePool().getConnection();
   let reusable = false;
   try {
     // Applies to the next transaction only, so pooled session defaults are unchanged.
     await connection.query({
-      sql: "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+      sql: `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, ${mode}`,
       timeout: 5000,
     });
     await connection.beginTransaction();

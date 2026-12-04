@@ -29,7 +29,7 @@ security can be provisioned separately on a matching existing database.
 | [08_application_security.sql](sql/08_application_security.sql) | Native application roles and required least-privilege grants |
 | [08_demo_accounts.sql](sql/08_demo_accounts.sql) | Optional fictional logins, role memberships, and default roles |
 
-There are **281 application objects**: 41 tables, 43 procedures, 4 functions,
+There are **282 application objects**: 41 tables, 44 procedures, 4 functions,
 6 views, and 187 triggers. Initial policy contains 56 role/procedure entitlements.
 The 41 tables include 17 mirrored histories, a temporal event directory, protected
 contexts, reference/security policy, three workflow-policy tables,
@@ -60,6 +60,15 @@ fallback or automatic global-setting change occurs.
 
 ## Fresh installation
 
+For a **complete fresh operational GUI database**, use the single
+[`scripts/setup_gui.py` command](docs/gui-metadata.md#automated-fresh-database-setup).
+It runs the safe build and service provisioner, installs the 120 GUI rows and all
+required read profiles, resolves employee IDs by username, and verifies seven
+procedure EXECUTEs plus ten delegations. Existing databases or occupied project
+account/role names cause refusal before creation; the current local operational
+database is never repointed or reset. The lower-level installation below remains
+available for schema-only, native-account and maintenance use.
+
 Run from the repository root on a new disposable MySQL instance for the live demo.
 Set the actual executable/socket paths for your installation:
 
@@ -81,7 +90,7 @@ python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
     --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --with-demo-accounts
 ```
 
-Expect `PASS 52`, `CURRENT SCHEMA: VERIFIED (281 objects)`, and final `SUCCESS`.
+Expect `PASS 52`, `CURRENT SCHEMA: VERIFIED (282 objects)`, and final `SUCCESS`.
 The standard project database name is `vehicle_service_maintenance` when
 `--database` is omitted; explicit development names make disposable work clear.
 Use an absolute script path when running outside the checkout. The runner resolves
@@ -188,6 +197,40 @@ transaction. See [procedure interfaces](docs/procedure-operations.md),
 [identity and reference values](docs/reference-and-identity.md),
 [temporal history](docs/temporal-audit.md), and [error diagnostics](docs/error-handling.md).
 
+## Provision the web service in an existing database
+
+The local operational GUI uses `vsm_dev_operational` on the existing MySQL server
+at `/tmp/mysql.sock`. Its private service configuration is in ignored
+`web/.env.local`; no second MySQL instance is required.
+
+Operational list identifiers open reusable record details and metadata-driven
+workflow forms. Status actions use live transition/indicator metadata and the
+existing authenticated workflow API. See [detail views, supported actions, and
+required service provisioning](docs/gui-metadata.md).
+Screen fields and validations are authored in the existing INDICATOR/VALUE catalog;
+[the GUI metadata contract](docs/gui-metadata.md) documents the data-only setup and
+security boundaries. Shared grids use measured viewport batches and virtual rows,
+bounded record caches, server-side sorting/filters and filtered page navigation.
+The [audit and history screens](docs/web-api.md#audit-versions-and-temporal-events) show
+manager-authorized operational events and record versions, with who/what/when
+search, reviewed before/after values and links to existing entity details.
+Their native SELECT permissions require the explicit `audit` and `history` read
+profiles; the dashboard's `operations` profile alone does not enable them.
+
+For a new GUI database, the [automated fresh setup](docs/gui-metadata.md#automated-fresh-database-setup)
+coordinates build and provisioning without separate activation. For a separately
+approved existing-database update, use [service provisioner](scripts/provision_service.py), starting with
+`--plan` and selecting `--read-profile operations` for the dashboard. Explicit
+`--apply` creates the restricted `shop_service` login/default role, exact SELECT
+column grants, and service registration. Workflow EXECUTEs/delegations require a
+separately approved manifest of actual database user IDs. Passwords come from
+private input; reruns preserve existing credentials and refuse conflicts.
+
+See [local commands, private password configuration, optional profiles and
+recovery](docs/build-accounts.md#separate-service-provisioning). This does not
+rebuild the database, change the build/migration path, or alter the existing
+`--provision-security` command. The application never provisions accounts itself.
+
 ## Live demonstration
 
 After the fresh demo-enabled build above:
@@ -250,6 +293,15 @@ read-only performance examples are also exercised. The
 [acceptance map](tests/acceptance_coverage.json) retains 66 result cases, 22 setup
 cases, and six real-login permission cases with discoverable current test targets.
 
+The same workflow also validates `web/` with Node.js 24: lockfile installation,
+unit/component tests, isolated API/OIDC integration tests, production build,
+Chromium metadata/scrolling regressions, and
+TypeScript checks including generated routes. The integration fixture starts its
+own disposable MySQL, pinned Redis 7.4.7, and HTTPS issuer; CI uses no Auth0, Redis,
+or development-database credentials. Runs trigger on pushes to `main` and
+`feature/operational-gui`, pull requests to `main`, and manual dispatch. Existing
+database regression checks and schema/build safety gates remain required.
+
 ## Source versions with Git
 
 Find actual available tags; a tag name in these examples is a placeholder:
@@ -288,7 +340,8 @@ No release tag is created by these instructions or by the build command.
 - [Instructor feedback response](docs/instructor_feedback_response.md) and [query performance](docs/performance/README.md).
 
 Current triggers still contain lifecycle/business validation; moving those rules
-into thinner triggers is separate work. There is no GUI, generic workflow engine,
+into thinner triggers is separate work. The GUI provides dashboards, lists, record
+details, and bounded metadata-driven action forms. There is no generic database workflow engine,
 caller-transaction detector, general idempotency mechanism, guaranteed autonomous
 rejection log, complete server-security audit, or privileged-owner tamper proofing.
 Estimate amounts and line items are locked after approval, rejection, expiration,

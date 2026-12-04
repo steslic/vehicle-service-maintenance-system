@@ -8,3 +8,8 @@
 *.pem
 *.key
 npm-debug.log*
+
+certificates
+# Browser regression artifacts
+/playwright-report/
+/test-results/

@@ -27,14 +27,16 @@ export async function executeWorkflowAction(command: WorkflowCommand) {
     });
     callStarted = true;
     const [result] = await connection.execute({ sql: command.sql, timeout: 30000 }, command.values);
-    if (!Array.isArray(result) || !Array.isArray(result[0]) || result[0].length !== 1
-        || result[0][0][command.resultColumn] !== command.recordId) {
+    if (!Array.isArray(result)) throw new Error("Unexpected workflow outcome");
+    const recordId = Array.isArray(result[0]) && result[0].length === 1 ? result[0][0][command.resultColumn] : undefined;
+    if (typeof recordId !== "number" || !Number.isSafeInteger(recordId) || recordId < 1 || recordId > 2147483647
+        || command.recordId !== null && recordId !== command.recordId) {
       throw new Error("Unexpected workflow outcome");
     }
     completed = true;
     const warnings = result.some((packet) => packet && typeof packet === "object" && !Array.isArray(packet)
       && "warningStatus" in packet && Number(packet.warningStatus) > 0);
-    return { status: "completed", entityType: command.entityType, recordId: command.recordId, procedureName: command.procedureName, warnings };
+    return { status: "completed", entityType: command.entityType, recordId, procedureName: command.procedureName, warnings };
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw workflowDatabaseError(error, callStarted);

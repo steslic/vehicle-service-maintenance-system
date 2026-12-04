@@ -6,6 +6,10 @@ import type { Pagination } from "./pagination";
 import { safeCount } from "./read-snapshot";
 import { authorizedReadSnapshot } from "./read-authorization";
 import type { ReadAccess } from "./read-policy";
+import { gridOrder } from "./grid-sort";
+import { searchWhere } from "./search-filters";
+import { rejectedSummaryProjection } from "./audit-rejections";
+import { reviewedRejection } from "../audit-rejections";
 
 // Reviewed structured fields emitted by existing operational audit triggers.
 // Free text, financial amounts, personal data, and request/error payloads stay out.
@@ -25,6 +29,7 @@ function changeProjection(column: "PreviousValue" | "NewValue"): string {
 type AuditRow = RowDataPacket & {
   auditId: number; actorUserId: number | null; action: string; timestamp: string;
   entityType: string; entityId: number | null; previousValue: unknown; newValue: unknown;
+  rejectedOperation?: unknown; rejectedReason?: unknown;
 };
 
 function changeDetails(value: unknown): Record<string, string | number> | null {
@@ -54,6 +59,12 @@ export async function listAuditHistory(filters: AuditFilters, { page, pageSize, 
       );
       if (entities.length === 0) throw new ApiError(400, "INVALID_AUDIT_FILTER", "Unknown audit entityType.");
     }
+    if (filters.action !== undefined) {
+      const [actions] = await connection.execute<RowDataPacket[]>({
+        sql: "SELECT ValueCode FROM IndicatorValue WHERE IndicatorName = ? AND ValueCode = ? LIMIT 1", timeout: 5000,
+      }, ["audit_action", filters.action]);
+      if (!actions.length) throw new ApiError(400, "INVALID_AUDIT_FILTER", "Unknown audit action.");
+    }
     const conditions: string[] = [];
     const values: (string | number)[] = [];
     if (filters.entityType !== undefined) {
@@ -64,6 +75,10 @@ export async function listAuditHistory(filters: AuditFilters, { page, pageSize, 
       conditions.push("a.AffectedRecordID = ?");
       values.push(filters.entityId);
     }
+    if (filters.auditId !== undefined) { conditions.push("a.AuditLogID = ?"); values.push(filters.auditId); }
+    if (filters.action !== undefined) { conditions.push("a.Action = ?"); values.push(filters.action); }
+    const search = searchWhere(filters, "a.UserID", "a.Timestamp");
+    conditions.push(...search.clauses); values.push(...search.values);
     // Only fixed SQL fragments are assembled here; all filter values are bound.
     const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
     const [counts] = await connection.execute<(RowDataPacket & { total: number | string })[]>(
@@ -74,9 +89,10 @@ export async function listAuditHistory(filters: AuditFilters, { page, pageSize, 
         sql: `SELECT a.AuditLogID AS auditId, a.UserID AS actorUserId, a.Action AS action,
                      a.Timestamp AS timestamp, a.AffectedEntity AS entityType, a.AffectedRecordID AS entityId,
                      ${changeProjection("PreviousValue")} AS previousValue,
-                     ${changeProjection("NewValue")} AS newValue
+                     ${changeProjection("NewValue")} AS newValue,
+                     ${rejectedSummaryProjection()}
               FROM AuditLog a${where}
-              ORDER BY a.Timestamp DESC, a.AuditLogID DESC LIMIT ? OFFSET ?`,
+              ORDER BY ${gridOrder("audit", filters.sort)} LIMIT ? OFFSET ?`,
         timeout: 5000,
       },
       [...values, pageSize, offset],
@@ -86,6 +102,7 @@ export async function listAuditHistory(filters: AuditFilters, { page, pageSize, 
         auditId: row.auditId,
         actor: row.actorUserId === null ? null : { userId: row.actorUserId },
         action: row.action, timestamp: row.timestamp, entityType: row.entityType, entityId: row.entityId,
+        ...(row.action === "Rejected" ? { rejection: reviewedRejection(row.entityType, row.rejectedOperation, row.rejectedReason) } : {}),
         previousValue: row.action === "Rejected" ? null : changeDetails(row.previousValue),
         newValue: row.action === "Rejected" ? null : changeDetails(row.newValue),
       })),

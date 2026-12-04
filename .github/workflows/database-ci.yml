@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, feature/operational-gui]
   workflow_dispatch:
 
 permissions:
@@ -37,9 +37,9 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libaio1 libnuma1
+          sudo apt-get install --yes libaio1 libnuma1 build-essential
           archive="$RUNNER_TEMP/mysql-26.7.0-linux-glibc2.28-x86_64-minimal.tar.xz"
-          curl --fail --location --retry 3 --output "$archive" \
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 2 --output "$archive" \
             https://cdn.mysql.com/Downloads/MySQL-26.7/mysql-26.7.0-linux-glibc2.28-x86_64-minimal.tar.xz
           echo "48a747f9e1591905a1e563ddd1c00818352b9201ca0911d66485c08614f4b3c2  $archive" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/mysql"
@@ -66,11 +66,68 @@ jobs:
 
           load_inputs(Path("sql"))
           contract = load_contract(Path("sql"))
-          assert len(contract['objects']) == 281
-          print("Python syntax, current manifest, SQL input hashes, and 281-object contract passed")
+          assert len(contract['objects']) == 282
+          print("Python syntax, current manifest, SQL input hashes, and 282-object contract passed")
           PY
 
       - name: Run full build, database, and restricted-account regression suite
         # The harness creates private servers, sockets, and generated credentials.
         # It never connects to an existing database or starts the system service.
         run: python3 -B -m unittest discover -s tests -v
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install pinned Redis 7.4.7 test executable
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/redis-7.4.7.tar.gz"
+          curl --fail --location --retry 3 --output "$archive" \
+            https://download.redis.io/releases/redis-7.4.7.tar.gz
+          echo "c97e57b0df330a9e091cacff012bebe763c275398cf36ff44cdba876814b595b  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/redis"
+          tar --extract --gzip --file="$archive" --directory="$RUNNER_TEMP/redis" --strip-components=1
+          make --directory="$RUNNER_TEMP/redis" --jobs=2 MALLOC=libc BUILD_TLS=no redis-server
+          echo "REDIS_SERVER_BIN=$RUNNER_TEMP/redis/src/redis-server" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/redis/src/redis-server" --version
+
+      - name: Install web dependencies from lockfile
+        working-directory: web
+        run: npm ci
+
+      - name: Run web unit and component tests
+        working-directory: web
+        run: npm test
+
+      - name: Run isolated API and OIDC integration tests
+        # Creates its own MySQL, Redis and HTTPS issuer; no deployment secrets.
+        working-directory: web
+        run: npm run test:integration
+
+      - name: Verify fresh GUI setup through protected APIs
+        working-directory: web
+        run: npm run test:gui-setup
+
+      - name: Build production web application
+        working-directory: web
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+      - name: Install Chromium for viewport regression tests
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser metadata and scrolling tests
+        # UI transport fixtures; real authorization is covered by API/OIDC tests.
+        # The test web server explicitly blanks deployment configuration.
+        working-directory: web
+        run: npm run test:browser
+
+      - name: Check TypeScript including generated routes
+        working-directory: web
+        run: npm run typecheck

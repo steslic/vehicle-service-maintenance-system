@@ -4,20 +4,36 @@ const openPool = vi.hoisted(() => vi.fn(() => { throw new Error("Database must n
 vi.mock("../src/lib/server/db", () => ({ getDatabasePool: openPool }));
 // Real production access gate; no successful identity is fabricated in this file.
 import { GET as appointments } from "../src/app/api/appointments/route";
+import { GET as appointmentCreate } from "../src/app/api/appointments/create/route";
+import { GET as appointmentOptions } from "../src/app/api/appointments/options/route";
 import { GET as dashboard } from "../src/app/api/dashboard/route";
 import { GET as metadata } from "../src/app/api/metadata/route";
+import { GET as screenMetadata } from "../src/app/api/metadata/screens/route";
+import { GET as filterMetadata } from "../src/app/api/metadata/filters/route";
 import { GET as audit } from "../src/app/api/audit/route";
+import { GET as temporalTrail } from "../src/app/api/audit-trail/route";
 import { GET as history } from "../src/app/api/history/route";
+import { GET as repairs } from "../src/app/api/repairs/route";
+import { GET as parts } from "../src/app/api/parts/route";
+import { GET as invoices } from "../src/app/api/invoices/route";
 
 beforeEach(() => vi.stubEnv("WORKFLOW_AUTH_ISSUER", ""));
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 const routes: { path: string; get: (request: Request) => Promise<Response> }[] = [
   { path: "appointments", get: appointments },
+  { path: "appointments/create", get: appointmentCreate },
+  { path: "appointments/options", get: appointmentOptions },
   { path: "dashboard", get: dashboard },
   { path: "metadata", get: metadata },
+  { path: "metadata/filters", get: filterMetadata },
+  { path: "metadata/screens", get: screenMetadata },
   { path: "audit", get: audit },
+  { path: "audit-trail", get: temporalTrail },
   { path: "history", get: history },
+  { path: "repairs", get: repairs },
+  { path: "parts", get: parts },
+  { path: "invoices", get: invoices },
 ];
 const claims: Record<string, string>[] = [
   {},

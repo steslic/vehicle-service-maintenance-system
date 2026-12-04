@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { defineConfig, configDefaults } from "vitest/config";
 
 export default defineConfig({
   resolve: {
@@ -10,5 +10,5 @@ export default defineConfig({
       "server-only": fileURLToPath(new URL("./tests/server-only.ts", import.meta.url)),
     },
   },
-  test: { environment: "node", clearMocks: true },
+  test: { environment: "node", clearMocks: true, exclude: [...configDefaults.exclude, "e2e/**"] },
 });

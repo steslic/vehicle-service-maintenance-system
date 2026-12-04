@@ -6,6 +6,8 @@ import type { Pagination } from "./pagination";
 import { safeCount } from "./read-snapshot";
 import { authorizedReadSnapshot } from "./read-authorization";
 import type { ReadAccess } from "./read-policy";
+import { gridOrder } from "./grid-sort";
+import { searchWhere } from "./search-filters";
 
 type HistoryRow = RowDataPacket & {
   historyId: string; version: string; origin: string; timestamp: string;
@@ -46,8 +48,11 @@ export async function listTemporalHistory(filters: HistoryFilters, { page, pageS
   const source = historySources[filters.entityType];
   return authorizedReadSnapshot("history", access, async (connection) => {
     const keys: readonly string[] = source.keys;
-    const where = filters.recordId ? ` WHERE ${keys.map((key) => `h.\`${key}\` = ?`).join(" AND ")}` : "";
-    const values = filters.recordId ? keys.map((key) => filters.recordId![key]) : [];
+    const conditions = filters.recordId ? keys.map(key => `h.\`${key}\` = ?`) : [];
+    const values: (string | number)[] = filters.recordId ? keys.map(key => filters.recordId![key]) : [];
+    const search = searchWhere(filters, "h.HistoryUserID", "h.HistoryRecordedAt");
+    conditions.push(...search.clauses); values.push(...search.values);
+    const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
     const [counts] = await connection.execute<(RowDataPacket & { total: number | string })[]>(
       { sql: `SELECT COUNT(*) AS total FROM \`${source.table}\` h${where}`, timeout: 5000 }, values,
     );
@@ -67,10 +72,10 @@ export async function listTemporalHistory(filters: HistoryFilters, { page, pageS
                      IF(previous.HistoryID IS NULL, NULL, ${json("previous", source.fields)}) AS previousValue,
                      ${json("h", source.fields)} AS newValue
               FROM (SELECT h.HistoryID FROM \`${source.table}\` h${where}
-                    ORDER BY h.HistoryRecordedAt DESC, h.HistoryID DESC LIMIT ? OFFSET ?) selected
+                    ORDER BY ${gridOrder("history", filters.sort)} LIMIT ? OFFSET ?) selected
               JOIN \`${source.table}\` h ON h.HistoryID = selected.HistoryID
               LEFT JOIN \`${source.table}\` previous ON previous.HistoryEndEventID = h.HistoryStartEventID
-              ORDER BY h.HistoryRecordedAt DESC, h.HistoryID DESC`,
+              ORDER BY ${gridOrder("history", filters.sort)}`,
         timeout: 5000,
       },
       [...values, pageSize, offset],

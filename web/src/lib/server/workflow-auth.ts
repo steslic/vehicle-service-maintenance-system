@@ -2,6 +2,7 @@ import "server-only";
 import { createRemoteJWKSet, errors, jwtVerify } from "jose";
 import { ApiError } from "./api-errors";
 import type { WorkflowActor } from "./workflow-contract";
+import { serverSession } from "./session-store";
 
 type Policy = { issuer: string; audience: string; jwksUrl: URL; people: Map<string, number> };
 let resolver: { url: string; getKey: ReturnType<typeof createRemoteJWKSet> } | undefined;
@@ -39,11 +40,7 @@ function policy(): Policy {
   }
 }
 
-export async function authenticateWorkflowActor(request: Request): Promise<WorkflowActor> {
-  // No issuer, key, subject, role, or person is selected from browser claims.
-  // Configuration is evaluated first, preserving a closed deployment by default.
-  const config = policy();
-  const authorization = request.headers.get("authorization");
+async function verifyAuthorization(config: Policy, authorization: string | null) {
   if (!authorization) throw new ApiError(401, "AUTHENTICATION_REQUIRED", "An API access token is required.");
   if (authorization.length > 12288 || !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authorization)) unauthorized();
   if (!resolver || resolver.url !== config.jwksUrl.href) {
@@ -52,6 +49,7 @@ export async function authenticateWorkflowActor(request: Request): Promise<Workf
     }) };
   }
   let subject: string;
+  let expiresAt: number;
   try {
     const { payload } = await jwtVerify(authorization.slice(7), resolver.getKey, {
       issuer: config.issuer, audience: config.audience,
@@ -60,6 +58,7 @@ export async function authenticateWorkflowActor(request: Request): Promise<Workf
     });
     if (typeof payload.sub !== "string" || !payload.sub || payload.sub.length > 1024) unauthorized();
     subject = payload.sub;
+    expiresAt = Math.min(payload.exp!, payload.iat! + 900);
   } catch (error) {
     if (error instanceof ApiError) throw error;
     const invalidToken = error instanceof errors.JOSEError && [
@@ -73,5 +72,21 @@ export async function authenticateWorkflowActor(request: Request): Promise<Workf
   const userId = config.people.get(subject);
   if (userId === undefined) throw new ApiError(403, "FORBIDDEN", "Access denied.");
   // Token actorId/userId/role/groups claims intentionally have no authority.
-  return { userId };
+  return { userId, subject, expiresAt };
+}
+
+/** The callback and every API request use the same JWT/profile/mapping checks. */
+export async function verifyWorkflowAccessToken(accessToken: string) {
+  return verifyAuthorization(policy(), `Bearer ${accessToken}`);
+}
+
+export async function authenticateWorkflowActor(request: Request): Promise<WorkflowActor> {
+  // Trusted configuration is still evaluated before cookies or other inputs.
+  const config = policy();
+  const authorization = request.headers.get("authorization");
+  // An explicit invalid bearer token never falls back to a browser session.
+  const session = authorization === null ? await serverSession(request) : undefined;
+  const identity = await verifyAuthorization(config, authorization ?? (session ? `Bearer ${session.accessToken}` : null));
+  if (session && identity.subject !== session.subject) unauthorized();
+  return { userId: identity.userId };
 }

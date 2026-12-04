@@ -83,26 +83,31 @@ CURRENT_USER/CURRENT_ROLE must not be mistaken for the original session identity
 
 ## Service setup example
 
-This is explicit administrator setup after installing a chosen disposable database. Fresh builds do not run this example automatically, and it never reuses or changes an existing MySQL account. `vsm_admin` can perform the native account/grant operations and authorized schema writes; the service receives neither administrative privileges nor direct table writes. Replace database and credentials for the chosen environment.
+For a complete fresh GUI database, [automated setup](gui-metadata.md#automated-fresh-database-setup)
+coordinates the existing safe build and service provisioner, resolves usernames
+to verified live IDs, and installs the reviewed ten exact delegation pairs. It
+does not assume seed IDs or grant Technician workflow delegations.
 
-```sql
-CREATE USER 'shop_service'@'localhost' IDENTIFIED BY 'Replace-with-a-local-test-password';
-CREATE ROLE 'shop_service_calls';
-GRANT EXECUTE ON PROCEDURE vsm_dev_example.sp_CreateServiceAppointment TO 'shop_service_calls';
-GRANT EXECUTE ON PROCEDURE vsm_dev_example.sp_CompleteRepair TO 'shop_service_calls';
-GRANT EXECUTE ON PROCEDURE vsm_dev_example.sp_ListIndicatorValues TO 'shop_service_calls';
-GRANT 'shop_service_calls' TO 'shop_service'@'localhost';
-SET DEFAULT ROLE 'shop_service_calls' TO 'shop_service'@'localhost';
+Use the separate [service provisioner](../scripts/provision_service.py) on an
+existing, validated database. See [exact setup commands and recovery boundaries](build-accounts.md#separate-service-provisioning).
+It never invokes the build/reset path and does not change `--provision-security`.
+`--plan` is read-only; `--apply` is the explicit account/grant/registration step.
+Passwords come from private prompts, a private file, or secret runtime variables,
+never SQL checked into the repository.
 
-USE vsm_dev_example;
-INSERT INTO DatabasePrincipal (SessionAccount, PrincipalType, UserID)
-VALUES ('shop_service@localhost', 'Service', NULL);
-INSERT INTO PrincipalDelegation (SessionAccount, UserID, ProcedureName) VALUES
-    ('shop_service@localhost', 2, 'sp_CreateServiceAppointment'),
-    ('shop_service@localhost', 3, 'sp_CompleteRepair');
-```
+The dedicated `shop_service_calls` role uses the existing native EXECUTE gate,
+public procedure checks, service registration, and exact per-person delegations.
+It does not inherit any person's role. The `operations` profile grants only the
+columns needed for authenticated dashboard/list reads. No procedure EXECUTE is
+granted unless an explicit delegation manifest names an existing user and an
+approved public procedure permitted by that user's live database role/profile.
+User IDs must be verified in the target database, not copied from sample data.
 
-The application service must authenticate its end user before selecting an authorized delegation. The database then bounds that request using its own mappings and the person's permissions. No web authentication, GUI, or unrestricted “set current user” endpoint is introduced. The service gets EXECUTE only, with no direct business-table, metadata, context-table, or audit-table writes.
+The application authenticates its OIDC end user before requesting a delegation;
+MySQL independently checks the service/person/procedure and role. Provisioning
+never gives the service business DML, security-policy writes, internal-routine
+EXECUTE, or audit/history/context writes. Reruns add missing approved permissions,
+leave credentials intact, and refuse conflicts or broader existing authority.
 
 ## Provenance and historical business records
 

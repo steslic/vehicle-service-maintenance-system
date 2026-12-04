@@ -89,7 +89,7 @@ describe("dashboard handler and query foundation", () => {
   function results(appointmentsScheduled = "3", repairsDated = "2", repairsCompleted = "1", lowInventoryParts = "4") {
     database.execute
       .mockResolvedValueOnce([[{ date: "2026-11-30" }], []])
-      .mockResolvedValueOnce([[{ appointmentsScheduled, repairsDated, repairsCompleted, lowInventoryParts }], []])
+      .mockResolvedValueOnce([[{ appointmentsScheduled, repairsDated, repairsCompleted, lowInventoryParts, revenue: "123.45" }], []])
       .mockResolvedValueOnce([[{ status: "custom-appointment-state", count: appointmentsScheduled }], []])
       .mockResolvedValueOnce([[{ status: "custom-repair-state", count: "5" }], []]);
   }
@@ -104,7 +104,7 @@ describe("dashboard handler and query foundation", () => {
       daily: {
         appointmentsScheduled: 3,
         appointmentsByStatus: [{ status: "custom-appointment-state", count: 3 }],
-        repairsDated: 2, repairsCompleted: 1,
+        repairsDated: 2, repairsCompleted: 1, revenue: "123.45",
       },
       repairsByStatus: [{ status: "custom-repair-state", count: 5 }], lowInventoryParts: 4,
     });
@@ -115,7 +115,9 @@ describe("dashboard handler and query foundation", () => {
     expect(options.sql).toContain("RepairDateTime >= ? AND RepairDateTime < DATE_ADD(?, INTERVAL 1 DAY)");
     expect(options.sql).toContain("CompletionDateTime >= ? AND CompletionDateTime < DATE_ADD(?, INTERVAL 1 DAY)");
     expect(options.sql).toContain("QuantityOnHand < MinimumInventoryLevel");
-    expect(values).toEqual(Array(6).fill("2026-11-30"));
+    expect(values).toEqual(Array(8).fill("2026-11-30"));
+    expect(options.sql).toContain("SUM(TotalAmount)");
+    expect(options.sql).toContain("Status = 'Finalized' AND InvoiceDate >= ?");
     expect(database.execute.mock.calls[2][1]).toEqual(["2026-11-30", "2026-11-30"]);
     expect(database.execute.mock.calls[3][0].sql).toContain("GROUP BY Status ORDER BY Status ASC");
   });
@@ -123,10 +125,10 @@ describe("dashboard handler and query foundation", () => {
   it("returns zero counts and empty status arrays for an empty database", async () => {
     database.execute
       .mockResolvedValueOnce([[{ date: "2026-11-30" }], []])
-      .mockResolvedValueOnce([[{ appointmentsScheduled: "0", repairsDated: "0", repairsCompleted: "0", lowInventoryParts: "0" }], []])
+      .mockResolvedValueOnce([[{ appointmentsScheduled: "0", repairsDated: "0", repairsCompleted: "0", lowInventoryParts: "0", revenue: "0.00" }], []])
       .mockResolvedValueOnce([[], []]).mockResolvedValueOnce([[], []]);
     const body = await (await dashboard(new Request("http://localhost/api/dashboard"))).json();
-    expect(body.daily).toEqual({ appointmentsScheduled: 0, appointmentsByStatus: [], repairsDated: 0, repairsCompleted: 0 });
+    expect(body.daily).toEqual({ appointmentsScheduled: 0, appointmentsByStatus: [], repairsDated: 0, repairsCompleted: 0, revenue: "0.00" });
     expect(body.repairsByStatus).toEqual([]);
     expect(body.lowInventoryParts).toBe(0);
   });

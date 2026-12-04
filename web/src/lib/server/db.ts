@@ -11,11 +11,13 @@ export function getDatabasePool(): Pool {
 }
 
 export async function checkDatabaseConnection(): Promise<void> {
-  const [rows] = await getDatabasePool().query<(RowDataPacket & { ok: number })[]>({
+  const [rows] = await getDatabasePool().query<(RowDataPacket & { ok: number | string })[]>({
     sql: "SELECT 1 AS ok",
     timeout: 5000,
   });
-  if (rows.length !== 1 || rows[0].ok !== 1) throw new Error("Database probe failed");
+  // bigNumberStrings preserves integer precision and can also return MySQL's
+  // integer literal as "1". Accept only the two valid representations.
+  if (rows.length !== 1 || (rows[0].ok !== 1 && rows[0].ok !== "1")) throw new Error("Database probe failed");
 }
 
 /** For orderly shutdown in standalone verification tools; never called per request. */

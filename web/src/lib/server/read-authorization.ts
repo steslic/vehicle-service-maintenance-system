@@ -1,7 +1,7 @@
 import "server-only";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { ApiError } from "./api-errors";
-import { readSnapshot } from "./read-snapshot";
+import { readSnapshot, temporaryTableReadSnapshot } from "./read-snapshot";
 import { scopeForRole, type ReadAccess, type ReadResource, type ReadScope } from "./read-policy";
 
 type Profile = RowDataPacket & { userId: number; roleType: string; technicianId: number | null };
@@ -13,9 +13,25 @@ export async function authorizedReadSnapshot<T, R extends ReadResource>(
   access: ReadAccess<R>,
   read: (connection: PoolConnection, scope: AuthorizedReadScope) => Promise<T>,
 ): Promise<T> {
+  return authorizedSnapshot(resource, access, read, readSnapshot);
+}
+
+/** Same identity/policy checks, for the fixed temporary-table audit reader only. */
+export async function authorizedTemporalReadSnapshot<T>(
+  access: ReadAccess<"audit">,
+  read: (connection: PoolConnection, scope: AuthorizedReadScope) => Promise<T>,
+): Promise<T> {
+  return authorizedSnapshot("audit", access, read, temporaryTableReadSnapshot);
+}
+
+async function authorizedSnapshot<T, R extends ReadResource>(
+  resource: R, access: ReadAccess<R>,
+  read: (connection: PoolConnection, scope: AuthorizedReadScope) => Promise<T>,
+  snapshot: typeof readSnapshot,
+): Promise<T> {
   if (!access || access.resource !== resource || !Number.isSafeInteger(access.userId)
       || access.userId < 1 || access.userId > 2147483647) throw new ApiError(403, "FORBIDDEN", "Access denied.");
-  return readSnapshot(async (connection) => {
+  return snapshot(async (connection) => {
     // USER() is the real native login. No caller variable, token role, mutation
     // entitlement or procedure delegation is used to grant a SELECT scope.
     const [rows] = await connection.query<Profile[]>(

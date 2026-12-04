@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest";
 import { scopeForRole, type ReadResource } from "../src/lib/server/read-policy";
 import policy from "../src/lib/server/read-policy.json";
 
-const resources: ReadResource[] = ["appointments", "dashboard", "metadata", "audit", "history"];
+const resources: ReadResource[] = ["appointments", "dashboard", "metadata", "audit", "history", "repairs", "parts", "invoices"];
 describe("reviewable server read policy", () => {
   it.each([
-    ["Service Advisor", ["shop", "shop", "workflow", null, null]],
-    ["Technician", ["assigned", null, "workflow", null, null]],
-    ["Manager", ["shop", "shop", "workflow", "shop", "shop"]],
+    ["Service Advisor", ["shop", "shop", "workflow", null, null, "shop", "shop", "shop"]],
+    ["Technician", ["assigned", null, "workflow", null, null, null, null, null]],
+    ["Manager", ["shop", "shop", "workflow", "shop", "shop", "shop", "shop", "shop"]],
   ] as const)("declares minimal grants for %s", (role, scopes) => {
     resources.forEach((resource, index) => {
       if (scopes[index]) expect(scopeForRole(role, resource)).toBe(scopes[index]);
@@ -33,7 +33,8 @@ describe("reviewable server read policy", () => {
       const nativeRole = native[role as keyof typeof native];
       for (const [resource, scope] of Object.entries(grants)) {
         const tables = resource === "appointments" ? [scope === "assigned" ? "vw_MyAppointments" : "ServiceAppointment"]
-          : resource === "dashboard" ? ["ServiceAppointment", "Repair", "Part"]
+          : resource === "dashboard" ? ["ServiceAppointment", "Repair", "Part", "Invoice"]
+          : resource === "repairs" ? ["Repair"] : resource === "parts" ? ["Part"] : resource === "invoices" ? ["Invoice"]
           : resource === "audit" ? ["AuditLog"] : resource === "history" ? ["vw_AuditTrail"] : [];
         for (const table of tables) expect(sql).toContain(`GRANT SELECT ON vehicle_service_maintenance.${table} TO '${nativeRole}';`);
         if (resource === "metadata") expect(sql).toContain(`GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_ListIndicatorValues TO '${nativeRole}';`);
