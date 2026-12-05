@@ -4,10 +4,10 @@ The current [build runner](../scripts/build.py) installs a fresh database from
 [the nine current SQL files](../README.md#current-architecture). It also offers
 read-only validation and a separate `--provision-security` mode for existing
 databases. [accounts.py](../scripts/accounts.py) provisions setup accounts
-explicitly and separately. [Installation commands](../README.md#fresh-installation)
+explicitly and separately. [Installation commands](installation.md)
 select an exact socket and schema; no tool discovers an installed project server.
 
-For a complete new GUI database, [automated fresh GUI setup](gui-metadata.md#automated-fresh-database-setup)
+For a complete new GUI database, [fresh GUI setup](installation.md#3-build-the-ods-and-provision-the-gui-service)
 coordinates the unchanged safe build and service provisioner in one command. It
 requires these existing authorized setup accounts and an absent database/project
 principal namespace. It does not bootstrap root, broaden setup privileges, reuse
@@ -21,7 +21,7 @@ existing project principals or change the existing `--provision-security` mode.
 | `vsm_admin@localhost` | Principal collision inspection and explicit account/role provisioning | Global CREATE USER/ROLE_ADMIN; selected-schema rights with GRANT OPTION; narrow privilege metadata reads |
 | Inspection-only identity | Schema-only build principal collision checks | `SELECT(User, Host)` on `mysql.user`; no account administration or grant authority |
 | Named people/services | Business operations and permitted reads | Authorized EXECUTE and SELECT through provisioned application roles; no direct business/view DML or policy/audit/history/context writes |
-| Root | One initial administrative bootstrap | Used only by explicit `--bootstrap-admin` or initialization of a new private test server; test startup locks it afterward |
+| Server administrator (including root when explicitly selected) | Initial bootstrap or explicitly authorized exact-schema extension for the project admin | `--bootstrap-admin` creates the initial admin; `--authorize-admin --granting-user USER` extends only selected schema authority; never used by builds, refresh or business operations. Private test startup locks root afterward. |
 
 Developer schema grants escape underscores when database grants are patterns.
 They do not authorize neighboring/lookalike schemas. The developer has no global
@@ -53,40 +53,84 @@ revocations, and checks demo delegation rights without granting any missing powe
 
 ## Explicit setup
 
-```bash
-MYSQL_BIN=/usr/local/mysql/bin/mysql
-DEV_SOCKET=/absolute/path/to/private/mysql.sock
-VSM_DATABASE=vsm_dev_example
-
-python3 -B scripts/accounts.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" --bootstrap-admin
-python3 -B scripts/accounts.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" --create-developer
-python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" -p --admin-password
-```
-
-Bootstrap prompts for the existing root password and a new admin password. The
-second command prompts for the existing admin password and a new developer
-password. The build prompts for the existing developer/admin passwords separately.
-For an additional schema already inside the admin's bootstrap scope, omit both
-account-creation flags. Repeat `--database` during setup to authorize several exact
-names. Existing accounts/passwords are never silently replaced.
+The authoritative fresh sequence is [installation step 2](installation.md#2-create-accounts-with-both-database-scopes).
+It creates the administrator and developer with **both** `vsm_dev_operational`
+and `vsm_dev_reporting_dec6` scopes before the GUI/ODS build and reporting
+installer. Do not repeat a schema-only or demo build ahead of `setup_gui.py`;
+that wrapper must own the fresh build and application-role creation.
 
 Bootstrap requires `partial_revokes=OFF` for escaped initial scopes. Subsequent
-developer authorization supports literal names when partial revokes is enabled.
+schema authorization supports literal names when partial revokes is enabled.
 With binary logging, routine creation needs the administrator-approved
-`log_bin_trust_function_creators=ON`; the runner never enables it or falls back to
-root. For a standalone disposable server without replication, disabling binary
-logging at server startup is another valid configuration.
+`log_bin_trust_function_creators=ON`; builders never enable it or fall back to
+root. Disabling binary logging at private-server startup is another supported
+choice. Account creation refuses existing names and never resets passwords.
 
-Every fresh build authenticates the admin and refuses collisions with fixture
-users/roles before creating/resetting the database, including builds without demo
-provisioning. Native grants on preexisting principals are never reused or converted.
-Schema work and all object definers remain developer-owned. Missing inputs,
-invalid contract/phases/environment, bad credentials, insufficient owner authority,
-or selected security/demo provisioning authority cause refusal before reset. Partial DDL/account
-state after a later runtime failure remains available for inspection.
+### Existing account scope authorization
+
+This is maintenance for already-created setup accounts, not part of the fresh
+sequence. Select the same [database/socket variables](installation.md#1-prepare-a-fresh-server-and-tools).
+If admin already has the reporting scope, grant the developer that exact scope:
+
+```bash
+python3 -B scripts/accounts.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
+  --database "$REPORTING_DATABASE"
+```
+
+It prompts for the existing admin password and preserves passwords and other
+schema grants. If admin itself lacks grantable reporting authority, an explicitly
+selected server administrator must first authorize that scope:
+
+```bash
+python3 -B scripts/accounts.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
+  --database "$REPORTING_DATABASE" --authorize-admin --granting-user YOUR_DBA_USER
+```
+
+Then run the developer authorization above and continue at
+[reporting installation](installation.md#5-install-the-separate-reporting-database).
+This separate opt-in mode adds only the selected exact-schema policy to existing
+`vsm_admin` with GRANT OPTION. It creates no accounts and changes no passwords or
+global privileges. It cannot combine with bootstrap/developer creation, refuses
+project accounts as grantors and is never selected as a fallback. Fresh step 2
+already supplies both scopes, so a fresh install needs neither repair command.
+
+### Private credential entry
+
+Interactive fresh setup uses the password prompts documented in the installation
+steps. For agent-assisted maintenance of existing accounts, run this in your own
+Terminal instead of putting passwords in chat:
+
+```bash
+python3 -B scripts/reporting_credentials.py
+```
+
+Hidden prompts save existing admin/developer passwords in
+`warehouse/.reporting-credentials/admin.password` and `developer.password`.
+The directory is 0700, files are 0600 and the entire warehouse directory is
+ignored by Git. The helper refuses to overwrite existing files. Use
+`--server-admin` separately to collect a DBA username/password as
+`server-admin.user` and `server-admin.password` when explicitly extending scopes.
+The helper never changes database credentials.
+
+`accounts.py` and `setup_reporting.py` accept `--password-file /private/path` for
+an existing connection password; the file must be current-user-owned, regular,
+non-symlinked and 0600/0400. New account passwords still prompt when account
+creation is explicitly requested. For GUI automation, its existing secret
+inputs are documented in [GUI setup internals](gui-metadata.md#automated-fresh-database-setup).
+Remove temporary credential files after maintenance:
+
+```bash
+rm warehouse/.reporting-credentials/admin.password warehouse/.reporting-credentials/developer.password
+rm -f warehouse/.reporting-credentials/server-admin.user warehouse/.reporting-credentials/server-admin.password
+rmdir warehouse/.reporting-credentials
+```
+
+Every fresh build authenticates admin and checks native fixture names at all
+hosts, even without demo provisioning. The GUI wrapper additionally checks its
+service login/role. Definition, input, environment, credential, privilege and
+collision preflights must pass before mutation; a later DDL/account failure can
+leave partial state for explicit inspection. Native roles are never silently
+reused, reset or converted.
 
 ## Required application security provisioning
 
@@ -101,7 +145,7 @@ after a schema-only build:
 
 ```bash
 python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --provision-security
+    --database "$ODS_DATABASE" -u vsm_developer -p --admin-password --provision-security
 ```
 
 Standalone provisioning requires an existing database with matching reviewed
@@ -178,11 +222,11 @@ These commands do not obtain or reset your owner/admin passwords.
 for the existing administrator password. Prompt input is hidden.
 
 ```bash
-VSM_DATABASE=vsm_dev_operational
+ODS_DATABASE=vsm_dev_operational
 
 python3 -B scripts/provision_service.py \
   --mysql /usr/local/mysql/bin/mysql --socket /tmp/mysql.sock \
-  --database "$VSM_DATABASE" --read-profile operations \
+  --database "$ODS_DATABASE" --read-profile operations \
   -p --admin-password --plan
 ```
 
@@ -199,30 +243,20 @@ reviewing the plan and authorizing the selected database, run:
 ```bash
 python3 -B scripts/provision_service.py \
   --mysql /usr/local/mysql/bin/mysql --socket /tmp/mysql.sock \
-  --database "$VSM_DATABASE" --read-profile operations \
+  --database "$ODS_DATABASE" --read-profile operations \
   -p --admin-password --service-password --apply
 ```
 
 For a new account, the service password is requested twice privately after
 preflight. For an existing account, supply its current password; the command never
-rotates it. No password arguments are supported. Next, enter the same chosen
-service password manually into ignored `web/.env.local`, keeping this transport:
-
-```dotenv
-MYSQL_USER=shop_service
-MYSQL_PASSWORD=<enter your private service password>
-MYSQL_DATABASE=vsm_dev_operational
-MYSQL_SOCKET_PATH=/tmp/mysql.sock
-MYSQL_HOST=
-MYSQL_PORT=
-MYSQL_SSL_CA=
-```
-
-Preserve the other OIDC/Redis settings. Keep the file private (`chmod 600
-web/.env.local`), use dotenv quoting if the password contains special characters,
-and restart Next.js. Sign in and open the dashboard. `operations` permits dashboard
-and appointment/repair/part/invoice reads under the existing TypeScript role policy.
-It grants no workflow execution; no delegation is required for dashboard reads.
+rotates it. No password arguments are supported. For the web environment, use the
+authoritative
+[GUI configuration step](installation.md#4-configure-and-start-the-gui-against-the-same-ods),
+selecting this same operational database and the existing service password.
+Preserve other OIDC/Redis settings and restart Next.js. The `operations` profile
+permits dashboard and appointment/repair/part/invoice reads under the existing
+TypeScript role policy. It grants no workflow execution; no delegation is required
+for dashboard reads.
 
 ### Diagnosing a plan that stops after preflight
 

@@ -1,0 +1,3 @@
+# Optional Dec 6 prototype; the operational build remains standard-library-only.
+# Warehouse refresh requires Python 3.11+.
+duckdb==2.0.1

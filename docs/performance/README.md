@@ -11,16 +11,16 @@ operational records as a setup account. Establish the database through the
 ```bash
 MYSQL_BIN=/usr/local/mysql/bin/mysql
 DEV_SOCKET=/absolute/path/to/private/mysql.sock
-VSM_DATABASE=vsm_dev_demo
+ODS_DATABASE=vsm_dev_operational
 
 "$MYSQL_BIN" --no-defaults --socket="$DEV_SOCKET" --user=vsm_developer -p \
-    --database="$VSM_DATABASE" --skip-force < docs/performance/perf_data.sql
+    --database="$ODS_DATABASE" --skip-force < docs/performance/perf_data.sql
 "$MYSQL_BIN" --no-defaults --socket="$DEV_SOCKET" --user=vsm_developer -p \
-    --database="$VSM_DATABASE" --skip-force < docs/performance/OPT-01_common_repairs_covering_index.sql
+    --database="$ODS_DATABASE" --skip-force < docs/performance/OPT-01_common_repairs_covering_index.sql
 "$MYSQL_BIN" --no-defaults --socket="$DEV_SOCKET" --user=vsm_developer -p \
-    --database="$VSM_DATABASE" --skip-force < docs/performance/OPT-02_daily_appointments_range_filter.sql
+    --database="$ODS_DATABASE" --skip-force < docs/performance/OPT-02_daily_appointments_range_filter.sql
 "$MYSQL_BIN" --no-defaults --socket="$DEV_SOCKET" --user=vsm_developer -p \
-    --database="$VSM_DATABASE" --skip-force < docs/performance/OPT-03_auditlog_keyset_pagination.sql
+    --database="$ODS_DATABASE" --skip-force < docs/performance/OPT-03_auditlog_keyset_pagination.sql
 ```
 
 The selected schema comes from `--database`; the files do not switch to a hardcoded

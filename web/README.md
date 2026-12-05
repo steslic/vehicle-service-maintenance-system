@@ -31,49 +31,20 @@ See [metadata, supported forms and grid behavior](../docs/gui-metadata.md).
 
 ## Getting started
 
-### Database provisioning
+Follow the [complete fresh-installation guide](../docs/installation.md) from the
+repository root. It is the authoritative sequence for accounts and both database
+scopes, GUI/ODS setup, private web configuration, reporting installation, warehouse
+refresh and reporting queries. In particular,
+[GUI configuration](../docs/installation.md#4-configure-and-start-the-gui-against-the-same-ods)
+sets `MYSQL_DATABASE=vsm_dev_operational`, matching the refresh's `ODS_DATABASE`.
+It also owns dependency-install, authentication-check and HTTPS startup commands.
 
-For a new development database, follow the single
-[automated fresh GUI setup command](../docs/gui-metadata.md#automated-fresh-database-setup)
-from the repository root. `scripts/setup_gui.py` coordinates the unchanged builder
-and provisioner, seeds all 120 GUI definitions, selects seven read profiles, resolves
-employees by verified username, and verifies seven EXECUTEs and ten delegations.
-Passwords are supplied privately; no separate GUI activation or edited ID manifest
-is needed for that path.
-
-The command requires an absent database, approved setup-account scope and unused
-project native account/role names. MySQL principals are server-wide: it refuses
-an occupied project namespace rather than repointing the current service. For an
-existing database, use the separately approved
-[maintenance/provisioning procedure](../docs/gui-metadata.md#existing-database-installation).
-Never rebuild an existing database merely to repair GUI access, reset credentials,
-reuse human roles for the service, or bypass schema/definer validation.
-
-### Local development
-
-Use Node.js 24 and npm; [package.json](package.json) lists other supported runtimes.
-Database setup requires the project's supported MySQL tools and authorized owner/
-admin accounts. Browser login also needs your real OIDC provider, a dedicated
-Redis 6.2+ store, reviewed subject mappings and trusted HTTPS.
-
-From the repository root:
-
-```bash
-cd web
-npm ci
-test -f .env.local || cp .env.example .env.local
-```
-
-Fill the private configuration described below, then run from `web/`:
-
-```bash
-npm run auth:check
-npm run dev -- --experimental-https
-```
-
-Open **https://localhost:3000/dashboard**, trust the development certificate and
-select **Sign In**. A successful callback returns to the dashboard. Plain
-`npm run dev` does not enable HTTPS. Restart Next.js after environment changes.
+Fresh GUI setup builds the ODS and creates its native roles/service itself.
+Do not build a demo database first or assume a different schema name avoids
+server-wide principal collisions. Existing installations use the separately
+approved [maintenance procedure](../docs/gui-metadata.md#existing-database-installation),
+not a fresh rebuild. Runtime configuration details remain below; real OIDC/Redis
+provider setup is authoritative in the [authentication guide](../docs/web-authentication.md).
 
 ## Configuration
 

@@ -1,5 +1,6 @@
 """Fresh-only entry point and read-only inspection on private MySQL servers."""
 
+import shutil
 import subprocess
 
 from current_build_support import CurrentBuildTestCase
@@ -75,8 +76,12 @@ class CurrentBuildCLITests(CurrentBuildTestCase):
         for directory, required in (('scripts', required_scripts), ('sql', required_sql)):
             for path in (self.fixture / directory).iterdir():
                 if path.name not in required:
-                    self.assertTrue(path.is_file())
-                    path.unlink()
+                    if path.is_dir():
+                        # Optional reporting/warehouse SQL is outside the ODS build.
+                        shutil.rmtree(path)
+                    else:
+                        self.assertTrue(path.is_file())
+                        path.unlink()
             self.assertEqual({path.name for path in (self.fixture / directory).iterdir()}, required)
         result = self.build('--with-demo-accounts')
         self.assert_success(result)

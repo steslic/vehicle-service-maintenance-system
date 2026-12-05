@@ -8,45 +8,28 @@ There is no generic SQL executor or metadata permission editor in the browser.
 
 ## Automated fresh-database setup
 
-Use [setup_gui.py](../scripts/setup_gui.py) for a **new development database**.
-It coordinates the existing builder and service provisioner; no manual SQL,
-delegation manifest editing, or later GUI activation is required:
+The [fresh-installation guide](installation.md) owns the complete command order.
+Create both setup-account scopes at [step 2](installation.md#2-create-accounts-with-both-database-scopes),
+then use [step 3](installation.md#3-build-the-ods-and-provision-the-gui-service) to
+invoke `setup_gui.py` directly. Do not pre-run the builder: an existing ODS or
+pre-created application roles/native people cause refusal. The wrapper uses the
+existing builder and provisioner; no manual SQL seed, delegation manifest editing
+or later GUI activation is required.
 
-```bash
-python3 -B scripts/setup_gui.py \
-  --mysql /usr/local/mysql/bin/mysql --socket /tmp/mysql.sock \
-  --database vsm_dev_gui_fresh \
-  -p --admin-password --service-password
-```
+GUI setup requires an absent `vsm_dev_operational` and unused project principal
+names at every MySQL host. It checks the three application roles, four native
+fixture-person names and `shop_service`/`shop_service_calls`; the
+[installation prerequisites](installation.md#1-prepare-a-fresh-server-and-tools)
+list them explicitly. Existing setup logins are expected. These checks apply
+server-wide, so another database name does not bypass them. The current installed
+server is not a fresh target while its project principals exist.
 
-The command prompts privately for the existing schema-owner and `vsm_admin`
-passwords, then a new service password with confirmation. Store that service
-password privately for the web server. Passwords never belong in command arguments,
-SQL source, Git, or logs. The setup does not read or overwrite `web/.env.local`.
-
-Prerequisites are the supported existing MySQL server, its confirmed absolute
-Unix socket, and the trusted setup accounts with their existing approved scope
-for the exact new database. Follow [setup-account provisioning](build-accounts.md#explicit-setup)
-if those accounts/scopes have not been authorized. The setup command cannot grant
-itself missing administrator or owner authority. It uses `vsm_developer` by default;
-`--user` can select a separately authorized non-root schema owner. It does not start
-another MySQL instance or support an implicit server/transport fallback.
-
-**The database must be absent and the project native account/role names unused on
-that server.** MySQL principals are server-wide. The existing architecture permits
-one `shop_service`/`shop_service_calls` project namespace; the provisioner rejects
-cross-schema service grants. Consequently this command deliberately refuses your
-currently configured server while those project principals exist. It does not
-repoint the service, reuse/broaden existing human roles, reset a database, delete
-accounts or modify `vsm_dev_operational`. Replacing an existing installation needs
-separate explicit authorization. Different new `vsm_dev_*` names are reproducible
-on an available project namespace; they do not bypass these collision checks.
-
-For optional read-only preflight, use the same command with `--plan` and omit
-`--service-password`. It validates target absence, account collisions, input hashes,
-environment, owner/admin credentials and required scope; it prints the reviewed
-username/procedure intent without building or granting anything. Numeric IDs are
-resolved only after the fresh build. A plan is not a configured database.
+The command neither starts a server nor grants itself missing setup authority.
+It uses the confirmed absolute socket and a separate authorized non-root owner
+(`vsm_developer` by default). It never reads or overwrites `web/.env.local`, resets
+the ODS, deletes accounts or repoints an existing service. The guide includes an
+optional `--plan` invocation, which performs only read-only preflight; a plan
+alone does not install or configure the GUI.
 
 Automation can inject `MYSQL_PWD`, `VSM_ADMIN_PASSWORD`, and `VSM_SERVICE_PASSWORD`
 from a secret manager instead of prompt flags. Alternatively, replace
@@ -96,12 +79,12 @@ business DML, catalog writes, broad SELECT or grant/admin options to the service
 Technician read scope remains assigned appointments; existing user-role, JWT,
 delegation and native procedure checks remain authoritative.
 
-After success, configure the web server's existing private environment to select
-the new schema: `MYSQL_DATABASE=vsm_dev_gui_fresh`, `MYSQL_USER=shop_service`, the
-same chosen service password, and the one socket transport. Auth0/OIDC, Redis,
-session secrets and HTTPS remain external deployment configuration. Use the
-resolved IDs printed by setup for the existing OIDC subject mapping; no provider
-subjects or secret values are invented. See [web authentication setup](web-authentication.md#auth0-setup).
+After success, follow [installation step 4](installation.md#4-configure-and-start-the-gui-against-the-same-ods)
+for the private GUI environment and HTTPS startup. `MYSQL_DATABASE` and the
+warehouse's `ODS_DATABASE` must both be `vsm_dev_operational`; use the chosen
+service password and the same selected socket. Provider subjects, Redis and
+session secrets remain external configuration; use the verified IDs printed by
+setup for subject mappings.
 
 An error returns nonzero and never reports GUI readiness. DDL/native grants can
 commit before a later failure, so retain partial state for inspection. The command

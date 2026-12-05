@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/operational-gui]
+    branches: [main, feature/operational-gui, feature/warehouse-reporting]
   workflow_dispatch:
 
 permissions:
@@ -69,6 +69,9 @@ jobs:
           assert len(contract['objects']) == 282
           print("Python syntax, current manifest, SQL input hashes, and 282-object contract passed")
           PY
+
+      - name: Install the optional warehouse prototype dependency
+        run: python3 -m pip install -r requirements-warehouse.txt
 
       - name: Run full build, database, and restricted-account regression suite
         # The harness creates private servers, sockets, and generated credentials.

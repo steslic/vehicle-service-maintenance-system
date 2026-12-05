@@ -43,8 +43,11 @@ Indexes precede foreign keys to avoid redundant implicit indexes.
 
 ## Requirements
 
-Use Python 3.9 or later (standard library only), Git, and MySQL client/server
-8.0.18 or later. CI pins Python 3.14 and MySQL Community Server 26.7.0; those are
+The database tools use Python 3.9+ (standard library only), Git and MySQL
+client/server 8.0.18+. The complete GUI/warehouse installation needs Python 3.11+
+with DuckDB, Node.js/npm and external OIDC/Redis configuration; see the
+[installation prerequisites](docs/installation.md#1-prepare-a-fresh-server-and-tools).
+CI pins Python 3.14 and MySQL Community Server 26.7.0; those are
 the reproducibility targets used by the automated suite. MariaDB is unsupported.
 Choose the socket of an explicitly selected MySQL instance. Automated tests start
 their own private servers with networking disabled and never use an installed
@@ -60,48 +63,22 @@ fallback or automatic global-setting change occurs.
 
 ## Fresh installation
 
-For a **complete fresh operational GUI database**, use the single
-[`scripts/setup_gui.py` command](docs/gui-metadata.md#automated-fresh-database-setup).
-It runs the safe build and service provisioner, installs the 120 GUI rows and all
-required read profiles, resolves employee IDs by username, and verifies seven
-procedure EXECUTEs plus ten delegations. Existing databases or occupied project
-account/role names cause refusal before creation; the current local operational
-database is never repointed or reset. The lower-level installation below remains
-available for schema-only, native-account and maintenance use.
+Follow the [complete fresh-installation guide](docs/installation.md) in order:
+account creation with **both ODS and reporting scopes** → GUI/ODS setup → matching
+GUI configuration → reporting setup → warehouse refresh → reporting queries.
+It consistently uses `vsm_dev_operational` for both the GUI and ODS and
+`vsm_dev_reporting_dec6` for reporting. The guide owns all fresh setup commands;
+the documents below describe policies and maintenance rather than another setup
+sequence.
 
-Run from the repository root on a new disposable MySQL instance for the live demo.
-Set the actual executable/socket paths for your installation:
-
-```bash
-MYSQL_BIN=/usr/local/mysql/bin/mysql
-DEV_SOCKET=/absolute/path/to/private/mysql.sock
-VSM_DATABASE=vsm_dev_demo
-
-# One initial root connection: existing root password, then a new admin password.
-python3 -B scripts/accounts.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" --bootstrap-admin
-
-# Separate admin connection: existing admin password, then a new developer password.
-python3 -B scripts/accounts.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" --create-developer
-
-# Existing developer/admin passwords; omit --with-demo-accounts for schema-only use.
-python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --with-demo-accounts
-```
-
-Expect `PASS 52`, `CURRENT SCHEMA: VERIFIED (282 objects)`, and final `SUCCESS`.
-The standard project database name is `vehicle_service_maintenance` when
-`--database` is omitted; explicit development names make disposable work clear.
-Use an absolute script path when running outside the checkout. The runner resolves
-SQL, Git metadata, and default logs relative to its own repository.
-
-The root exception creates only `vsm_admin`. Normal schema work belongs to the
-separate `vsm_developer`; admin performs principal preflight and optional account
-provisioning. Account creation refuses existing names and never resets passwords.
-To authorize another schema already in the admin's initial scope, run `accounts.py
---database OTHER_NAME` without either creation flag. See [account boundaries and
-setup](docs/build-accounts.md) for exact rights, scope escaping, and automation.
+Use a fresh MySQL server with unused project native account/role names. Running
+the native SQL demo build first creates roles/logins that make fresh GUI setup
+refuse, even under another database name. That separate path is documented under
+[native SQL demonstration](docs/installation.md#alternative-native-sql-demonstration-only).
+For existing installations, use the [maintenance procedure](docs/gui-metadata.md#existing-database-installation).
+Load the [installation variables](docs/installation.md#1-prepare-a-fresh-server-and-tools)
+before using the maintenance examples below; normal schema work belongs to the
+separate developer, not root/admin.
 
 ### Existing databases, failures, and explicit reset
 
@@ -117,7 +94,7 @@ Only an explicitly named `vsm_dev_*` database accepts destructive reset:
 
 ```bash
 python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" -p --admin-password --dev-reset
+    --database "$ODS_DATABASE" -p --admin-password --dev-reset
 ```
 
 This deletes that database's business and audit data. Retain a verified backup
@@ -131,7 +108,7 @@ also protects against other creators. The lock does not stop application traffic
 
 ```bash
 python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" -u vsm_developer -p --validate-only
+    --database "$ODS_DATABASE" -u vsm_developer -p --validate-only
 ```
 
 Use the developer identity that owns the objects. This compares all definitions,
@@ -163,7 +140,7 @@ For a database already built in schema-only mode, provision security separately:
 
 ```bash
 python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --provision-security
+    --database "$ODS_DATABASE" -u vsm_developer -p --admin-password --provision-security
 ```
 
 This mode validates existing definitions through the owning developer, then uses
@@ -217,7 +194,7 @@ search, reviewed before/after values and links to existing entity details.
 Their native SELECT permissions require the explicit `audit` and `history` read
 profiles; the dashboard's `operations` profile alone does not enable them.
 
-For a new GUI database, the [automated fresh setup](docs/gui-metadata.md#automated-fresh-database-setup)
+For a new GUI database, the [fresh GUI step](docs/installation.md#3-build-the-ods-and-provision-the-gui-service)
 coordinates build and provisioning without separate activation. For a separately
 approved existing-database update, use [service provisioner](scripts/provision_service.py), starting with
 `--plan` and selecting `--read-profile operations` for the dashboard. Explicit
@@ -233,12 +210,11 @@ rebuild the database, change the build/migration path, or alter the existing
 
 ## Live demonstration
 
-After the fresh demo-enabled build above:
-
-```bash
-python3 -B scripts/demo.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE"
-```
+For the SQL-only walkthrough, follow the separate
+[native SQL demonstration path](docs/installation.md#alternative-native-sql-demonstration-only).
+It replaces GUI setup on a fresh server; it is not a step to run before or after
+the GUI installation. For the GUI/warehouse walkthrough, use the
+[complete demo checklist](docs/installation.md#demo-checklist-and-verification).
 
 The runner prompts separately for the developer, Amy, Ben, and Mike passwords.
 It authenticates all four and validates the schema before writing. It only accepts
@@ -272,9 +248,30 @@ against the chosen database without dropping indexes or generating bulk writes.
 
 ## Tests and CI
 
+The [dimensional warehouse](docs/warehouse-model.md) adds exact-decimal invoice
+and captured-parts facts, conformed date/region dimensions and transactional full
+ODS snapshots beside the appointment prototype. See its
+[ER diagram](docs/warehouse-erd.md),
+[initial and recurring sweep command](docs/installation.md#intraday-sweeps-and-financial-publication), and
+[DuckDB queries](docs/installation.md#dimensional-warehouse-queries). Unknown
+region and actual labor-cost gaps remain explicit. The
+[intraday sweep/publication milestone](docs/warehouse-sweeps.md) adds atomic
+snapshot-diff checkpoints and recoverable financial MySQL publication without
+ODS changes; see its [commands](docs/installation.md#intraday-sweeps-and-financial-publication).
+
+The optional [Dec 6 appointment warehouse/reporting prototype](docs/warehouse-reporting.md)
+reads the MySQL ODS into a local DuckDB file and publishes date/status counts to a
+separate development reporting database. The [installation guide](docs/installation.md)
+owns setup, refresh and query commands;
+[warehouse verification](docs/warehouse-reporting.md#verification) owns the focused
+regression command and results. Install dependencies through
+[installation step 1](docs/installation.md#1-prepare-a-fresh-server-and-tools) before
+running the complete Python suite below. The operational schema/build scripts
+retain their standard-library-only requirements.
+
 ```bash
-python3 -B -m unittest discover -s tests -v
-python3 -B -m unittest discover -s tests -p test_demonstration.py -v
+.venv-warehouse/bin/python -B -m unittest discover -s tests -v
+.venv-warehouse/bin/python -B -m unittest discover -s tests -p test_demonstration.py -v
 ```
 
 Set `MYSQL_BIN` and `MYSQLD_BIN` to installed client/server executables if they
