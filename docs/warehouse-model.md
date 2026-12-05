@@ -1,15 +1,17 @@
-# Dimensional warehouse: schema and initial extraction
+# Dimensional warehouse: current schema and metrics
 
-This milestone adds a versioned DuckDB `analytics` schema to the selected
-warehouse file. It does not change MySQL, the GUI, the appointment tables in
-DuckDB, or `vsm_dev_reporting_dec6.AppointmentCounts`. Financial publication and
-intraday incremental loading are later work. The selected ODS remains
+The DuckDB `analytics` schema stores the dimensional model in the selected
+warehouse file. The [intraday sweep/publication workflow](warehouse-sweeps.md)
+uses this model, transactional checkpoints and separate financial MySQL tables.
+It preserves the GUI, ODS, appointment tables in DuckDB and
+`vsm_dev_reporting_dec6.AppointmentCounts`. The selected ODS remains
 `vsm_dev_operational`, matching the GUI and appointment refresh.
 
-Use the authoritative [initial load command](installation.md#initial-dimensional-snapshot)
+Use the authoritative [initial and recurring sweep command](installation.md#intraday-sweeps-and-financial-publication)
 and [DuckDB query command](installation.md#dimensional-warehouse-queries).
 [schema.sql](../sql/warehouse/schema.sql) and [load.sql](../sql/warehouse/load.sql)
-are DuckDB SQL, separate from the unchanged MySQL build manifest. The implemented
+define the one supported model. They are DuckDB SQL, separate
+from the unchanged MySQL build manifest. The implemented
 [warehouse ER diagram](warehouse-erd.md) documents keys and cardinalities.
 
 ## Source findings and supported metrics
@@ -76,7 +78,7 @@ value is **not** an additional component to add to invoice revenue.
 | `DimPart` | One current source part label, plus the Unknown member | `PartKey=PartID`; `SourcePartID`, number, name; Unknown key 0 |
 | `DimDate` | One calendar day from the minimum to maximum extracted event date, plus Unknown | Deterministic `YYYYMMDD` key, full date, year/quarter/month/day and `QuarterKey=year*10+quarter`; Unknown 0 |
 | `DimRegion` | One approved region definition; currently only Unknown | Key 0, code `UNKNOWN`, explicit missing-source assignment basis |
-| `LoadState` | The current successful full snapshot's metadata | UUID referenced by all facts; schema version/hash, source UUID/database, UTC clocks, source counts and reconciled totals |
+| `LoadState` | The current analytical generation and applied snapshot's metadata | UUID referenced by all facts; schema version/hash, source UUID/database, UTC clocks, source counts and reconciled totals |
 
 One appointment can have multiple repairs, each with multiple usage rows and
 each invoice with multiple lines. Directly joining an invoice header to repair
@@ -86,7 +88,9 @@ items nor descriptions identify a repair/part, so invoice-to-usage allocation is
 unsupported. The source's unique invoice/appointment constraint does not make
 invoice-to-usage a one-to-one relationship.
 
-All fact/dimension keys have PK/UNIQUE/FK constraints. A fact joined to its date,
+All fact/dimension keys have PK/UNIQUE constraints. The
+[current model](warehouse-sweeps.md#current-model-and-transaction-boundaries)
+checks cross-table relationships inside each transaction. A fact joined to its date,
 region, part or appointment dimensions cannot multiply rows.
 `QuarterlyInvoiceRevenue` and `QuarterlyPartsActivity` aggregate their own facts
 before `QuarterlyActivity` combines them by quarter and region. This preserves
@@ -150,31 +154,43 @@ state. Empty sources are valid and retain Unknown members. Reruns replace the
 current full dimensional snapshot and capture updates/deletes without adding
 duplicate facts; load IDs/clocks change while unchanged source metrics do not.
 
-The installed `warehouse/appointments.duckdb` was inspected read-only: its main
-tables were `ServiceAppointment` and `WarehouseSource`, with 17 distinct IDs.
-It was not migrated or modified during this work. The new loader reuses that
-source-identity format, adds only `analytics`, and preserves existing main tables
-and unrelated schemas. Appointment refresh/publication continues independently;
+The installed `warehouse/appointments.duckdb` was inspected before simplification:
+it used model version 1 and contained 17 appointment rows plus 3 invoice, 7 repair
+and 9 usage facts. After a complete rehearsal on a private copy and explicit user
+approval, it was transitioned to the current model (internal version 2). All
+stored business rows, source binding, original LoadID, snapshot metadata and
+quarterly view results were preserved; only schema version/definition/catalog
+metadata changed alongside relationship enforcement. The original file and a
+comparison manifest are retained under ignored `warehouse/backups/`. No MySQL
+data or grants changed. This was one-time local maintenance, not a runtime
+compatibility path.
+
+The loader reuses the source-identity format, manages only `analytics`, and
+preserves existing main tables and unrelated schemas. Appointment refresh/publication continues independently;
 its checkpoint is neither reset nor advanced by the dimensional loader.
 On a new file, the reused prototype helper also initializes `WarehouseSource`
 and an empty main `ServiceAppointment`; the appointment refresh owns filling
 that table. The dimensional snapshot does not make it current automatically.
 
-For an existing file, stop its writers and retain a copy before first extension.
+For an installed file, obtain approval for the exact change, stop its writers
+and retain a closed-file copy before modification.
 Do not copy a live DuckDB file with an active WAL. Select the same source UUID and
 database already bound to that file, or use a new file. An unrecognized analytics
-schema, different version/definition/catalog, extra tables/indexes, or external
-FK dependencies cause refusal and rollback. There is no force/reset/CASCADE
-path. A reviewed future migration is required instead of deleting the file.
+schema, incompatible version/definition/catalog, extra tables/indexes, or external
+dependencies cause refusal and rollback. There is no force/reset/CASCADE path
+or automatic migration. A separately reviewed transition is required instead
+of deleting the file.
 
-The first schema version is 1. The managed schema can be replaced only when its
+Only the current model is supported; its internal schema version is 2. Fresh
+offline full loads and first sweeps both create this same model directly.
+The managed schema can be replaced only when its
 stored SQL definition hash and live catalog signature match. LoadState records
-the last verified full load, not an incremental watermark or history of all runs.
-The fact keys and load provenance prepare the model for later incremental work,
-but that work still needs commit-aware change capture, delete handling, schema
-migration policy and cross-fact transaction coordination. Neither snapshot clock
-nor auto-increment ID is claimed to be a safe update watermark. Financial
-warehouse-to-MySQL publication is intentionally absent.
+the current analytical generation/snapshot, not a source watermark or history of
+all runs. The sweep path adds its separate `etl.SweepState` revision and source
+baseline atomically with row deltas; offline full loads remain supported.
+Neither snapshot clock nor auto-increment ID is claimed to be a safe update
+watermark. Selective log CDC remains future work; financial publication is now
+implemented through the [recoverable sweep protocol](warehouse-sweeps.md#reporting-snapshot-and-recovery).
 
 ## Disposable verification
 
@@ -185,8 +201,10 @@ From the repository root, with the dependency installed through
 .venv-warehouse/bin/python -B -m unittest discover -s tests -p 'test_warehouse*.py' -v
 ```
 
-All 14 tests passed (8 dimensional tests and 6 appointment prototype tests) on
-December 5, 2026 with DuckDB 2.0.1, MySQL 26.7.0 and Python 3.14.2.
+All 23 warehouse tests passed (8 dimensional tests, 6 appointment prototype tests
+and 9 sweep/publication tests) on December 5, 2026 with DuckDB 2.0.1, MySQL 26.7.0
+and Python 3.14.2. The additional 5 reporting setup tests also passed. See the
+[intraday verification results](warehouse-sweeps.md#disposable-verification).
 
 Initial fictional ODS reconciliation:
 
@@ -204,8 +222,8 @@ Initial fictional ODS reconciliation:
 The draft invoice is excluded even though its current header and line totals
 differ. Tests cover rerun equality, primary-key grains, dimensional joins,
 aggregate-before-join behavior, all quarter/year edges, leap day, Unknown region/
-part/date, missing hours/customer reference, empty sources, recognized legacy
-extension and refusal of modified/unrecognized schemas. A failure after loading
+part/date, missing hours/customer reference, empty sources, appointment-only
+file extension and refusal of modified/unrecognized schemas. A failure after loading
 different invoice data but before commit restores old facts and old LoadState.
 An actual concurrent ODS invoice finalization is invisible until the next
 snapshot (491.94 then 612.90); a catalog repricing leaves usage costs at 221.50.

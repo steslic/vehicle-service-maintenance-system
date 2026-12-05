@@ -1,4 +1,6 @@
--- DuckDB only. Owned, versioned schema; never part of the MySQL ODS manifest.
+-- DuckDB schema v2. PK/UNIQUE/CHECK constraints remain. Cross-table relationships
+-- are checked by validate_relationships before commit so transactional deltas can
+-- delete/update related rows despite DuckDB FK delete limitations.
 CREATE SCHEMA analytics;
 
 CREATE TABLE analytics.LoadState (
@@ -46,8 +48,8 @@ CREATE TABLE analytics.DimAppointment (
     AppointmentKey BIGINT PRIMARY KEY,
     SourceVehicleID BIGINT NOT NULL,
     SourceCustomerID BIGINT,
-    AppointmentDateKey INTEGER NOT NULL REFERENCES analytics.DimDate(DateKey),
-    RegionKey INTEGER NOT NULL REFERENCES analytics.DimRegion(RegionKey),
+    AppointmentDateKey INTEGER NOT NULL,
+    RegionKey INTEGER NOT NULL,
     AppointmentDateTime TIMESTAMP NOT NULL,
     SourceStatus VARCHAR NOT NULL
 );
@@ -55,49 +57,49 @@ CREATE TABLE analytics.DimAppointment (
 -- One row per finalized InvoiceID. Header value is never repeated per line/repair.
 CREATE TABLE analytics.FactInvoice (
     InvoiceID BIGINT PRIMARY KEY,
-    AppointmentKey BIGINT NOT NULL UNIQUE REFERENCES analytics.DimAppointment(AppointmentKey),
-    InvoiceDateKey INTEGER NOT NULL REFERENCES analytics.DimDate(DateKey),
-    FinalizationDateKey INTEGER NOT NULL REFERENCES analytics.DimDate(DateKey),
-    RegionKey INTEGER NOT NULL REFERENCES analytics.DimRegion(RegionKey),
+    AppointmentKey BIGINT NOT NULL UNIQUE,
+    InvoiceDateKey INTEGER NOT NULL,
+    FinalizationDateKey INTEGER NOT NULL,
+    RegionKey INTEGER NOT NULL,
     SourceStatus VARCHAR NOT NULL CHECK (SourceStatus = 'Finalized'),
     FinalizedAt TIMESTAMP,
     InvoiceAmount DECIMAL(18,2) NOT NULL CHECK (InvoiceAmount >= 0),
     SourceLineCount BIGINT NOT NULL,
-    LoadID UUID NOT NULL REFERENCES analytics.LoadState(LoadID)
+    LoadID UUID NOT NULL
 );
 
 -- One row per completed RepairID. Hours are not a labor expense or labor revenue.
 CREATE TABLE analytics.FactRepair (
     RepairID BIGINT PRIMARY KEY,
-    AppointmentKey BIGINT NOT NULL REFERENCES analytics.DimAppointment(AppointmentKey),
-    RepairDateKey INTEGER NOT NULL REFERENCES analytics.DimDate(DateKey),
-    CompletionDateKey INTEGER NOT NULL REFERENCES analytics.DimDate(DateKey),
-    RegionKey INTEGER NOT NULL REFERENCES analytics.DimRegion(RegionKey),
+    AppointmentKey BIGINT NOT NULL,
+    RepairDateKey INTEGER NOT NULL,
+    CompletionDateKey INTEGER NOT NULL,
+    RegionKey INTEGER NOT NULL,
     SourceTechnicianID BIGINT,
     RepairType VARCHAR NOT NULL,
     CompletedAt TIMESTAMP NOT NULL,
     LaborHours DECIMAL(7,2) CHECK (LaborHours >= 0),
     ActualLaborCost DECIMAL(28,2) CHECK (ActualLaborCost IS NULL),
-    LoadID UUID NOT NULL REFERENCES analytics.LoadState(LoadID)
+    LoadID UUID NOT NULL
 );
 
 -- One row per PartsUsageID whose repair is completed; prices come from usage.
 CREATE TABLE analytics.FactPartsUsage (
     PartsUsageID BIGINT PRIMARY KEY,
-    RepairID BIGINT NOT NULL REFERENCES analytics.FactRepair(RepairID),
-    AppointmentKey BIGINT NOT NULL REFERENCES analytics.DimAppointment(AppointmentKey),
-    PartKey BIGINT NOT NULL REFERENCES analytics.DimPart(PartKey),
+    RepairID BIGINT NOT NULL,
+    AppointmentKey BIGINT NOT NULL,
+    PartKey BIGINT NOT NULL,
     SourcePartID BIGINT NOT NULL,
-    CompletionDateKey INTEGER NOT NULL REFERENCES analytics.DimDate(DateKey),
-    RecordedDateKey INTEGER NOT NULL REFERENCES analytics.DimDate(DateKey),
-    RegionKey INTEGER NOT NULL REFERENCES analytics.DimRegion(RegionKey),
+    CompletionDateKey INTEGER NOT NULL,
+    RecordedDateKey INTEGER NOT NULL,
+    RegionKey INTEGER NOT NULL,
     RecordedAt TIMESTAMP NOT NULL,
     QuantityUsed INTEGER NOT NULL CHECK (QuantityUsed > 0),
     UnitCostAtUse DECIMAL(18,2) NOT NULL CHECK (UnitCostAtUse >= 0),
     UnitSellingPriceAtUse DECIMAL(18,2) NOT NULL CHECK (UnitSellingPriceAtUse >= 0),
     CapturedPartsCost DECIMAL(28,2) NOT NULL CHECK (CapturedPartsCost >= 0),
     CapturedPartsSalesValue DECIMAL(28,2) NOT NULL CHECK (CapturedPartsSalesValue >= 0),
-    LoadID UUID NOT NULL REFERENCES analytics.LoadState(LoadID)
+    LoadID UUID NOT NULL
 );
 
 CREATE VIEW analytics.QuarterlyInvoiceRevenue AS

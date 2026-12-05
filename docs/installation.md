@@ -253,12 +253,28 @@ python3 -B scripts/setup_reporting.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET
 ```
 
 Enter the existing developer password. Expect `REPORTING SETUP SUCCESS:
-vsm_dev_reporting_dec6.AppointmentCounts (0 rows)`. The installer preflights
+vsm_dev_reporting_dec6.AppointmentCounts (0 rows)` plus confirmation that financial
+tables were installed. Fresh setup creates `AppointmentCounts`,
+`QuarterlyFinancials` and `FinancialPublication`. The installer preflights
 developer rights and creates the InnoDB report table from
 [sql/reporting/setup.sql](../sql/reporting/setup.sql). It refuses an occupied
 database, makes no grants and never modifies the ODS. For an existing installation
 missing this scope, use [explicit scope authorization](build-accounts.md#existing-account-scope-authorization)
 instead of repeating fresh account creation.
+
+For an existing appointment reporting database, separately review/authorize the
+additive financial DDL, then run this explicit extension instead of fresh setup:
+
+```bash
+python3 -B scripts/setup_reporting.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
+  --database "$REPORTING_DATABASE" --add-financials
+```
+
+This creates only the two absent financial tables, changes no appointment rows
+or grants, and refuses existing/partial financial setup. No installed database
+is modified automatically by the sweep. Use the normal account authorization
+process if the selected setup owner lacks the reporting scope; dedicated
+publishers/readers require a separately approved grant plan.
 
 ## 6. Refresh the warehouse and report
 
@@ -286,12 +302,50 @@ to the same command for a complete reconciliation of updates/deletes. Default
 incremental mode demonstrates sequential inserts only; see the
 [watermark and recovery limits](warehouse-reporting.md#demo-limits).
 
-### Initial dimensional snapshot
+### Intraday sweeps and financial publication
 
-The next milestone adds the separate `analytics` schema to that same DuckDB
-file. It extracts finalized invoice value, completed repairs and captured parts
-valuations; it does not publish financial data to MySQL or alter appointment
-rows. Use the same `ODS_DATABASE`, `DEV_SOCKET` and `WAREHOUSE_FILE` above:
+After reporting table installation, use this same command for both the initial
+load/publication and every later sweep. A fresh file, or an appointment-only file,
+initializes the current dimensional model directly; no separate initial loader
+or migration flag is needed. Keep the same selected ODS, socket and file:
+
+```bash
+.venv-warehouse/bin/python -B scripts/sweep_warehouse.py \
+  --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
+  --ods-database "$ODS_DATABASE" --reporting-database "$REPORTING_DATABASE" \
+  --warehouse "$WAREHOUSE_FILE"
+```
+
+Each run privately requests ODS/reporting credentials (default existing developer
+for both). For unattended execution, use `--ods-password-file` and
+`--reporting-password-file` with owner-only 0600/0400 files, or the existing
+`VSM_WAREHOUSE_ODS_PASSWORD` / `VSM_WAREHOUSE_REPORTING_PASSWORD` secret variables.
+Never put passwords in arguments. Add `--full` to the sweep command for a full
+rebuild/rebaseline and publication using the same current model.
+
+Before changing an installed warehouse, obtain approval for the exact change,
+stop its writers and retain a closed-file backup. The internal model version is
+2; older/incompatible or modified schemas are refused without changing their
+data. There is no runtime compatibility, automatic migration, or reset mode.
+Any incompatible file needs a separately reviewed data-preserving transition.
+Existing appointment tables and unrelated schemas are preserved. See the
+[implemented model and source gaps](warehouse-model.md) and
+[warehouse ER diagram](warehouse-erd.md). Regions remain Unknown and actual labor
+cost remains NULL, so total profit is unsupported.
+
+The ODS is fully scanned in a consistent read-only snapshot; only changed target
+rows are applied. The local checkpoint advances atomically with warehouse
+changes. A zero-delta sweep still republishes financial aggregates, recovering
+a previous publication failure without duplicating facts. Automatic periodic
+execution is optional; see the [15-minute scheduling example](warehouse-sweeps.md#repeatable-scheduling).
+The [change-source and recovery contract](warehouse-sweeps.md) explains
+why source history IDs/timestamps are not used as commit-order watermarks and why
+the model uses transactional relationship validation for related-row deltas.
+
+### Offline full load (optional)
+
+For extraction without MySQL publication, the existing offline command uses the
+same current model. It is optional and is not a prerequisite for sweeps:
 
 ```bash
 .venv-warehouse/bin/python -B scripts/load_warehouse.py \
@@ -299,21 +353,11 @@ rows. Use the same `ODS_DATABASE`, `DEV_SOCKET` and `WAREHOUSE_FILE` above:
   --ods-database "$ODS_DATABASE" --warehouse "$WAREHOUSE_FILE"
 ```
 
-Enter the existing developer password for the ODS. The command also supports a
-separately approved `--ods-user`; automation may supply the existing
-`VSM_WAREHOUSE_ODS_PASSWORD` secret. No reporting connection or extra schema grants
-are needed for the default owner. Repeat this command to reconcile a full new
-snapshot without duplicates. Each run prints extracted counts and verified
-decimal-string totals.
-
-Before first extending an existing warehouse, stop its writers and retain a
-closed-file backup. Do not substitute another ODS for a file already bound to a
-source UUID/database. An existing unrecognized/modified `analytics` schema fails
-closed and needs an explicitly reviewed migration; there is no force/reset mode.
-Legacy appointment tables are preserved. See the
-[implemented model and source gaps](warehouse-model.md) and
-[warehouse ER diagram](warehouse-erd.md). Actual labor cost and geographic regions
-are absent in the source; they remain NULL/Unknown. This is not total profit.
+It privately requests the existing ODS developer password or reads
+`VSM_WAREHOUSE_ODS_PASSWORD`; `--ods-user` selects an authorized reader. A full
+load creates a new analytical generation. The next normal sweep detects it,
+rebaselines safely and publishes. This command does not refresh the independent
+appointment table or write any MySQL reporting rows.
 
 ## 7. Query the reporting database
 
@@ -337,8 +381,7 @@ SQL pull rather than a configured Power BI connector.
 
 ### Dimensional warehouse queries
 
-The new financial queries run directly in DuckDB, independently of the unchanged
-MySQL appointment report. The authoritative SQL is
+The dimensional queries can still run directly in DuckDB. The authoritative SQL is
 [sql/warehouse/queries.sql](../sql/warehouse/queries.sql). From the repository root:
 
 ```bash
@@ -357,11 +400,27 @@ PY
 
 Invoice quarters use `InvoiceDate`; parts quarters use repair completion date.
 The contextual quarterly view joins independently aggregated facts, so it does
-not multiply invoice value by repairs or parts rows. Financial publication and
-intraday incremental loading remain later milestones.
+not multiply invoice value by repairs or parts rows.
+
+### Financial reporting queries
+
+After a successful sweep, the authoritative MySQL financial pull is
+[financial_power_bi_pull.sql](../sql/reporting/financial_power_bi_pull.sql):
+
+```bash
+"$MYSQL_BIN" --no-defaults --protocol=SOCKET --socket="$DEV_SOCKET" \
+  --user=vsm_developer --password < sql/reporting/financial_power_bi_pull.sql
+```
+
+The first SELECT reads quarterly finalized invoice value and captured parts
+cost/sales, with Unknown region and NULL actual labor cost. The second reads
+publication revision/source-observation timestamps, including for an empty
+snapshot. Both queries use only the separate reporting database. The SELECT's
+parts spread is not total profit. The original appointment pull is unchanged.
 
 ## 8. Shut down the private server
 
+Disable any optional scheduled sweeps before stopping this private server.
 After the demo, stop the new GUI with Ctrl-C in its Terminal. From the original
 server Terminal, send SIGTERM only to the process launched in step 1 and wait for
 its graceful shutdown. The PID-file check ties the signal to this private data

@@ -1,7 +1,10 @@
 # Implemented DuckDB warehouse ER diagram
 
-This diagram describes `analytics` schema version 1. The
-[DDL](../sql/warehouse/schema.sql) is authoritative; the
+This diagram describes the one supported logical `analytics` model.
+The [DDL](../sql/warehouse/schema.sql) is authoritative. Its internal schema
+version is 2. PK/UNIQUE/CHECK constraints are physical; cross-table relationships
+are validated transactionally for every managed load or sweep. FK labels in
+the diagram denote those logical relationships. The
 [metric/grain definitions](warehouse-model.md) specify eligibility and date roles.
 It is separate from the unchanged [ODS ERD](erd.md).
 
@@ -103,3 +106,11 @@ join is modeled: source line items have no repair/part key. The fact-to-repair
 relationship supports trace/drilldown, not summing repair hours after usage joins.
 All region keys currently reference Unknown 0; actual labor cost remains NULL.
 The main-schema appointment tables and MySQL `AppointmentCounts` are preserved.
+
+For incremental execution, the separate [ETL state DDL](../sql/warehouse/sweep_state.sql)
+adds `etl.SourceRows` (one composite source-table/key payload) and
+`etl.SweepState` (one instance/revision/generation/digest checkpoint). Checkpoint
+and target deltas commit atomically; see the [sweep contract](warehouse-sweeps.md).
+The separate MySQL [financial DDL](../sql/reporting/financial.sql) stores one
+`QuarterlyFinancials` row per quarter/region and a singleton
+`FinancialPublication` revision/ownership record. These do not change fact grains.

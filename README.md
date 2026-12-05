@@ -252,10 +252,12 @@ The [dimensional warehouse](docs/warehouse-model.md) adds exact-decimal invoice
 and captured-parts facts, conformed date/region dimensions and transactional full
 ODS snapshots beside the appointment prototype. See its
 [ER diagram](docs/warehouse-erd.md),
-[initial load command](docs/installation.md#initial-dimensional-snapshot), and
+[initial and recurring sweep command](docs/installation.md#intraday-sweeps-and-financial-publication), and
 [DuckDB queries](docs/installation.md#dimensional-warehouse-queries). Unknown
-region and actual labor-cost gaps remain explicit; no ODS changes or financial
-publication are included.
+region and actual labor-cost gaps remain explicit. The
+[intraday sweep/publication milestone](docs/warehouse-sweeps.md) adds atomic
+snapshot-diff checkpoints and recoverable financial MySQL publication without
+ODS changes; see its [commands](docs/installation.md#intraday-sweeps-and-financial-publication).
 
 The optional [Dec 6 appointment warehouse/reporting prototype](docs/warehouse-reporting.md)
 reads the MySQL ODS into a local DuckDB file and publishes date/status counts to a

@@ -16,14 +16,19 @@ Python reuses `database.Session`, fail-fast MySQL execution, explicit sockets,
 UTC session settings and private password handling. DuckDB is the only additional
 Python dependency. The ETL never changes the ODS schema or business data.
 
-The next milestone adds a separate DuckDB dimensional model beside these main
-appointment tables. Its [metric/source analysis and transactional initial load](warehouse-model.md)
+The separate DuckDB dimensional model sits beside these main
+appointment tables. Its [metric/source analysis and current schema](warehouse-model.md)
 and [warehouse ER diagram](warehouse-erd.md) are authoritative for invoice value,
 recorded parts costs, Unknown regions and missing labor cost. The original
 appointment refresh and MySQL publication stay unchanged. Use the
-[initial dimensional command](installation.md#initial-dimensional-snapshot)
+[initial and recurring financial sweep command](installation.md#intraday-sweeps-and-financial-publication)
 on the same selected ODS/file; each pipeline has its own snapshot time and must
 be refreshed separately when both outputs need updating.
+
+[Intraday financial sweeps](warehouse-sweeps.md) now add snapshot-diff row updates,
+checkpointing, and quarterly financial publication to two separate reporting
+tables. They preserve this appointment command/table and its inserts-only
+default; use appointment `--full` for status-change reconciliation.
 
 ## Setup and command references
 

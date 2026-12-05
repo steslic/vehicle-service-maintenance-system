@@ -11,7 +11,7 @@ from refresh_warehouse import initialize_warehouse
 
 
 SQL_ROOT = Path(__file__).resolve().parents[1] / 'sql/warehouse'
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 # Source projections are explicit. Monetary/hours values cross JSON as strings.
 SOURCES = {
     'appointment': ('ServiceAppointment', 'AppointmentID', [
@@ -112,6 +112,33 @@ def inspect_model(warehouse, definition_hash):
     return True
 
 
+def model_sql():
+    schema = (SQL_ROOT / 'schema.sql').read_text()
+    load = (SQL_ROOT / 'load.sql').read_text()
+    return schema,load,hashlib.sha256((schema+load).encode()).hexdigest()
+
+
+def validate_relationships(warehouse):
+    links = {
+        'DimAppointment': [('AppointmentDateKey','DimDate','DateKey'),('RegionKey','DimRegion','RegionKey')],
+        'FactInvoice': [('AppointmentKey','DimAppointment','AppointmentKey'),('InvoiceDateKey','DimDate','DateKey'),
+                        ('FinalizationDateKey','DimDate','DateKey'),('RegionKey','DimRegion','RegionKey'),('LoadID','LoadState','LoadID')],
+        'FactRepair': [('AppointmentKey','DimAppointment','AppointmentKey'),('RepairDateKey','DimDate','DateKey'),
+                       ('CompletionDateKey','DimDate','DateKey'),('RegionKey','DimRegion','RegionKey'),('LoadID','LoadState','LoadID')],
+        'FactPartsUsage': [('RepairID','FactRepair','RepairID'),('AppointmentKey','DimAppointment','AppointmentKey'),
+                           ('PartKey','DimPart','PartKey'),('CompletionDateKey','DimDate','DateKey'),
+                           ('RecordedDateKey','DimDate','DateKey'),('RegionKey','DimRegion','RegionKey'),('LoadID','LoadState','LoadID')],
+    }
+    for child,keys in links.items():
+        for column,parent,key in keys:
+            if warehouse.execute(f'SELECT COUNT(*) FROM analytics.{child} c LEFT JOIN analytics.{parent} p '
+                f'ON c.{column}=p.{key} WHERE p.{key} IS NULL').fetchone()[0]:
+                raise ValueError(f'Warehouse relationship violation: {child}.{column}')
+    if warehouse.execute('SELECT COUNT(*) FROM analytics.FactPartsUsage u JOIN analytics.FactRepair r USING (RepairID) '
+                         'WHERE u.AppointmentKey<>r.AppointmentKey OR u.CompletionDateKey<>r.CompletionDateKey').fetchone()[0]:
+        raise ValueError('Parts usage and repair context differ')
+
+
 def warehouse_totals(warehouse):
     values = warehouse.execute("""SELECT
       (SELECT COUNT(*) FROM analytics.FactInvoice),
@@ -127,12 +154,11 @@ def warehouse_totals(warehouse):
                      'missing_labor_hours','usage_count','parts_cost','parts_sales'),values))
 
 
-def load_snapshot(warehouse, snapshot):
-    """Replace only a recognized managed schema, atomically. Legacy tables survive."""
-    schema_sql = (SQL_ROOT / 'schema.sql').read_text()
-    load_sql = (SQL_ROOT / 'load.sql').read_text()
-    definition_hash = hashlib.sha256((schema_sql + load_sql).encode()).hexdigest()
-    warehouse.execute('BEGIN TRANSACTION')
+def load_snapshot(warehouse, snapshot, *, in_transaction=False):
+    """Load the current model atomically, preserving appointment/unrelated tables."""
+    schema_sql,load_sql,definition_hash=model_sql()
+    if not in_transaction:
+        warehouse.execute('BEGIN TRANSACTION')
     try:
         managed = inspect_model(warehouse, definition_hash)
         # Reuse the appointment prototype's source identity; this checks an old
@@ -175,14 +201,17 @@ def load_snapshot(warehouse, snapshot):
         if warehouse.execute('SELECT COUNT(*) FROM dw_stage_part WHERE PartID<=0').fetchone()[0]:
             raise ValueError('Part source keys must be positive; zero is reserved for Unknown')
         warehouse.execute(load_sql)
+        validate_relationships(warehouse)
         actual = warehouse_totals(warehouse)
         if actual != snapshot['totals']:
             raise ValueError('Warehouse/source totals differ; the previous complete warehouse is preserved')
         for name in SOURCES:
             warehouse.execute('DROP TABLE dw_stage_' + name)
-        warehouse.execute('COMMIT')
+        if not in_transaction:
+            warehouse.execute('COMMIT')
         return {'load_id':load_id,'schema_version':SCHEMA_VERSION,'extracted_rows':counts,
                 'reconciliation':{key:str(value) if isinstance(value,Decimal) else value for key,value in actual.items()}}
     except BaseException:
-        warehouse.execute('ROLLBACK')
+        if not in_transaction:
+            warehouse.execute('ROLLBACK')
         raise

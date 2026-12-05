@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install an absent development reporting database after explicit accounts.py provisioning."""
+"""Install development reporting tables in an explicitly authorized database scope."""
 
 from pathlib import Path
 import os
@@ -23,6 +23,7 @@ def main(argv=None):
     parser.add_argument('--socket', required=True)
     parser.add_argument('--database', required=True, help='Exact vsm_dev_reporting_* database already authorized via accounts.py')
     parser.add_argument('--password-file', type=Path, help='Private 0600/0400 existing vsm_developer password; otherwise prompt')
+    parser.add_argument('--add-financials', action='store_true', help='Explicit additive installation on an existing appointment reporting database')
     args = parser.parse_args(argv)
     stage = 'input validation'
     mutating = False
@@ -52,18 +53,32 @@ def main(argv=None):
                 raise ProvisioningError(str(error) + '. First run scripts/accounts.py with this exact --database.') from None
             existing = owner.run('SELECT COUNT(*) FROM information_schema.SCHEMATA '
                                  f'WHERE SCHEMA_NAME={literal(args.database)};')
-            if existing != '0':
+            if args.add_financials:
+                if existing!='1':
+                    raise ProvisioningError('Financial extension requires an existing appointment reporting database')
+                engine=owner.run('SELECT ENGINE FROM information_schema.TABLES '
+                    f"WHERE TABLE_SCHEMA={literal(args.database)} AND TABLE_NAME='AppointmentCounts';")
+                if engine!='InnoDB':
+                    raise ProvisioningError('Selected database is missing the existing InnoDB appointment report')
+                occupied=owner.run('SELECT COUNT(*) FROM information_schema.TABLES '
+                    f"WHERE TABLE_SCHEMA={literal(args.database)} AND TABLE_NAME IN ('QuarterlyFinancials','FinancialPublication');")
+                if occupied!='0':
+                    raise ProvisioningError('Financial reporting tables already exist or setup is partial; inspect before changing anything')
+            elif existing != '0':
                 raise ProvisioningError('Reporting database already exists; inspect it and use refresh. Setup never resets it')
             if owner.run('SELECT @@global.read_only OR @@global.super_read_only;') != '0':
                 raise ProvisioningError('Reporting setup requires a writable server')
-            sql = (ROOT / 'sql/reporting/setup.sql').read_text().replace('vsm_dev_reporting_dec6', args.database)
+            sql = '' if args.add_financials else (ROOT / 'sql/reporting/setup.sql').read_text()
+            sql += '\n'+(ROOT/'sql/reporting/financial.sql').read_text()
+            sql = sql.replace('vsm_dev_reporting_dec6', args.database)
             stage = 'reporting installation'
             mutating = True
             owner.run(sql)
-            check = owner.run(f'SELECT COUNT(*) FROM `{args.database}`.AppointmentCounts;')
+            check_table='QuarterlyFinancials' if args.add_financials else 'AppointmentCounts'
+            check = owner.run(f'SELECT COUNT(*) FROM `{args.database}`.{check_table};')
             if check != '0':
                 raise ProvisioningError('New reporting table did not pass the empty-table check')
-        print(f'REPORTING SETUP SUCCESS: {args.database}.AppointmentCounts (0 rows)')
+        print(f'REPORTING SETUP SUCCESS: {args.database}.{check_table} (0 rows); financial tables installed')
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         detail = str(error) if isinstance(error, ValueError) else type(error).__name__

@@ -1,4 +1,4 @@
-"""Dimensional full loads: exact money, independent grains, MVCC and atomic upgrade."""
+"""Current dimensional full loads: exact money, independent grains, MVCC and rollback."""
 
 from contextlib import contextmanager
 from copy import deepcopy
@@ -17,7 +17,7 @@ from mysql_test_support import DisposableMySQLTestCase, ROOT
 import duckdb
 from refresh_warehouse import QuietLog, initialize_warehouse, load_appointments
 from service_provisioning import connect
-from warehouse_model import SOURCES, extract_snapshot, load_snapshot, warehouse_totals
+from warehouse_model import SCHEMA_VERSION, SOURCES, extract_snapshot, load_snapshot, warehouse_totals
 
 
 def fixture_snapshot():
@@ -48,12 +48,14 @@ class WarehouseModelTests(unittest.TestCase):
         self.addCleanup(self.warehouse.close)
         self.snapshot = fixture_snapshot()
 
-    def test_additive_upgrade_rerun_exact_money_unknown_dimensions_and_safe_joins(self):
+    def test_current_model_preserves_appointments_reruns_exact_money_and_safe_joins(self):
         initialize_warehouse(self.warehouse,self.snapshot['source'])
         load_appointments(self.warehouse,[(17,'2026-12-05 10:00:00','Scheduled')])
         self.warehouse.execute("CREATE TABLE PersonalNotes AS SELECT 'preserve me' AS note")
         first = load_snapshot(self.warehouse,self.snapshot)
         second = load_snapshot(self.warehouse,self.snapshot)
+        self.assertEqual(first['schema_version'],SCHEMA_VERSION)
+        self.assertEqual(second['schema_version'],SCHEMA_VERSION)
         self.assertEqual(first['reconciliation'],second['reconciliation'])
         self.assertNotEqual(first['load_id'],second['load_id'])
         self.assertEqual(self.warehouse.execute('SELECT AppointmentID FROM ServiceAppointment').fetchall(),[(17,)])
