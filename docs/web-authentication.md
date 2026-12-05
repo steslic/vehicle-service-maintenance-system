@@ -1,9 +1,10 @@
 # Web authentication and configuration
 
 This guide covers the existing browser OIDC flow and its deployment settings.
-Start with the [web README](../web/README.md). Database creation and permissions
-are maintained in [GUI setup](gui-metadata.md#automated-fresh-database-setup) and
-[service provisioning](build-accounts.md#separate-service-provisioning).
+Start with the [complete fresh-installation guide](installation.md). It owns
+account/database creation, matching GUI/ODS configuration and startup order. This
+guide owns provider, session-store and authentication settings; existing-database
+maintenance is described in [service provisioning](build-accounts.md#separate-service-provisioning).
 
 ## Required authentication variables
 
@@ -83,13 +84,8 @@ Redis stores AES-256-GCM encrypted session/transaction records. Key names contai
 hashes of the origin and random browser identifiers. Rotating the encryption key
 invalidates existing records; unavailable Redis fails session access closed.
 
-From `web/`, start HTTPS development with:
-
-```bash
-npm run dev -- --experimental-https
-```
-
-Trust the local certificate. To use an existing certificate, add
+Use the authoritative [GUI startup step](installation.md#4-configure-and-start-the-gui-against-the-same-ods)
+to start HTTPS development, and trust the local certificate. To use an existing certificate, add
 `--experimental-https-cert /absolute/localhost.pem` and
 `--experimental-https-key /absolute/localhost-key.pem`. Keep private keys ignored.
 Plain `npm run dev` does not enable HTTPS, and Secure cookies still require HTTPS
@@ -103,10 +99,11 @@ logout destinations come from configuration, not arbitrary Host, forwarding or
 
 ## Check configuration and troubleshoot login
 
-Run from `web/`:
+The [GUI configuration step](installation.md#4-configure-and-start-the-gui-against-the-same-ods)
+owns the development `auth:check` command. For a production-mode configuration
+check, run from `web/`:
 
 ```bash
-npm run auth:check
 npm run auth:check -- --production
 ```
 

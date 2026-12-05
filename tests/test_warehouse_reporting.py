@@ -66,9 +66,19 @@ class WarehouseReportingDemoTest(RegisteredActorMixin, DisposableMySQLTestCase):
     def setUp(self):
         super().setUp()
         self.reporting_database = 'vsm_dev_reporting_dec6'
-        self.grant_database(self.reporting_database)
         self.addCleanup(lambda: self.sql(f'DROP DATABASE IF EXISTS `{self.reporting_database}`;'))
-        self.sql((ROOT / 'sql/reporting/setup.sql').read_text())
+        admin_file = self.fixture / 'admin.password'
+        developer_file = self.fixture / 'developer.password'
+        for path, password in ((admin_file, self.admin_password), (developer_file, self.developer_password)):
+            path.touch(mode=0o600)
+            path.write_text(password)
+        # Exercise the actual documented authorization + installation commands,
+        # starting with no reporting-schema rights on the developer account.
+        common = ['--mysql', self.mysql, '--socket', self.socket, '--database', self.reporting_database]
+        for script, password_file in [('accounts.py', admin_file), ('setup_reporting.py', developer_file)]:
+            result = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts' / script), *common,
+                                     '--password-file', str(password_file)], text=True, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.password = uuid.uuid4().hex
         self.addCleanup(lambda: self.admin_sql(
             "DROP USER IF EXISTS 'warehouse_reader'@'localhost', 'warehouse_publisher'@'localhost', "

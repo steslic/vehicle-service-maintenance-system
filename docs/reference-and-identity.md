@@ -83,7 +83,7 @@ CURRENT_USER/CURRENT_ROLE must not be mistaken for the original session identity
 
 ## Service setup example
 
-For a complete fresh GUI database, [automated setup](gui-metadata.md#automated-fresh-database-setup)
+For a complete fresh GUI database, [automated setup](installation.md#3-build-the-ods-and-provision-the-gui-service)
 coordinates the existing safe build and service provisioner, resolves usernames
 to verified live IDs, and installs the reviewed ten exact delegation pairs. It
 does not assume seed IDs or grant Technician workflow delegations.

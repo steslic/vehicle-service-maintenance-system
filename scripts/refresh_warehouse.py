@@ -167,7 +167,8 @@ def main(argv=None):
             engine = reporting.run("SELECT ENGINE FROM information_schema.TABLES "
                                    "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='AppointmentCounts';")
             if engine != 'InnoDB':
-                raise ValueError('Install the separate InnoDB reporting table using sql/reporting/setup.sql')
+                raise ValueError('Authorize the reporting scope with scripts/accounts.py, then install '
+                                 'the separate InnoDB reporting table using scripts/setup_reporting.py')
             # One cooperating writer per target throughout extraction/publication.
             lock = 'vsm_report:' + hashlib.sha256(args.reporting_database.encode()).hexdigest()[:48]
             if reporting.run(f'SELECT GET_LOCK({literal(lock)},0);') != '1':

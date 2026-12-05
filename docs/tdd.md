@@ -85,19 +85,12 @@ The project uses a single MySQL database/schema. It will use fictional, non-sens
 
 `scripts/build.py` uses shared `scripts/database.py` utilities and the ordered `sql/build.sql` manifest. Build phases are tables → indexes → foreign keys → procedures → views/reports → fixtures/snapshots → triggers → selected security/demo provisioning → SQL assertions → validation. Indexes precede foreign keys to avoid redundant implicit indexes. The manifest refuses direct sourcing; use the Python runner. `scripts/schema_validation.py` compares deployed definitions with reviewed `sql/schema_contract.json` fingerprints, signatures, security/definers, trigger order, constraints, indexes, and initial authorization expectations. That JSON is a validation contract, not an executable or consolidated SQL copy.
 
-Run from the repository root against an explicitly selected MySQL socket. The first account command prompts for the existing root password and a new administrator password; the next uses that administrator and prompts for a new developer password. The build prompts for the existing developer and administrator passwords:
-
-```bash
-MYSQL_BIN=/usr/local/mysql/bin/mysql
-DEV_SOCKET=/absolute/path/to/private/mysql.sock
-VSM_DATABASE=vsm_dev_demo
-python3 -B scripts/accounts.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" --bootstrap-admin
-python3 -B scripts/accounts.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" --create-developer
-python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" -u vsm_developer -p --admin-password --with-demo-accounts
-```
+The [complete installation guide](installation.md) is authoritative for account
+creation, both database scopes, the GUI/ODS build, web configuration, reporting,
+refresh and queries. Its [native SQL demo alternative](installation.md#alternative-native-sql-demonstration-only)
+replaces GUI setup on a separate fresh server; do not build demo roles/logins
+before invoking the GUI wrapper. The operational database is consistently
+`vsm_dev_operational`; the separate report database is `vsm_dev_reporting_dec6`.
 
 Omit both `--with-application-security` and `--with-demo-accounts` for schema-only installation. Application-ready deployments must provision native roles/grants with `--with-application-security` or a separate `--provision-security` invocation; `--with-demo-accounts` implies security and adds optional fictional logins. Standalone provisioning validates existing definitions, preserves application/policy/history data, and performs no schema DDL or fixture/assertion execution. See [security provisioning](build-accounts.md#required-application-security-provisioning). Expected completion is `PASS 52`, `CURRENT SCHEMA: VERIFIED (282 objects)`, and `SUCCESS`. The default database name is `vehicle_service_maintenance`; explicit `vsm_dev_*` names identify disposable development databases. Account creation refuses existing principals and never resets their passwords. Even a build without demo provisioning checks fixture principal collisions through the administrator. Reset does not delete or reuse native users/roles; use a fresh disposable instance for repeat demo provisioning.
 
@@ -105,9 +98,9 @@ Existing databases are refused by default. An explicit development reset deletes
 
 ```bash
 python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" -p --admin-password --dev-reset
+    --database "$ODS_DATABASE" -p --admin-password --dev-reset
 python3 -B scripts/build.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
-    --database "$VSM_DATABASE" -u vsm_developer -p --validate-only
+    --database "$ODS_DATABASE" -u vsm_developer -p --validate-only
 ```
 
 `--validate-only` opens read-only session transactions, uses the owning developer without an administrator connection, and performs no seed, assertion-script execution, account/grant changes, policy reset, or data mutation. It rejects extra, missing, changed, or hidden object definitions. Fresh-build entitlement expectations are not reapplied to live administrator-managed policy. It cannot be combined with reset, security/demo provisioning, or the administrator password prompt. SQL failures stop execution with a nonzero result; partial DDL is retained for inspection rather than silently replayed. Ignored build logs record source SHA/dirty status, inputs, environment, checks, and final status. The build advisory lock serializes cooperating builders but does not stop application traffic.
@@ -1028,7 +1021,7 @@ Application mutations use authorized procedures. Direct statements appear only w
 
 ### Demonstration acceptance
 
-After the fresh demo-enabled installation in section 4, run `python3 -B scripts/demo.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" --database "$VSM_DATABASE"`. It separately authenticates developer, Amy, Ben, and Mike before writing, checks current definitions and disposable naming, and refuses already-present demo records. No objects, accounts, or grants are created. The 20 labeled steps in sql/demo.sql register customer/vehicle, book/check-in/start work, complete with two parts as the assigned technician, close the appointment, submit/approve/finalize an estimate, finalize an invoice, receive inventory with a manager reason, and inspect reports/audit/history. Eighteen named checks and nine expected rejections cover stock rollback, overlap, spoofed identity, premature close, unauthorized completion/approval, and native table/view protection. Tests clone a clean fixture checkout, execute the build/demo, compare stock changes and native grants, verify three repair history versions/empty contexts, then prove read-only validation and repeated-demo refusal preserve every row.
+After the fresh demo-enabled installation in section 4, run `python3 -B scripts/demo.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" --database "$ODS_DATABASE"`. It separately authenticates developer, Amy, Ben, and Mike before writing, checks current definitions and disposable naming, and refuses already-present demo records. No objects, accounts, or grants are created. The 20 labeled steps in sql/demo.sql register customer/vehicle, book/check-in/start work, complete with two parts as the assigned technician, close the appointment, submit/approve/finalize an estimate, finalize an invoice, receive inventory with a manager reason, and inspect reports/audit/history. Eighteen named checks and nine expected rejections cover stock rollback, overlap, spoofed identity, premature close, unauthorized completion/approval, and native table/view protection. Tests clone a clean fixture checkout, execute the build/demo, compare stock changes and native grants, verify three repair history versions/empty contexts, then prove read-only validation and repeated-demo refusal preserve every row.
 
 ## 14. Requirement traceability
 
