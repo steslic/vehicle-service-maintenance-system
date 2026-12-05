@@ -262,6 +262,8 @@ instead of repeating fresh account creation.
 
 ## 6. Refresh the warehouse and report
 
+### Appointment counts and MySQL publication
+
 Run this command initially and after each new demo booking:
 
 ```bash
@@ -284,6 +286,35 @@ to the same command for a complete reconciliation of updates/deletes. Default
 incremental mode demonstrates sequential inserts only; see the
 [watermark and recovery limits](warehouse-reporting.md#demo-limits).
 
+### Initial dimensional snapshot
+
+The next milestone adds the separate `analytics` schema to that same DuckDB
+file. It extracts finalized invoice value, completed repairs and captured parts
+valuations; it does not publish financial data to MySQL or alter appointment
+rows. Use the same `ODS_DATABASE`, `DEV_SOCKET` and `WAREHOUSE_FILE` above:
+
+```bash
+.venv-warehouse/bin/python -B scripts/load_warehouse.py \
+  --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
+  --ods-database "$ODS_DATABASE" --warehouse "$WAREHOUSE_FILE"
+```
+
+Enter the existing developer password for the ODS. The command also supports a
+separately approved `--ods-user`; automation may supply the existing
+`VSM_WAREHOUSE_ODS_PASSWORD` secret. No reporting connection or extra schema grants
+are needed for the default owner. Repeat this command to reconcile a full new
+snapshot without duplicates. Each run prints extracted counts and verified
+decimal-string totals.
+
+Before first extending an existing warehouse, stop its writers and retain a
+closed-file backup. Do not substitute another ODS for a file already bound to a
+source UUID/database. An existing unrecognized/modified `analytics` schema fails
+closed and needs an explicitly reviewed migration; there is no force/reset mode.
+Legacy appointment tables are preserved. See the
+[implemented model and source gaps](warehouse-model.md) and
+[warehouse ER diagram](warehouse-erd.md). Actual labor cost and geographic regions
+are absent in the source; they remain NULL/Unknown. This is not total profit.
+
 ## 7. Query the reporting database
 
 The authoritative Power BI-style SELECT is
@@ -303,6 +334,31 @@ date, status, count and refresh timestamp from
 The reporting database is the BI source; neither query reads the ODS or DuckDB.
 If adapting database names, change the reporting SQL too. This prototype uses a
 SQL pull rather than a configured Power BI connector.
+
+### Dimensional warehouse queries
+
+The new financial queries run directly in DuckDB, independently of the unchanged
+MySQL appointment report. The authoritative SQL is
+[sql/warehouse/queries.sql](../sql/warehouse/queries.sql). From the repository root:
+
+```bash
+.venv-warehouse/bin/python -B - "$WAREHOUSE_FILE" <<'PY'
+from pathlib import Path
+import sys
+import duckdb
+
+with duckdb.connect(sys.argv[1], read_only=True) as warehouse:
+    for statement in warehouse.extract_statements(Path('sql/warehouse/queries.sql').read_text()):
+        result = warehouse.execute(statement)
+        print([column[0] for column in result.description])
+        print(result.fetchall())
+PY
+```
+
+Invoice quarters use `InvoiceDate`; parts quarters use repair completion date.
+The contextual quarterly view joins independently aggregated facts, so it does
+not multiply invoice value by repairs or parts rows. Financial publication and
+intraday incremental loading remain later milestones.
 
 ## 8. Shut down the private server
 

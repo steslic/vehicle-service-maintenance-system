@@ -1,4 +1,4 @@
-# Dec 6 appointment warehouse and reporting prototype
+# Appointment warehouse and reporting prototype
 
 The existing MySQL operational database is the ODS. The GUI and refresh both use
 `vsm_dev_operational`; date/status counts are published to the separate
@@ -15,6 +15,15 @@ vsm_dev_operational.ServiceAppointment (read only)
 Python reuses `database.Session`, fail-fast MySQL execution, explicit sockets,
 UTC session settings and private password handling. DuckDB is the only additional
 Python dependency. The ETL never changes the ODS schema or business data.
+
+The next milestone adds a separate DuckDB dimensional model beside these main
+appointment tables. Its [metric/source analysis and transactional initial load](warehouse-model.md)
+and [warehouse ER diagram](warehouse-erd.md) are authoritative for invoice value,
+recorded parts costs, Unknown regions and missing labor cost. The original
+appointment refresh and MySQL publication stay unchanged. Use the
+[initial dimensional command](installation.md#initial-dimensional-snapshot)
+on the same selected ODS/file; each pipeline has its own snapshot time and must
+be refreshed separately when both outputs need updating.
 
 ## Setup and command references
 
@@ -136,9 +145,10 @@ commit-aware history/binlog CDC feed, still upserting by `AppointmentID`.
 
 Dates are the calendar date of the ODS `DATETIME`; GUI booking conventions and
 sessions use UTC. All statuses are included. Data is buffered in memory and
-counts are republished in full, suitable for this manual demonstration. Quarterly
-revenue/profit, regions, scheduling automation and production batching remain
-later milestones.
+counts are republished in full, suitable for this manual demonstration. The
+separate [dimensional model](warehouse-model.md) now supports initial calendar-quarter
+invoice and parts activity analysis. Actual total profit, assigned regions,
+scheduling automation and production batching remain later milestones/source gaps.
 
 DuckDB commits before MySQL publication. A reporting failure retains the prior
 InnoDB snapshot and returns failure; a rerun republishes the full local counts

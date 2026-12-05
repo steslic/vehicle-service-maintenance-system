@@ -1,5 +1,10 @@
 # Vehicle Service Project ERD
 
+The separate DuckDB warehouse is documented in the
+[implemented dimensional ER diagram](warehouse-erd.md) and
+[grain/metric contract](warehouse-model.md). This page and the existing
+draw.io/SVG assets continue to describe the unchanged MySQL ODS.
+
 ## Purpose
 
 This ER diagram represents the database design for the Vehicle Service and Maintenance Management System.
