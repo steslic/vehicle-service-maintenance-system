@@ -272,6 +272,21 @@ against the chosen database without dropping indexes or generating bulk writes.
 
 ## Tests and CI
 
+The optional [Dec 6 appointment warehouse/reporting prototype](docs/warehouse-reporting.md)
+reads the MySQL ODS into a local DuckDB file and publishes date/status counts to a
+separate development reporting database. It includes setup/refresh commands, a
+Power BI-style SELECT, insert-watermark limits, and a disposable three-run demo.
+Install its pinned dependency before running the complete Python test suite:
+
+```bash
+python3 -m venv .venv-warehouse
+.venv-warehouse/bin/python -m pip install -r requirements-warehouse.txt
+.venv-warehouse/bin/python -B -m unittest discover -s tests -p test_warehouse_reporting.py -v
+```
+
+Use `.venv-warehouse/bin/python` for full discovery below as well. The operational
+schema/build scripts retain their standard-library-only requirements.
+
 ```bash
 python3 -B -m unittest discover -s tests -v
 python3 -B -m unittest discover -s tests -p test_demonstration.py -v
