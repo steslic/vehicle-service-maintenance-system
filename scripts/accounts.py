@@ -8,7 +8,6 @@ import re
 import subprocess
 
 from database import BUILD_SQL_MODE, literal
-from service_provisioning import private_password_file
 
 
 SCHEMA_PRIVILEGES = ("SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, "
@@ -144,9 +143,15 @@ def main():
         elif args.granting_user:
             parser.error("--granting-user is only valid with --authorize-admin")
         user = args.granting_user if args.authorize_admin else ("root" if args.bootstrap_admin else "vsm_admin")
+        if args.password_file:
+            # Build/account helpers must also import in a minimal installation.
+            # The provisioning dependency is needed only for this CLI option.
+            from service_provisioning import private_password_file
+            connection_password = private_password_file(args.password_file)
+        else:
+            connection_password = getpass.getpass(f"{user} connection password: ")
         env = os.environ.copy()
-        env["MYSQL_PWD"] = (private_password_file(args.password_file) if args.password_file else
-                            getpass.getpass(f"{user} connection password: "))
+        env["MYSQL_PWD"] = connection_password
         command = [args.mysql, "--no-defaults", "--protocol=SOCKET", f"--socket={args.socket}",
                    f"--user={user}", "--batch", "--raw", "--skip-column-names", "--skip-force"]
         # Escaped schema patterns have different semantics when partial_revokes is ON.
