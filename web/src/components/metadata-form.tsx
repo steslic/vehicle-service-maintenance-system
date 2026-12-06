@@ -7,15 +7,15 @@ import { RecordSelect } from "./record-select";
 
 /** Shared field rendering, confirmation, validation and uncertain-outcome handling. */
 export function MetadataForm<Result extends { warnings: boolean }>({ action, onExecute, onSuccess, onExpire, onRefresh, onActivity,
-  confirmationText, targetCaption = "Target status", refreshLabel = "Refresh record", unconfirmedMessage,
+  initialValues = {}, confirmationText, targetCaption = "Target status", refreshLabel = "Refresh record", unconfirmedMessage,
   pendingText = "Applying the action. Keep this page open; do not submit it again.",
 }: {
-  action: RecordAction; onExecute: (values: FormValues, signal: AbortSignal) => Promise<Result>;
+  initialValues?: FormValues; action: RecordAction; onExecute: (values: FormValues, signal: AbortSignal) => Promise<Result>;
   onSuccess: (result: Result) => void; onExpire: () => void; onRefresh: () => void;
   onActivity?: (state: "idle" | "pending" | "blocked") => void;
   confirmationText: string; targetCaption?: string; refreshLabel?: string; pendingText?: string; unconfirmedMessage?: string;
 }) {
-  const [values, setValues] = useState<FormValues>({});
+  const [values, setValues] = useState<FormValues>(initialValues);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const [completed, setCompleted] = useState(false);
@@ -89,11 +89,12 @@ export function MetadataForm<Result extends { warnings: boolean }>({ action, onE
             value={String(values[field.key] ?? "")} onChange={event => change(field.key, event.target.value)} />
           {errors[field.key] && <p id={`${id}-error`} role="alert" className="mt-1 text-sm text-red-800">{errors[field.key]}</p>}
         </div>;
-        if (field.kind === "integer" || field.kind === "datetime") return <div key={field.key}>
+        if (["integer", "datetime", "decimal", "date"].includes(field.kind)) return <div key={field.key}>
           <label htmlFor={id} className="block text-sm font-semibold">{field.label}{field.required ? " (required)" : " (optional)"}</label>
           <input id={id} name={field.key} className="field mt-2 block w-full" required={field.required}
             {...(field.kind === "integer" ? { type: "number", inputMode: "numeric" as const, step: 1, min: field.min, max: field.max }
-              : { type: "datetime-local", step: 60 })}
+              : field.kind === "decimal" ? { type: "text", inputMode: "decimal" as const }
+              : field.kind === "date" ? { type: "date" } : { type: "datetime-local", step: 60 })}
             aria-invalid={Boolean(errors[field.key])} aria-describedby={errors[field.key] ? `${id}-error` : undefined}
             value={String(values[field.key] ?? "")} onChange={event => change(field.key, event.target.value)} />
           {errors[field.key] && <p id={`${id}-error`} role="alert" className="mt-1 text-sm text-red-800">{errors[field.key]}</p>}
@@ -103,7 +104,7 @@ export function MetadataForm<Result extends { warnings: boolean }>({ action, onE
         return <fieldset key={field.key} className="rounded-lg border border-slate-200 p-4"><legend className="px-1 text-sm font-semibold">{field.label}</legend>
           <p className="mb-3 text-sm text-slate-600">Add the records required by this action. Availability is checked when the action runs.</p>
           {parts.map((part, index) => <div key={index} className="mb-3 flex flex-wrap items-end gap-3">
-            {field.items?.map(item => <label key={item.key} className="text-sm">{item.label} (row {index + 1})
+            {field.items?.map(item => item.kind === "record" ? <RecordSelect key={item.key} idPrefix={`workflow-${field.key}-${index}`} field={item} value={part[item.key]} error={errors[`${field.key}.${index}.${item.key}`]} onChange={value => update(index, item.key, value)} onExpire={onExpire} /> : <label key={item.key} className="text-sm">{item.label} (row {index + 1})
               <input className="field mt-1 block w-36" type="number" inputMode="numeric" min={item.min} max={item.max} step={1} value={part[item.key]}
                 aria-invalid={Boolean(errors[`${field.key}.${index}.${item.key}`])} onChange={event => update(index, item.key, event.target.value)} />
               {errors[`${field.key}.${index}.${item.key}`] && <span role="alert" className="block max-w-48 text-red-800">{errors[`${field.key}.${index}.${item.key}`]}</span>}

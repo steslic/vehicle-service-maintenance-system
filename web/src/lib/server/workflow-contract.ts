@@ -98,7 +98,7 @@ export function workflowEntity(procedure: WorkflowProcedure) { return adapters[p
 
 export type WorkflowCommand = {
   entityType: string; recordId: number | null; procedureName: string;
-  sql: string; values: (string | number | null)[]; resultColumn: string;
+  sql: string; values: (string | number | null)[]; resultColumn: string; signedResult?: boolean;
 };
 
 /** Creation has no caller-selected record ID. The creator is always the verified

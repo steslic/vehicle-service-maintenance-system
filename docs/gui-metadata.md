@@ -6,6 +6,9 @@ configuration is data; fixed SQL projections, typed procedure adapters, authenti
 identity mapping, read policy and native authorization remain code/security boundaries.
 There is no generic SQL executor or metadata permission editor in the browser.
 
+See [operational creation and editing](gui-operations.md) for the current screens,
+procedure mapping, API and limitations.
+
 ## Automated fresh-database setup
 
 The [fresh-installation guide](installation.md) owns the complete command order.
@@ -45,39 +48,28 @@ The setup performs these steps in order and stops at the first failure:
 1. Validate inputs and privileges and refuse existing databases/project principals.
    A setup lock serializes cooperating GUI setups. Existing build/security locks
    and overwrite protection remain in the child tools.
-2. Run `build.py --with-application-security`, including all current SQL, the 120
+2. Run `build.py --with-application-security`, including all current SQL, the 290
    GUI metadata rows, 52 installation assertions and all 282 object/definer checks.
    It creates the native application roles, **without native demo logins or sample
    passwords**. `UserAccount` demo identities still come from the ordinary seed.
 3. Resolve `mgr_mike`, `sa_amy`, and `tech_ben` from current `UserAccount` rows and
    verify exact usernames, expected roles, distinct valid IDs and active technician
-   linkage. Build the ten exact pairs from the reviewed
+   linkage. Build the 51 exact pairs from the reviewed
    [GUI setup policy](../scripts/gui-setup-policy.json), never assumed numeric IDs.
 4. Run `provision_service.py --plan`, verify the exact fresh plan, then `--apply`
-   with all seven profiles: `operations`, `gui`, `metadata`, `audit`, `history`,
-   `appointment-create`, `appointment-options`. The service receives only their
+   with all eight profiles: `operations`, `gui`, `metadata`, `audit`, `history`,
+   `appointment-create`, `appointment-options`, `maintenance`. The service receives only their
    reviewed column SELECTs, its dedicated default role and Service registration.
 5. Require a repeat service plan to be `noop`, verify fresh service connections,
    actual bounded reads of every approved table, complete GUI metadata, and schema
    compatibility. Only then print `GUI SETUP SUCCESS` and the resolved identity map.
 
-The complete procedure/delegation matrix is:
-
-| Procedure | Mike — Manager | Amy — Service Advisor | Ben — Technician |
-| --- | --- | --- | --- |
-| `sp_CreateServiceAppointment` | Yes | Yes | No |
-| `sp_SetServiceAppointmentStatus` | Yes | Yes | No |
-| `sp_SetRepairStatus` | Yes | No | No |
-| `sp_CompleteRepair` | Yes | No | No |
-| `sp_OverrideRepairCompletion` | Yes | No | No |
-| `sp_FinalizeInvoice` | Yes | Yes | No |
-| `sp_ListAuditTrailForActor` | Yes | No | No |
-
-This is **seven distinct EXECUTE grants and ten person/procedure delegations**.
-It grants neither the unrestricted audit reader nor internal/estimate procedures,
-business DML, catalog writes, broad SELECT or grant/admin options to the service.
-Technician read scope remains assigned appointments; existing user-role, JWT,
-delegation and native procedure checks remain authoritative.
+The [GUI setup policy](../scripts/gui-setup-policy.json) owns the exact
+person/procedure matrix. The [operational mapping](gui-operations.md#procedure-mapping)
+describes the available work: **31 distinct EXECUTE grants and 51 exact delegations**.
+The service has reviewed column SELECTs and public procedure EXECUTEs only;
+unrestricted audit access, internal writers, business DML and grant/admin options
+remain denied. Technician read scope remains assigned appointments.
 
 After success, follow [installation step 4](installation.md#4-configure-and-start-the-gui-against-the-same-ods)
 for the private GUI environment and HTTPS startup. `MYSQL_DATABASE` and the
@@ -98,15 +90,15 @@ services, then exercises real protected GUI APIs and allowed/disallowed mutation
 It does not add the broader workflow delegations used by the legacy API test
 fixture. Initial readiness, reads, booking and status execution are checked with
 no native person logins. Test-only native accounts are created later solely to
-arrange repairs/invoices whose creation is outside the supported GUI; they add no
-service authority. The full database suite also verifies exact grants, ten pairs, changed
+arrange the retained baseline workflow fixture. New create/edit scenarios use only
+the GUI API. The database suite also verifies exact grants, 51 pairs, changed
 employee IDs, refusal/rerun behavior and failure/secret handling. CI runs both.
 
 ## Catalog contract
 
 The `-- BEGIN GUI METADATA` / `-- END GUI METADATA` block in
-[`sql/06_sample_data.sql`](../sql/06_sample_data.sql) seeds 120 namespaced rows.
-The existing 99 reference rows are retained, making 219 initial indicator values.
+[`sql/06_sample_data.sql`](../sql/06_sample_data.sql) seeds 290 namespaced rows.
+The existing 99 reference rows are retained, making 389 initial indicator values.
 For `gui_*` namespaces, `Description` contains a validated JSON descriptor (at most
 255 characters per row); `ValueCode` identifies the screen, field or action and
 `DisplayOrder` determines layout order. Existing business domains keep their
@@ -114,6 +106,7 @@ ordinary descriptions and reference codes. No tables or procedures were added.
 
 | Namespace | Meaning |
 | --- | --- |
+| `gui_manage`, `gui_manage_<resource>` | Editor titles and reviewed record fields |
 | `gui_screen` | Supported screen titles and help |
 | `gui_detail_<resource>` | Operational detail/grid fields, types, order, category domains and grid visibility |
 | `gui_grid_<view>` | Audit/history column order and labels, using reviewed publication renderers |
@@ -125,7 +118,7 @@ ordinary descriptions and reference codes. No tables or procedures were added.
 | `gui_keys_*` | Numeric key labels/bounds within the history reader's allowed key shapes |
 | `gui_inventory_filter`, `gui_repair_date_field` | Reference choices used by filters |
 
-Supported form primitives are text, integer, datetime, record lookup, indicator
+Supported form primitives are text, integer, exact decimal, date, datetime, record lookup, indicator
 choice and repeatable parts rows. Integer bounds, text lengths, future-time flags,
 collection limits and item constraints come from the descriptors. A record lookup
 names an approved endpoint resource and can depend on another field. An indicator
@@ -183,7 +176,7 @@ cannot read that catalog receives `503 GUI_METADATA_UNAVAILABLE`, displayed as
 the same safe error. Genuine employee role denials remain `403 FORBIDDEN`, shown
 as **Access restricted**. Neither error exposes raw SQL, grants or record data.
 For an existing service with the five baseline read profiles, restoring screen
-reads needs only the 120 GUI rows plus SELECT on `IndicatorValue.Description`
+reads needs the GUI catalog rows plus SELECT on `IndicatorValue.Description`
 and `DisplayOrder` via the `gui` profile. Additional transition permissions are
 separate from this read-only repair.
 
@@ -197,11 +190,11 @@ installations and must not be used to rebuild an existing database.
 The existing `vsm_dev_operational` database must not be reset or rebuilt for this
 change. Object definitions and the 282-object fingerprint inventory are unchanged.
 Only the reviewed `06_sample_data.sql` and `07_tests.sql` input hashes changed; the
-existing indicator-count assertion now expects 219. All 52 installation assertions
+existing indicator-count assertion now expects 389. All 52 installation assertions
 and existing fingerprint/definer checks remain enabled.
 
 Before applying local changes, obtain approval for the exact metadata rows and
-permission plan. Use the authorized schema-owner connection to compare the 120
+permission plan. Use the authorized schema-owner connection to compare the 290
 `gui_*` key/JSON/order tuples with the marked seed block. Insert missing tuples
 only, in one transaction. Matching tuples are a no-op; conflicting existing tuples
 must stop for review. Do not source the complete sample-data file, overwrite
@@ -217,7 +210,7 @@ python3 -B scripts/provision_service.py \
   --database vsm_dev_operational \
   --read-profile operations --read-profile audit --read-profile history \
   --read-profile appointment-create --read-profile appointment-options \
-  --read-profile gui \
+  --read-profile gui --read-profile maintenance \
   --delegations /private/path/reviewed-delegations.json \
   -p --admin-password --service-password --plan
 ```

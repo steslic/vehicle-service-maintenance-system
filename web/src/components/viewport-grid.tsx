@@ -12,8 +12,8 @@ import { ReadState } from "./read-state";
 
 /** One measured viewport for operational, audit and history grids. Only nearby
  * API pages are loaded; scroll extent is represented by virtual row positions. */
-export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExpire, cursor = false }: {
-  resource: GridResource | "audit-trail"; cursor?: boolean; path: string; params: URLSearchParams; columns: GridColumn<T>[];
+export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExpire, cursor = false, endpoint, sortKeys }: {
+  resource: GridResource | "audit-trail" | "maintenance"; endpoint?: string; sortKeys?: readonly string[]; cursor?: boolean; path: string; params: URLSearchParams; columns: GridColumn<T>[];
   rowKey: (record: T) => string | number; onExpire: () => void;
 }) {
   const parent = useRef<HTMLDivElement>(null); const [height, setHeight] = useState(0); const [, render] = useState(0);
@@ -27,13 +27,13 @@ export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExp
     if (cursor) { position.current.index = 0; return new CursorGridWindow<T>(batch, position.current.cursor, async (boundary,pageSize,signal) => {
       const query=new URLSearchParams(encoded); query.set("pageSize",String(pageSize));
       if (boundary === null) query.delete("beforeEventId"); else query.set("beforeEventId",boundary);
-      return fetchRead<CursorPage<T>>(`/api/${resource}?${query}`,signal);
+      return fetchRead<CursorPage<T>>(`${endpoint ?? `/api/${resource}`}?${query}`,signal);
     }, changed,onExpire); }
     return new GridWindow<T>(batch, async (page,pageSize,signal) => {
       const query=new URLSearchParams(encoded);query.set("page",String(page));query.set("pageSize",String(pageSize));
-      return fetchRead<Page<T>>(`/api/${resource}?${query}`,signal);
+      return fetchRead<Page<T>>(`${endpoint ?? `/api/${resource}`}?${query}`,signal);
     },changed,onExpire);
-  }, [batch, encoded, resource, onExpire, cursor]);
+  }, [batch, encoded, resource, onExpire, cursor, endpoint]);
   useEffect(() => { cache.activate(); return () => cache.dispose(); }, [cache]);
   useEffect(() => {
     const element = parent.current; if (!element) return;
@@ -63,7 +63,7 @@ export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExp
     if (height > 0 && !anchor.error) cache.ensure(starting ? position.current.index : first, starting ? position.current.index + batch - 1 : last);
   }, [cache, first, last, height, anchor.error, starting, batch]);
   const error = anchor.error ?? cache.error;
-  const sorting = resource === "audit-trail" ? null : defaultGridSort[resource];
+  const sorting = resource === "audit-trail" ? null : resource === "maintenance" ? {key:sortKeys?.[0],direction:"asc"} : defaultGridSort[resource];
   const active = params.get("sort") ?? sorting?.key;
   const direction = params.get("direction") ?? (params.has("sort") ? "asc" : sorting?.direction);
   const totalPages = cache.total === undefined ? 1 : Math.max(1, Math.ceil(cache.total / batch));
@@ -97,7 +97,7 @@ export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExp
         aria-rowcount={cache.total === undefined ? -1 : cache.total + 1} aria-busy={cache.pending.size > 0}>
         <caption className="sr-only">Filtered {resource}; viewport loading</caption>
         <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600" style={{display: "grid"}}><tr style={{display: "grid", gridTemplateColumns: templates}}>{columns.map(column => {
-          const sortable = resource !== "audit-trail" && (gridSortKeys[resource] as readonly string[]).includes(column.key);
+          const sortable = resource !== "audit-trail" && (sortKeys ?? (resource === "maintenance" ? [] : gridSortKeys[resource]) as readonly string[]).includes(column.key);
           return <th key={column.key} scope="col" className="px-5 py-3 font-semibold" aria-sort={sortable ? active === column.key ? direction === "asc" ? "ascending" : "descending" : "none" : undefined}>
             {sortable ? <Link className="hover:text-teal-800 hover:underline" href={gridHref(path, params, {sort: column.key, direction: active === column.key && direction === "asc" ? "desc" : "asc", page: "1"})}>{column.label}{active === column.key ? direction === "asc" ? " ↑" : " ↓" : ""}</Link> : column.label}
           </th>;

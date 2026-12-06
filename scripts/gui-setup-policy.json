@@ -1,15 +1,80 @@
 {
   "version": 1,
-  "readProfiles": ["operations", "gui", "metadata", "audit", "history", "appointment-create", "appointment-options"],
+  "readProfiles": [
+    "operations",
+    "gui",
+    "metadata",
+    "audit",
+    "history",
+    "appointment-create",
+    "appointment-options",
+    "maintenance"
+  ],
   "employees": {
     "mgr_mike": {
       "role": "Manager",
-      "procedures": ["sp_CreateServiceAppointment", "sp_SetServiceAppointmentStatus", "sp_SetRepairStatus", "sp_CompleteRepair", "sp_OverrideRepairCompletion", "sp_FinalizeInvoice", "sp_ListAuditTrailForActor"]
+      "procedures": [
+        "sp_AdjustPartInventory",
+        "sp_CompleteRepair",
+        "sp_CreateCustomer",
+        "sp_CreateEstimateLineItem",
+        "sp_CreateInvoice",
+        "sp_CreateInvoiceLineItem",
+        "sp_CreatePart",
+        "sp_CreateRepair",
+        "sp_CreateRepairEstimate",
+        "sp_CreateServiceAppointment",
+        "sp_CreateTechnician",
+        "sp_CreateVehicle",
+        "sp_DecideRepairEstimate",
+        "sp_ExpireRepairEstimate",
+        "sp_FinalizeInvoice",
+        "sp_FinalizeRepairEstimate",
+        "sp_ListAuditTrailForActor",
+        "sp_OverrideRepairCompletion",
+        "sp_SetRepairStatus",
+        "sp_SetServiceAppointmentStatus",
+        "sp_SubmitRepairEstimate",
+        "sp_UpdateCustomer",
+        "sp_UpdateEstimateLineItem",
+        "sp_UpdateInvoice",
+        "sp_UpdateInvoiceLineItem",
+        "sp_UpdatePart",
+        "sp_UpdateRepair",
+        "sp_UpdateRepairEstimate",
+        "sp_UpdateServiceAppointment",
+        "sp_UpdateTechnician",
+        "sp_UpdateVehicle"
+      ]
     },
     "sa_amy": {
       "role": "Service Advisor",
-      "procedures": ["sp_CreateServiceAppointment", "sp_SetServiceAppointmentStatus", "sp_FinalizeInvoice"]
+      "procedures": [
+        "sp_CreateCustomer",
+        "sp_CreateEstimateLineItem",
+        "sp_CreateInvoice",
+        "sp_CreateInvoiceLineItem",
+        "sp_CreateRepair",
+        "sp_CreateRepairEstimate",
+        "sp_CreateServiceAppointment",
+        "sp_CreateVehicle",
+        "sp_ExpireRepairEstimate",
+        "sp_FinalizeInvoice",
+        "sp_FinalizeRepairEstimate",
+        "sp_SetServiceAppointmentStatus",
+        "sp_SubmitRepairEstimate",
+        "sp_UpdateCustomer",
+        "sp_UpdateEstimateLineItem",
+        "sp_UpdateInvoice",
+        "sp_UpdateInvoiceLineItem",
+        "sp_UpdateRepairEstimate",
+        "sp_UpdateServiceAppointment",
+        "sp_UpdateVehicle"
+      ]
     },
-    "tech_ben": {"role": "Technician", "procedures": []}
+    "tech_ben": {
+      "role": "Technician",
+      "procedures": []
+    }
   }
 }

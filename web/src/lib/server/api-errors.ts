@@ -1,10 +1,12 @@
 import "server-only";
+import type { ActionReason } from "../action-feedback";
 
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly reason?: ActionReason,
   ) {
     super(message);
   }
@@ -16,7 +18,7 @@ export function jsonResponse(body: unknown, status = 200): Response {
 
 export function errorResponse(error: unknown): Response {
   if (error instanceof ApiError) {
-    const response = jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+    const response = jsonResponse({ error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } }, error.status);
     if (error.status === 401) response.headers.set("WWW-Authenticate", "Bearer");
     return response;
   }

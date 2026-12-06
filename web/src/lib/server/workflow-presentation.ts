@@ -8,12 +8,16 @@ import type { WorkflowMetadata } from "./metadata";
 // Typed procedure parameter bindings are a security boundary, not UI definitions.
 // Metadata supplies labels, field types/order and validation; it cannot add SQL
 // adapters, actor fields, target states or assignment parameters.
-type ActionBinding = { binding: "status" | "none" | "technician"; reasonKey?: string; parameters: readonly string[] };
+type ActionBinding = { binding: "status" | "none" | "technician" | "decision"; reasonKey?: string; parameters: readonly string[] };
 const bindings: Partial<Record<WorkflowProcedure, ActionBinding>> = {
   sp_SetServiceAppointmentStatus: { binding: "status", reasonKey: "cancellationReason", parameters: ["cancellationReason"] },
   sp_SetRepairStatus: { binding: "status", parameters: [] },
   sp_CompleteRepair: { binding: "technician", parameters: ["parts"] },
   sp_OverrideRepairCompletion: { binding: "none", reasonKey: "reason", parameters: ["reason"] },
+  sp_SubmitRepairEstimate: { binding: "none", parameters: [] },
+  sp_ExpireRepairEstimate: { binding: "none", parameters: [] },
+  sp_DecideRepairEstimate: { binding: "decision", parameters: [] },
+  sp_FinalizeRepairEstimate: { binding: "none", parameters: [] },
   sp_FinalizeInvoice: { binding: "none", parameters: [] },
 };
 

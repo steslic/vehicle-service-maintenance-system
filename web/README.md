@@ -114,7 +114,7 @@ On a clean checkout, build before checking TypeScript to generate Next route typ
 | --- | --- |
 | `npm test` | Unit/component tests; mocks are identified in test files. |
 | `npm run test:integration` | Real disposable MySQL/Redis/HTTPS OIDC tests of the wider existing API. |
-| `npm run test:gui-setup` | The production fresh-setup command followed by GUI readiness and authorized/unauthorized API operations with the exact seven-procedure/ten-pair policy. |
+| `npm run test:gui-setup` | The production fresh-setup command followed by GUI readiness and authorized/unauthorized API operations with the exact reviewed procedure/delegation policy. |
 | `npm run build` | Production Webpack build; no live database/provider credentials required. |
 | `npm run typecheck` | TypeScript, including generated routes. |
 | `npx playwright install chromium`, then `npm run test:browser` | Real browser rendering/scrolling tests with mocked UI transport and deployment settings blanked. |
@@ -173,3 +173,7 @@ accounts, grants or delegations; use the reviewed setup/maintenance tools first.
 | [GUI guide](../docs/gui-metadata.md) | Automated database setup, supported forms, catalog rules and viewport behavior. |
 | [Authentication guide](../docs/web-authentication.md) | Provider/environment setup, secure sessions and login troubleshooting. |
 | [API reference](../docs/web-api.md) | Endpoint index, response contracts, revenue and audit semantics. |
+
+Create and Edit actions and the Business records workspace are documented in the
+[operational GUI guide](../docs/gui-operations.md), including exact procedures,
+permissions, financial locks and deployment limits.

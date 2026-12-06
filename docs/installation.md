@@ -172,8 +172,8 @@ python3 -B scripts/setup_gui.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
 
 The installation requests existing developer/admin passwords, then a new
 `shop_service` password and confirmation. Save that service password privately
-for step 4. Expect `GUI SETUP SUCCESS` and a result containing 120 GUI rows,
-7 EXECUTE grants, 10 delegation pairs and `postApplyPlan: noop`. The wrapper's
+for step 4. Expect `GUI SETUP SUCCESS` and a result containing 290 GUI rows,
+31 EXECUTE grants, 51 delegation pairs and `postApplyPlan: noop`. The wrapper's
 build runs 52 SQL assertions and validates the 282-object ODS contract; it then
 provisions the exact GUI read profiles and resolves employee IDs by username.
 It creates application roles and the service login, **not native demo-person

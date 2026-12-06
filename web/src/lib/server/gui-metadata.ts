@@ -68,20 +68,25 @@ export class GuiCatalog {
       keys(data, ["label", "kind", "required", "min", "max", "maxLength", "maxItems", "future", "reference", "dependsOn", "itemDomain", "indicator"]);
       if (typeof data.required !== "boolean") invalidGui();
       const result: InputField = { key: row.valueCode, label: guiText(data.label), kind: data.kind as InputField["kind"], required: data.required };
-      if (!["text", "integer", "record", "datetime", "parts", "choice"].includes(result.kind)) invalidGui();
-      const properties = {text:["maxLength"],integer:["min","max"],record:["min","max","reference"],datetime:["future"],parts:["maxItems","itemDomain"],choice:["indicator"]};
+      if (!["text", "integer", "record", "datetime", "parts", "choice", "decimal", "date"].includes(result.kind)) invalidGui();
+      const properties = {decimal:["min","max"],date:[],text:["maxLength"],integer:["min","max"],record:["min","max","reference"],datetime:["future"],parts:["maxItems","itemDomain"],choice:["indicator"]};
       keys(data,["label","kind","required","dependsOn",...properties[result.kind]]);
       if (result.kind === "text") result.maxLength = whole(data.maxLength, 1, 500);
       if (result.kind === "integer" || result.kind === "record") {
-        result.min = whole(data.min, 1, 2147483647); result.max = whole(data.max, result.min, 2147483647);
+        result.min = whole(data.min, -2147483648, 2147483647); result.max = whole(data.max, result.min, 2147483647);
+      }
+      if (result.kind === "decimal") {
+        if (typeof data.min !== "number" || typeof data.max !== "number" || data.min < 0 || data.max > 99999999.99 || data.min > data.max) invalidGui();
+        result.min = data.min; result.max = data.max;
       }
       if (result.kind === "record") {
-        if (!["customers", "vehicles", "technicians"].includes(String(data.reference))) invalidGui();
+        if (!["customers", "vehicles", "technicians", "appointments", "estimates", "invoices", "parts"].includes(String(data.reference))) invalidGui();
         result.reference = data.reference as InputField["reference"];
+        if (result.reference === "parts") result.optionsPath = "/api/maintenance/options";
       }
       if (result.kind === "datetime") { if (typeof data.future !== "boolean") invalidGui(); result.future = data.future; }
       if (result.kind === "choice") result.options = this.choices(guiText(data.indicator, 64));
-      if (result.kind === "parts") { result.maxItems = whole(data.maxItems, 1, 100); result.items = this.form(guiText(data.itemDomain, 64), ["partId", "qty"], depth + 1); if (result.items.length !== 2 || !result.items.every(item => item.kind === "integer" && item.required)) invalidGui(); }
+      if (result.kind === "parts") { result.maxItems = whole(data.maxItems, 1, 100); result.items = this.form(guiText(data.itemDomain, 64), ["partId", "qty"], depth + 1); if (result.items.length !== 2 || !result.items.every(item => ["integer", "record"].includes(item.kind) && item.required)) invalidGui(); }
       if (data.dependsOn !== undefined) result.dependsOn = guiText(data.dependsOn, 100);
       return result;
     });

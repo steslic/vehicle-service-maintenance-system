@@ -41,9 +41,9 @@ class GuiSetupTests(CurrentBuildTestCase):
         self.ok(result)
         self.assertIn('GUI SETUP SUCCESS:', result.stdout)
         report = json.loads(next(line.split('GUI SETUP RESULT: ')[1] for line in result.stdout.splitlines() if line.startswith('GUI SETUP RESULT: ')))
-        self.assertEqual((report['guiRows'], report['executeGrants'], report['delegationPairs'], report['postApplyPlan']), (120, 7, 10, 'noop'))
-        self.assertEqual(self.value("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!';"), '120')
-        self.assertEqual(self.value('SELECT COUNT(*) FROM PrincipalDelegation;'), '10')
+        self.assertEqual((report['guiRows'], report['executeGrants'], report['delegationPairs'], report['postApplyPlan']), (290, 31, 51, 'noop'))
+        self.assertEqual(self.value("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!';"), '290')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM PrincipalDelegation;'), '51')
         self.assertEqual(self.value("SELECT COUNT(*) FROM DatabasePrincipal WHERE SessionAccount='shop_service@localhost' AND PrincipalType='Service' AND UserID IS NULL;"), '1')
         policy, tables, procedures = load_gui_policy(self.fixture, load_contract(self.fixture / 'sql'))
         grants = self.service("SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%';").stdout
@@ -59,7 +59,7 @@ class GuiSetupTests(CurrentBuildTestCase):
         self.assertEqual(self.admin_scalar("SELECT COUNT(*) FROM mysql.user WHERE User IN ('sa_amy','mgr_mike','tech_ben');"), '0')
         for sql in ("SELECT Description FROM IndicatorValue LIMIT 1;", 'SELECT HistoryID FROM RepairHistory LIMIT 1;', 'SELECT CustomerID,Name FROM Customer LIMIT 1;'):
             self.service(sql)
-        for sql in ('SELECT Email FROM Customer;', 'SELECT VIN FROM Vehicle;',
+        for sql in ('UPDATE Customer SET Name=Name;', 'UPDATE Vehicle SET VIN=VIN;',
                     "INSERT INTO IndicatorValue VALUES ('gui_screen','forged','invalid',1);",
                     "CALL sp_ListAuditTrail('Part',NULL,NULL,NULL,NULL,NULL,1);",
                     "CALL sp_ValidateWorkflowTransition('Repair','Open','In Progress',NULL);"):

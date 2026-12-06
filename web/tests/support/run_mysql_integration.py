@@ -26,7 +26,7 @@ class WebFixture(DisposableMySQLTestCase):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--gui-setup', action='store_true', help='Use the production fresh GUI setup and its exact seven-procedure/ten-pair policy')
+    parser.add_argument('--gui-setup', action='store_true', help='Use the production fresh GUI setup and its exact reviewed procedure/delegation policy')
     args = parser.parse_args()
     fixture = WebFixture
     try:
@@ -80,7 +80,7 @@ def main():
         if args.gui_setup:
             if 'GUI SETUP SUCCESS:' not in build.stdout:
                 raise RuntimeError('GUI setup did not verify complete readiness')
-            print('Fresh GUI setup: production command verified all metadata, seven EXECUTEs and ten exact delegations.', flush=True)
+            print('Fresh GUI setup: production command verified all metadata, 31 EXECUTEs and 51 exact delegations.', flush=True)
         else:
             print("Private MySQL schema: built from unchanged production SQL; 52 assertions and schema contract passed.", flush=True)
 
@@ -117,7 +117,7 @@ def main():
             provision = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/provision_service.py'),
                 '--mysql', fixture.mysql, '--socket', fixture.socket, '--database', database,
                 '--read-profile', 'operations', '--read-profile', 'metadata', '--read-profile', 'audit',
-                '--read-profile', 'history', '--read-profile', 'appointment-options', '--read-profile', 'gui', '--delegations', str(manifest), '--apply'],
+                '--read-profile', 'history', '--read-profile', 'appointment-options', '--read-profile', 'gui', '--read-profile', 'maintenance', '--delegations', str(manifest), '--apply'],
                 env=dict(env, VSM_SERVICE_PASSWORD=service_password), text=True, capture_output=True, timeout=120)
             if provision.returncode:
                 raise RuntimeError('Private service provisioning failed')

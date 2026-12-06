@@ -38,8 +38,8 @@ def load_gui_policy(root, contract):
         raise ProvisioningError('Invalid GUI setup policy')
     profiles, employees = policy['readProfiles'], policy['employees']
     if not isinstance(profiles, list) or len(profiles) != len(set(profiles)) or set(profiles) != {
-            'operations', 'gui', 'metadata', 'audit', 'history', 'appointment-create', 'appointment-options'}:
-        raise ProvisioningError('GUI setup requires the seven reviewed read profiles')
+            'operations', 'gui', 'metadata', 'audit', 'history', 'appointment-create', 'appointment-options', 'maintenance'}:
+        raise ProvisioningError('GUI setup requires the eight reviewed read profiles')
     tables, allowed = load_policy(root / 'scripts/service-access-policy.json', profiles, contract)
     if not isinstance(employees, dict) or not employees:
         raise ProvisioningError('GUI employee policy is missing')
@@ -57,10 +57,9 @@ def load_gui_policy(root, contract):
             raise ProvisioningError('GUI setup cannot expand Technician or audit-reader authority')
         procedures.update(entries)
         pairs += len(entries)
-    expected = {'sp_CreateServiceAppointment', 'sp_SetServiceAppointmentStatus', 'sp_SetRepairStatus',
-                'sp_CompleteRepair', 'sp_OverrideRepairCompletion', 'sp_FinalizeInvoice', 'sp_ListAuditTrailForActor'}
-    if procedures != expected or pairs != 10:
-        raise ProvisioningError('GUI setup requires exactly seven approved procedures and ten delegations')
+    expected = allowed
+    if procedures != expected or pairs != 51:
+        raise ProvisioningError('GUI setup requires exactly 31 reviewed procedures and 51 delegations')
     return policy, tables, procedures
 
 
@@ -91,8 +90,8 @@ def resolve_employees(owner, policy):
 def verify_catalog(connection):
     catalog = rows(connection, "SELECT JSON_ARRAY(IndicatorName,ValueCode,Description,DisplayOrder) FROM IndicatorValue "
                    "WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ORDER BY IndicatorName,ValueCode;")
-    if len(catalog) != 120 or len({(row[0], row[1]) for row in catalog}) != 120:
-        raise ProvisioningError('Fresh GUI catalog must contain all 120 unique metadata rows')
+    if len(catalog) != 290 or len({(row[0], row[1]) for row in catalog}) != 290:
+        raise ProvisioningError('Fresh GUI catalog must contain all 290 unique metadata rows')
     for domain, key, description, order in catalog:
         if not isinstance(json.loads(description), dict) or type(order) is not int or order < 0:
             raise ProvisioningError('Fresh GUI metadata is invalid')
@@ -194,7 +193,7 @@ def main(argv=None):
             if admin.run('SELECT @@global.read_only OR @@global.super_read_only;') != '0':
                 raise ProvisioningError('GUI setup requires a writable server')
             intent = {'database': args.database, 'profiles': policy['readProfiles'], 'employees': policy['employees'],
-                      'guiRows': 120, 'executeProcedures': sorted(procedures), 'delegationPairs': 10}
+                      'guiRows': 290, 'executeProcedures': sorted(procedures), 'delegationPairs': 51}
             log.write('GUI SETUP PLAN: ' + json.dumps(intent, sort_keys=True))
             if args.plan:
                 log.write('GUI SETUP PLAN ONLY: preflight passed; no database, accounts, grants or records changed')
@@ -238,7 +237,7 @@ def main(argv=None):
             service.run('ROLLBACK;')
             validate_service_schema(owner, args.database, contract, QuietLog())
             completion = {'database': args.database, 'profiles': sorted(policy['readProfiles']),
-                'employees': employees, 'guiRows': 120, 'executeGrants': 7, 'delegationPairs': 10, 'postApplyPlan': 'noop'}
+                'employees': employees, 'guiRows': 290, 'executeGrants': 31, 'delegationPairs': 51, 'postApplyPlan': 'noop'}
         log.write('GUI SETUP RESULT: ' + json.dumps(completion, sort_keys=True))
         log.write('GUI SETUP SUCCESS: fully configured fresh database; application secrets and OIDC mappings remain external')
         return 0

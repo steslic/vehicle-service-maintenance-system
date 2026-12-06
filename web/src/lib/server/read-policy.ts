@@ -2,13 +2,13 @@ import "server-only";
 import policy from "./read-policy.json";
 import { ApiError } from "./api-errors";
 
-export type ReadResource = "appointments" | "appointment-options" | "dashboard" | "repairs" | "parts" | "invoices" | "metadata" | "audit" | "history";
+export type ReadResource = "maintenance" | "catalog-maintenance" | "appointments" | "appointment-options" | "dashboard" | "repairs" | "parts" | "invoices" | "metadata" | "audit" | "history";
 export type ReadScope = "shop" | "assigned" | "workflow";
 export type ReadAccess<R extends ReadResource = ReadResource> = Readonly<{ userId: number; resource: R }>;
 
 // Scope kinds supported by the query implementations, not role permissions.
 const supported: Record<ReadResource, readonly ReadScope[]> = {
-  appointments: ["shop", "assigned"], "appointment-options": ["shop"], dashboard: ["shop"], metadata: ["workflow"], audit: ["shop"], history: ["shop"],
+  maintenance: ["shop"], "catalog-maintenance": ["shop"], appointments: ["shop", "assigned"], "appointment-options": ["shop"], dashboard: ["shop"], metadata: ["workflow"], audit: ["shop"], history: ["shop"],
   repairs: ["shop"], parts: ["shop"], invoices: ["shop"],
 };
 function invalidPolicy(): never {

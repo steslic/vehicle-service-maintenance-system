@@ -7,20 +7,20 @@ import { useProtectedRead } from "./read-state";
 
 /** Metadata-selected, paginated record lookup. Parent changes remount this
  * control, discard old results and clear dependent choices in MetadataForm. */
-export function RecordSelect({ field, value, parentValue, parentLabel, error, onChange, onExpire }: {
-  field: InputField; value: unknown; parentValue?: unknown; parentLabel?: string; error?: string;
+export function RecordSelect({ field, value, parentValue, parentLabel, error, onChange, onExpire, idPrefix = "workflow" }: {
+  idPrefix?: string; field: InputField; value: unknown; parentValue?: unknown; parentLabel?: string; error?: string;
   onChange: (value: string) => void; onExpire: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [revision, refresh] = useState(0);
   const [selected, setSelected] = useState<RecordOption>();
-  const id = `workflow-${field.key}`;
+  const id = `${idPrefix}-${field.key}`;
   const enabled = Boolean(field.reference && (!field.dependsOn || parentValue));
   const params = new URLSearchParams({ resource: field.reference ?? "", page: String(page), pageSize: "25" });
   if (field.dependsOn && parentValue) params.set("parentId", String(parentValue));
   if (query.trim()) params.set("q", query.trim());
-  const result = useProtectedRead<RecordOptionPage>(`/api/appointments/options?${params}`, enabled, 0, revision, onExpire);
+  const result = useProtectedRead<RecordOptionPage>(`${field.optionsPath ?? "/api/appointments/options"}?${params}`, enabled, 0, revision, onExpire);
   const data = result?.data;
   const chosen = String(value ?? "");
   const preserved = data && selected && String(selected.value) === chosen && !data.records.some(option => option.value === selected.value) ? selected : undefined;
@@ -39,6 +39,7 @@ export function RecordSelect({ field, value, parentValue, parentLabel, error, on
         onChange(next);
       }}>
       <option value="">Select {field.label.toLowerCase()}</option>
+      {chosen && !data?.records.some(option => String(option.value) === chosen) && !preserved && <option value={chosen}>Selected record #{chosen}</option>}
       {preserved && <option value={preserved.value}>{preserved.label}</option>}
       {data?.records.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
     </select>

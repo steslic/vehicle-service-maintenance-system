@@ -1,3 +1,4 @@
+import { actionFeedback, type ActionReason } from "./action-feedback";
 export class ReadError extends Error {
   constructor(readonly status: number, readonly code: string) {
     super(status === 401 ? "Your session is invalid or expired. Sign in again."
@@ -11,8 +12,9 @@ export class ReadError extends Error {
 }
 
 export class ActionError extends Error {
-  constructor(readonly status: number, readonly code: string) {
-    super(status === 401 ? "Your session expired. Sign in again."
+  constructor(readonly status: number, readonly code: string, reason?: unknown) {
+    super(typeof reason === "string" && Object.hasOwn(actionFeedback, reason) ? actionFeedback[reason as ActionReason]
+      : status === 401 ? "Your session expired. Sign in again."
       : status === 403 ? "This action is no longer permitted. Refresh to check your current access."
       : status === 409 ? "The record or workflow conditions changed. Refresh before trying again."
       : status === 400 ? "The workflow input was rejected. Check your values and the current record."
@@ -28,7 +30,7 @@ export async function submitRecordAction(body: { resource: string; recordId: num
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   } catch { throw new ActionError(0, "WORKFLOW_OUTCOME_UNCONFIRMED"); }
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ActionError(response.status, data?.error?.code ?? "WORKFLOW_OUTCOME_UNCONFIRMED");
+  if (!response.ok) throw new ActionError(response.status, data?.error?.code ?? "WORKFLOW_OUTCOME_UNCONFIRMED", data?.error?.reason);
   if (data?.status !== "completed" || data?.recordId !== body.recordId) throw new ActionError(0, "WORKFLOW_OUTCOME_UNCONFIRMED");
   return { warnings: data.warnings === true };
 }
@@ -51,7 +53,7 @@ export async function createAppointment(actionId: string, parameters: Record<str
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ intent: "create", resource: "appointments", actionId, parameters }), signal });
   } catch { throw new ActionError(0, "WORKFLOW_OUTCOME_UNCONFIRMED"); }
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ActionError(response.status, data?.error?.code ?? "WORKFLOW_OUTCOME_UNCONFIRMED");
+  if (!response.ok) throw new ActionError(response.status, data?.error?.code ?? "WORKFLOW_OUTCOME_UNCONFIRMED", data?.error?.reason);
   if (data?.status !== "completed" || data?.entityType !== "ServiceAppointment" || typeof data.recordId !== "number"
       || !Number.isSafeInteger(data.recordId) || data.recordId < 1 || data.recordId > 2147483647) throw new ActionError(0, "WORKFLOW_OUTCOME_UNCONFIRMED");
   return { warnings: data.warnings === true, recordId: data.recordId as number };

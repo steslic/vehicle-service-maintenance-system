@@ -8,7 +8,8 @@
       "repairs": "shop",
       "parts": "shop",
       "invoices": "shop",
-      "metadata": "workflow"
+      "metadata": "workflow",
+      "maintenance": "shop"
     },
     "Technician": {
       "appointments": "assigned",
@@ -23,7 +24,9 @@
       "invoices": "shop",
       "metadata": "workflow",
       "audit": "shop",
-      "history": "shop"
+      "history": "shop",
+      "maintenance": "shop",
+      "catalog-maintenance": "shop"
     }
   }
 }

@@ -46,9 +46,10 @@ describe("reusable record fields and action forms", () => {
     await submit(); expect(container.textContent).toContain("Enter reason."); expect(fetchMock).not.toHaveBeenCalled();
   });
   it("renders a reusable parts collection from field metadata", async () => {
+    fetchMock.mockResolvedValue(Response.json({ records: [{ value: 1, label: "Filter" }], total: 1, page: 1, pageSize: 25 }));
     await mountForm({ ...detail, workflow: { availability: "ready", actions: [{ ...action, fields: [{ key: "parts", label: "Parts used", kind: "parts", required: false, maxItems: 2, items: fixtureGuiCatalog().form("gui_form_parts_item", ["partId", "qty"]) }] }] } });
-    await click("Add row"); expect(container.querySelectorAll('input[type="number"]')).toHaveLength(2);
-    await submit(); expect(container.textContent).toContain("Enter quantity."); expect(fetchMock).not.toHaveBeenCalled();
+    await click("Add row"); expect(container.querySelectorAll('input[type="number"]')).toHaveLength(1);
+    await submit(); expect(container.textContent).toContain("Enter quantity."); expect(fetchMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
     await click("Remove row 1"); expect(container.querySelectorAll('input[type="number"]')).toHaveLength(0);
   });
   it("prevents duplicate submissions while a request is pending", async () => {
