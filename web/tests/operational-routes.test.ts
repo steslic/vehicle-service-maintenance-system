@@ -34,7 +34,7 @@ describe("protected operational count/page queries", () => {
     const [[count, countValues], [page, pageValues]] = db.execute.mock.calls;
     expect(countValues).toEqual(values);
     expect(pageValues).toEqual([...values, 2, 4]);
-    expect(count.sql.split(" WHERE ")[1].trim()).toBe(page.sql.split(" WHERE ")[1].split("ORDER BY")[0].trim());
+    expect(page.sql.replace(/\s+/g," ")).toContain(`${count.sql.slice(count.sql.indexOf(" WHERE "))} ORDER BY`);
     if (column) expect(count.sql).toContain(`${column} >= ? AND ${column} < DATE_ADD(?, INTERVAL 1 DAY)`);
     else expect(count.sql).toContain("QuantityOnHand < MinimumInventoryLevel");
     expect(page.sql.replace(/\s+/g, " ")).toContain(`ORDER BY ${order} LIMIT ? OFFSET ?`);

@@ -13,10 +13,23 @@ import {
 } from "./operational-list";
 import { ReadState, useProtectedRead } from "./read-state";
 
-import { OperationsNav, operationTitles as titles } from "./operations-nav";
+import { OperationsWorkspace, operationTitles as titles } from "./operations-nav";
 import { AppointmentCreateLink } from "./appointment-create";
+import { MaintenanceApp } from "./maintenance-app";
+import { ResourceViews } from "./resource-views";
+import { isWorkspaceResource, recordFieldsHref } from "@/lib/resource-navigation";
 
 export function OperationalApp({ view }: { view: View }) {
+  const params = useSearchParams();
+  const session = useAccessSession();
+  if (isWorkspaceResource(view) && (params.get("view") === "records" || params.has("key") ||
+    (session.authenticated && session.permissions && !session.permissions.resources?.includes(view) && session.permissions.maintenance?.[view]?.view))) {
+    return <MaintenanceApp resource={view} path={`/${view}`}/>;
+  }
+  return <OperationalWorkView view={view}/>;
+}
+
+function OperationalWorkView({ view }: { view: View }) {
   const session = useAccessSession();
   const params = useSearchParams();
   const [revision, refresh] = useState(0);
@@ -24,8 +37,7 @@ export function OperationalApp({ view }: { view: View }) {
   const screen = useProtectedRead<ScreenMetadata>(`/api/metadata/screens?resource=${view}`, session.authenticated && view !== "dashboard", session.generation, revision, session.expire);
   const result = view === "dashboard" ? dashboard : screen;
   return (
-    <>
-      <OperationsNav view={view} />
+    <OperationsWorkspace view={view}>
       <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
         <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -44,7 +56,7 @@ export function OperationalApp({ view }: { view: View }) {
           {session.authenticated && (
             <div className="flex flex-wrap gap-3">
             {view === "appointments" && <AppointmentCreateLink />}
-            {view !== "dashboard" && view !== "appointments" && session.permissions?.maintenance?.[view]?.create && <Link className="button-primary" href={`/manage/${view}?key=new`}>Create record</Link>}
+            {view !== "dashboard" && view !== "appointments" && session.permissions?.maintenance?.[view]?.create && <Link className="button-primary" href={recordFieldsHref(view,"new")}>Create record</Link>}
             <button
               className="button-secondary"
               onClick={() => refresh((value) => value + 1)}
@@ -54,6 +66,7 @@ export function OperationalApp({ view }: { view: View }) {
             </div>
           )}
         </div>
+        <ResourceViews resource={view}/>
         {view !== "dashboard" && <ListFilters view={view} />}
         {!session.authenticated || !result || result.error ? (
           <ReadState
@@ -70,6 +83,6 @@ export function OperationalApp({ view }: { view: View }) {
           />
         )}
       </main>
-    </>
+    </OperationsWorkspace>
   );
 }

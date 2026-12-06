@@ -9,30 +9,36 @@ import { useAccessSession } from "./access-provider";
 import { ReadState,useProtectedRead } from "./read-state";
 import { MetadataForm } from "./metadata-form";
 import { ViewportGrid } from "./viewport-grid";
-import { OperationsNav } from "./operations-nav";
+import { OperationsWorkspace } from "./operations-nav";
+import { ResourceViews } from "./resource-views";
+import { isWorkspaceResource, primaryResourcePath, recordFieldsHref } from "@/lib/resource-navigation";
 
-const resources=["customers","vehicles","technicians","parts","appointments","repairs","estimates","invoices","estimate-lines","invoice-lines","parts-usage","service-history","workload","accounts"];
-export function MaintenanceApp({resource}:{resource:string}) {
+export function MaintenanceApp({resource,path=primaryResourcePath(resource)}:{resource:string;path?:string}) {
   const session=useAccessSession(),params=useSearchParams(),router=useRouter();
   const [revision,refresh]=useState(0),[selected,select]=useState(""),[feedback,notify]=useState("");
   const [busy,setBusy]=useState(false);
   const key=params.get("key"),search=params.get("q") ?? "";
   const result=useProtectedRead<MaintenanceScreen>(`/api/maintenance/${resource}?${new URLSearchParams({key:key ?? "new"})}`,session.authenticated,session.generation,revision,session.expire);
   const screen=result?.data;
-  const listParams=new URLSearchParams(params.toString());listParams.delete("key");
+  const listParams=new URLSearchParams(params.toString());listParams.delete("key");listParams.delete("view");
   const query=listParams.toString();
-  const href=(key:string|null)=>{const next=new URLSearchParams(query);if(key!==null)next.set("key",key);return `/manage/${resource}${next.size ? `?${next}` : ""}`;};
+  const navigationParams=new URLSearchParams(query);if(isWorkspaceResource(resource))navigationParams.set("view","records");
+  const href=(key:string|null)=>{const next=new URLSearchParams(navigationParams);if(key!==null)next.set("key",key);return `${path}${next.size ? `?${next}` : ""}`;};
   const reload=()=>{refresh(value=>value+1);select("");setBusy(false);};
   const action=screen?.actions.find(action=>action.id===selected);
   const rowKey=(row:MaintenanceRecord)=>screen!.keyFields.map(key=>String(row[key])).join(":");
-  return <><OperationsNav view="maintenance"/><main className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
-    <nav aria-label="Business records" className="mb-6 flex flex-wrap gap-3">{resources.filter(item=>session.authenticated && session.permissions?.maintenance?.[item]?.view).map(item=><Link key={item} aria-current={resource===item ? "page" : undefined} className="text-teal-800 underline" href={`/manage/${item}`}>{item.replaceAll("-"," ")}</Link>)}</nav>
-    <div className="mb-6 flex flex-wrap items-center justify-between gap-3"><h1 className="text-3xl font-bold">{screen?.title ?? "Business records"}</h1><button className="button-secondary" disabled={busy} onClick={reload}>Refresh</button></div>
+  return <OperationsWorkspace view="maintenance" maintenanceResource={resource}><main className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
+    <ResourceViews resource={resource} records/>
+    {["estimate-lines","invoice-lines"].includes(resource) && session.permissions?.maintenance?.[resource==="estimate-lines" ? "estimates" : "invoices"]?.view && <Link className="mb-5 inline-block text-teal-800 underline" href={recordFieldsHref(resource==="estimate-lines" ? "estimates" : "invoices", params.get("parentId") ?? undefined)}>← Back to {resource==="estimate-lines" ? "estimates" : "invoices"}</Link>}
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-3"><div>
+      {path===`/${resource}` && <p className="text-sm font-semibold uppercase tracking-wider text-teal-800">Service operations</p>}
+      <h1 className="mt-2 text-3xl font-bold tracking-tight">{screen?.title ?? "Records"}</h1>
+    </div><button className="button-secondary" disabled={busy} onClick={reload}>Refresh</button></div>
     {!session.authenticated || !result || result.error ? <ReadState connected={session.authenticated} error={result?.error} retry={reload}/> : screen && <>
       {feedback && <p role="status" className="mb-4 rounded bg-teal-50 p-4">{feedback}</p>}
       <div className="mb-6 flex flex-wrap gap-3">{session.permissions?.maintenance?.[resource]?.create && (resource==="appointments" ? <Link className="button-primary" href="/appointments/new">Create appointment</Link> : <Link className="button-primary" href={href("new")}>Create record</Link>)}
-        {key && key!=="new" && ["appointments","repairs","parts","invoices"].includes(resource) && <Link className="button-secondary" href={`/${resource}/${key}`}>Status and workflow actions</Link>}
-        {key && key!=="new" && ["estimates","invoices"].includes(resource) && <Link className="button-secondary" href={`/manage/${resource==="estimates" ? "estimate-lines" : "invoice-lines"}?parentId=${key}`}>View and edit lines</Link>}
+        {key && key!=="new" && session.permissions?.resources?.includes(resource) && isWorkspaceResource(resource) && <Link className="button-secondary" href={`/${resource}/${key}`}>Status and workflow actions</Link>}
+        {["estimates","invoices"].includes(resource) && session.permissions?.maintenance?.[resource==="estimates" ? "estimate-lines" : "invoice-lines"]?.view && <Link className="button-secondary" href={`/manage/${resource==="estimates" ? "estimate-lines" : "invoice-lines"}${key && key!=="new" ? `?parentId=${key}` : ""}`}>View and edit lines</Link>}
       </div>
       {key && <section className="panel mb-7" aria-label="Record editor">
         <h2 className="text-xl font-semibold">{key==="new" ? "Create record" : `Record #${key}`}</h2>
@@ -54,11 +60,11 @@ export function MaintenanceApp({resource}:{resource:string}) {
             }}
             onSuccess={result=>{setBusy(false);notify(result.deleted ? "Line removed. The results have been refreshed." : result.warnings ? "Saved with a notice. Review the refreshed record." : "Saved. The record and results have been refreshed.");router.replace(href(result.deleted ? null : result.key));reload();}}/>}</>}
       </section>}
-      <form className="mb-5 flex flex-wrap items-end gap-3" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);const next=new URLSearchParams(query);next.set("q",String(form.get("q") ?? ""));next.delete("page");router.push(`/manage/${resource}?${next}`);}}>
+      <form className="mb-5 flex flex-wrap items-end gap-3" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);const next=new URLSearchParams(navigationParams);next.set("q",String(form.get("q") ?? ""));next.delete("page");router.push(`${path}?${next}`);}}>
         <label>Search records<input className="field mt-1 block" type="search" name="q" maxLength={100} defaultValue={search}/></label><button className="button-secondary">Apply search</button>
       </form>
-      <ViewportGrid<MaintenanceRecord> key={`${session.generation}:${revision}:${query}`} resource="maintenance" endpoint={`/api/maintenance/${resource}`} sortKeys={screen.fields.map(field=>field.key)} path={`/manage/${resource}`} params={listParams} onExpire={session.expire} rowKey={rowKey}
+      <ViewportGrid<MaintenanceRecord> key={`${session.generation}:${revision}:${query}`} resource="maintenance" endpoint={`/api/maintenance/${resource}`} sortKeys={screen.fields.map(field=>field.key)} path={path} params={listParams} navigationParams={navigationParams} onExpire={session.expire} rowKey={rowKey}
         columns={screen.fields.map((field,index)=>({key:field.key,label:field.label,render:row=>index===0 && !screen.readOnly ? <Link className="text-teal-800 underline" href={href(rowKey(row))}>Open #{row[field.key]}{resource==="estimate-lines" ? ` / ${row.lineNumber}` : ""}</Link> : displayRecordField(field,row[field.key])}))}/>
     </>}
-  </main></>;
+  </main></OperationsWorkspace>;
 }

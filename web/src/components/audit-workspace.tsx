@@ -8,7 +8,7 @@ import { displayedChangeKeys, historyHref, recordHref, type AuditEvent, type Cha
 import { useAccessSession } from "./access-provider";
 import type { ScreenMetadata } from "@/lib/screen-contract";
 import { DataGrid, type GridColumn } from "./data-grid";
-import { OperationsNav } from "./operations-nav";
+import { OperationsWorkspace } from "./operations-nav";
 import { ReadState, useProtectedRead } from "./read-state";
 import { ReadError } from "@/lib/client-api";
 import { MetadataFilters } from "./filter-form";
@@ -82,7 +82,7 @@ export function AuditWorkspace({ view }: { view: "audit" | "history" }) {
   if (view === "history" && !params.has("entityType")) params.set("entityType", "Repair");
   const [revision, refresh] = useState(0);
   const result = useProtectedRead<ScreenMetadata>(`/api/metadata/screens?resource=${view}`, session.authenticated, session.generation, revision, session.expire);
-  return <><OperationsNav view={view} /><main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
+  return <OperationsWorkspace view={view}><main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
     <div className="mb-6 flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-3xl font-bold">{result?.data?.listTitle ?? "History"}</h1>
       <p className="mt-3 max-w-3xl text-slate-600">{result?.data?.help ?? "Loading screen metadata…"}</p></div>
       {session.authenticated && <button className="button-secondary" onClick={() => refresh(value => value + 1)}>Refresh</button>}</div>
@@ -90,5 +90,5 @@ export function AuditWorkspace({ view }: { view: "audit" | "history" }) {
     {!session.authenticated || !result || result.error ? <><ReadState connected={session.authenticated} error={result?.error} retry={() => refresh(value => value + 1)} />
       {session.authenticated && result?.error instanceof ReadError && [403, 503].includes(result.error.status) && <p className="mt-4 text-sm text-slate-600">These views require Manager read access and the corresponding audit/history service read profiles. Contact the administrator if access is expected.</p>}</>
       : view === "audit" ? <AuditGrid key={`${session.generation}:${revision}:${params}`} screen={result.data!} onExpire={session.expire} params={params} /> : <HistoryGrid key={`${session.generation}:${revision}:${params}`} screen={result.data!} onExpire={session.expire} params={params} />}
-  </main></>;
+  </main></OperationsWorkspace>;
 }

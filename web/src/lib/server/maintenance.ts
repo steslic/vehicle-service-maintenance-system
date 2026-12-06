@@ -8,7 +8,7 @@ import { maintenanceLimits } from "./maintenance-limits";
 import { ApiError } from "./api-errors";
 import { authorizedReadSnapshot } from "./read-authorization";
 import { guiText, readGuiCatalog, invalidGui } from "./gui-metadata";
-import { permittedProcedures, getActionMetadata } from "./metadata";
+import { permittedProcedures, getActionMetadata, isKnownTransitionAction } from "./metadata";
 import { presentActions, type ResolvedAction } from "./workflow-presentation";
 import { workflowCommand, type WorkflowActor, type WorkflowCommand } from "./workflow-contract";
 import { executeWorkflowAction } from "./workflow-write";
@@ -128,6 +128,12 @@ export async function executeMaintenance(resource: string, body: unknown, actor:
   const operation = resolved.operations.find(action=>action.public.id===input.actionId);
   const transition = resolved.transitions.find(action=>action.public.id===input.actionId);
   if (!operation && !transition) {
+    // A configured transition belonging to another role/delegation is a
+    // permission denial, even when this employee can edit the same header.
+    if (resource==="estimates" && resolved.screen.record && await isKnownTransitionAction(
+      {...actor,resource:"metadata"},"RepairEstimate",String(resolved.screen.record.status),input.actionId)) {
+      throw new ApiError(403,"FORBIDDEN","Access denied.");
+    }
     const canMutate = Object.entries(maintenanceOperations).some(([name, binding]) => binding.resource === resource
       && (input.key === null ? binding.mode === "create" : binding.mode !== "create") && resolved.allowed.has(name));
     if (!canMutate) throw new ApiError(403,"FORBIDDEN","Access denied.");

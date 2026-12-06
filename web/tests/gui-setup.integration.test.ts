@@ -37,7 +37,7 @@ async function execute(record:RecordDetail,action:RecordAction,parameters:Record
 
 describe("GUI readiness immediately after the one-command fresh setup",()=>{
   it("has exactly 33 service EXECUTEs and 57 username-resolved delegation pairs",async()=>{
-    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(328);
+    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(349);
     expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost'")).toBe(57);
     expect(await scalar("SELECT COUNT(*) FROM mysql.user WHERE User IN ('sa_amy','mgr_mike','tech_ben')")).toBe(0);
     const [rows]=await getDatabasePool().query<RowDataPacket[]>("SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%'");
@@ -231,6 +231,9 @@ describe("operational INSERT and UPDATE using fresh setup permissions",()=>{
   await save("estimates",estimate.key,{},"advisor","Submit estimate");
   expect((await editor("estimates",estimate.key)).actions.some(action=>action.label==="Decide estimate")).toBe(false);
   const pending=await editor("estimates",estimate.key,"manager");const approve=pending.actions.find(action=>action.target==="Approved")!;expect(approve).toBeTruthy();
+  const forbiddenApproval=await maintenancePost(await apiRequest("maintenance/estimates","advisor",{key:estimate.key,actionId:approve.id,parameters:{}}),{params:Promise.resolve({resource:"estimates"})});
+  expect(forbiddenApproval.status).toBe(403);
+  expect((await editor("estimates",estimate.key)).record?.status).toBe("Pending Approval");
   const approved=await maintenancePost(await apiRequest("maintenance/estimates","manager",{key:estimate.key,actionId:approve.id,parameters:{}}),{params:Promise.resolve({resource:"estimates"})});expect(approved.status).toBe(200);
   expect((await editor("estimate-lines",line.key)).actions).toHaveLength(0);
   const dateCorrection=await editor("estimates",estimate.key);
@@ -340,5 +343,79 @@ describe("current TDD role permissions on the freshly provisioned service",()=>{
   expect(Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"))).toBe(before-1);
   expect((await record("repairs",repair.recordId,"technician")).workflow.actions).toHaveLength(0);
   expect(await scalar("SELECT RecordedByUserID FROM PartsUsage WHERE RepairID=?",[repair.recordId])).toBe(ben);
+ });
+});
+
+describe("technician operational workspace",()=>{
+ it.each(["technician","advisor","manager"])("shows authorized vehicle and service information to %s",async subject=>{
+  const response=await appointments(await apiRequest("appointments?pageSize=100&sort=appointmentId",subject));expect(response.status).toBe(200);
+  const page=await response.json();expect(page.records.length).toBeGreaterThan(0);
+  for(const row of page.records){
+   const [expected]=await administrator.execute<RowDataPacket[]>(`SELECT CONCAT_WS(' ',v.Year,v.Make,v.Model) AS vehicle,v.VIN AS vin,
+    a.ServiceRequestDescription AS description,t.Name AS technician,a.TechnicianID AS technicianId
+    FROM ServiceAppointment a JOIN Vehicle v ON v.VehicleID=a.VehicleID JOIN Technician t ON t.TechnicianID=a.TechnicianID WHERE a.AppointmentID=?`,[row.appointmentId]);
+   expect(row).toMatchObject({vehicle:expected[0].vehicle,vin:expected[0].vin,serviceRequestDescription:expected[0].description,assignedTechnician:subject==="technician" ? "You" : expected[0].technician});
+   for(const field of ["customerId","customerName","phone","email","totalAmount"])expect(row).not.toHaveProperty(field);
+   if(subject==="technician")expect(row.technicianId).toBe(Number(await scalar("SELECT TechnicianID FROM UserAccount WHERE Username='tech_ben'")));
+  }
+  const screen=await(await screens(await apiRequest("metadata/screens?resource=appointments",subject))).json();
+  expect(screen.recordKey).toBe("appointmentId");expect(screen.recordLabelKey).toBe("vehicle");
+  expect(screen.gridFields.map((field:{key:string})=>field.key)).toEqual(["vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration"]);
+ });
+ it("hydrates assigned repair context and recorded parts without financial or customer fields",async()=>{
+  const response=await repairs(await apiRequest("repairs?pageSize=100&sort=repairId","technician"));expect(response.status).toBe(200);
+  const page=await response.json();expect(page.records.length).toBeGreaterThan(0);
+  for(const row of page.records){
+   expect(row.assignedTechnician).toBe("You");expect(row.vehicle).toMatch(/^\d{4} /);expect(row.repairDescription).toBeTruthy();
+   expect(Number(row.partsUsed)).toBe(Number(await scalar("SELECT COALESCE(SUM(QuantityUsed),0) FROM PartsUsage WHERE RepairID=?",[row.repairId])));
+   for(const field of ["customerId","unitCost","unitSellingPrice","totalAmount"])expect(row).not.toHaveProperty(field);
+  }
+  const id=Number(await scalar(`SELECT MIN(r.RepairID) FROM Repair r JOIN ServiceAppointment a ON a.AppointmentID=r.AppointmentID
+   JOIN UserAccount u ON u.TechnicianID=a.TechnicianID WHERE u.Username='tech_ben' AND EXISTS(SELECT 1 FROM PartsUsage p WHERE p.RepairID=r.RepairID)`));
+  const current=await record("repairs",id,"technician");
+  const collection=current.collections![0];expect(collection.title).toBe("Parts used");expect(collection.records.length).toBeGreaterThan(0);expect(collection.truncated).toBe(false);
+  expect(collection.fields.map(field=>field.key)).toEqual(["partNumber","partName","quantityUsed","recordedDateTime"]);
+  const [expected]=await administrator.execute<RowDataPacket[]>(`SELECT p.PartNumber AS partNumber,p.PartName AS partName,u.QuantityUsed AS quantityUsed,u.RecordedDateTime AS recordedDateTime
+   FROM PartsUsage u JOIN Part p ON p.PartID=u.PartID WHERE u.RepairID=? ORDER BY u.PartsUsageID`,[id]);
+  expect(collection.records).toEqual(expected);
+  expect(JSON.stringify(current)).not.toMatch(/UnitCost|UnitSellingPrice|unitCost|unitSellingPrice|customerName|customerId|Phone|Email|CreatedByUserID/);
+  // Enrichment must not broaden the native Technician role to employee names.
+  await expect(technician.query("SELECT Name FROM Technician")).rejects.toMatchObject({code:expect.stringMatching(/^ER_(?:TABLE|COLUMN)ACCESS_DENIED_ERROR$/)});
+ });
+ it("keeps appointment and repair status labels in their own catalog domains",async()=>{
+  const id=Number(await scalar(`SELECT MIN(r.RepairID) FROM Repair r JOIN ServiceAppointment a ON a.AppointmentID=r.AppointmentID
+   JOIN UserAccount u ON u.TechnicianID=a.TechnicianID WHERE u.Username='tech_ben'`));
+  const parentStatus=String(await scalar("SELECT a.Status FROM Repair r JOIN ServiceAppointment a ON a.AppointmentID=r.AppointmentID WHERE r.RepairID=?",[id]));
+  const previous=await scalar("SELECT Description FROM IndicatorValue WHERE IndicatorName='appointment_status' AND ValueCode=?",[parentStatus]);
+  await administrator.execute("UPDATE IndicatorValue SET Description='Current appointment stage' WHERE IndicatorName='appointment_status' AND ValueCode=?",[parentStatus]);
+  try{
+   const current=await record("repairs",id,"technician");
+   expect(current.fields.find(field=>field.key==="appointmentStatus")?.options).toContainEqual({value:parentStatus,label:"Current appointment stage"});
+   expect(current.fields.find(field=>field.key==="status")?.options?.some(option=>option.label==="Current appointment stage")).toBe(false);
+  }finally{await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName='appointment_status' AND ValueCode=?",[previous,parentStatus]);}
+ });
+ it("presents stock availability and searchable names with no inventory pricing",async()=>{
+  const response=await parts(await apiRequest("parts?pageSize=100&sort=availability","technician"));expect(response.status).toBe(200);
+  const page=await response.json();expect(page.records.length).toBeGreaterThan(0);
+  for(const row of page.records){
+   expect(row.partName).toBeTruthy();expect(row.partNumber).toBeTruthy();
+   const expected=row.active===0 ? "Inactive" : row.quantityOnHand===0 ? "Out of stock" : row.quantityOnHand<row.minimumInventoryLevel ? "Low stock" : "Available";
+   expect(row.availability).toBe(expected);
+   expect(Object.keys(row).sort()).toEqual(["partId","partName","partNumber","quantityOnHand","minimumInventoryLevel","active","availability"].sort());
+  }
+  const screen=await(await screens(await apiRequest("metadata/screens?resource=parts","technician"))).json();
+  expect(screen.recordLabelKey).toBe("partName");expect(screen.gridFields).toHaveLength(5);
+  expect(screen.gridFields.some((field:{key:string})=>field.key==="partId")).toBe(false);
+ });
+ it("retains assigned-only totals and deterministic paging when sorting business labels",async()=>{
+  const technicianId=Number(await scalar("SELECT TechnicianID FROM UserAccount WHERE Username='tech_ben'"));
+  for(const [resource,get,key,expectedSql] of [
+   ["appointments",appointments,"appointmentId",`SELECT a.AppointmentID AS id FROM ServiceAppointment a JOIN Vehicle v ON v.VehicleID=a.VehicleID WHERE a.TechnicianID=? ORDER BY CONCAT_WS(' ',v.Year,v.Make,v.Model),a.AppointmentID LIMIT 1 OFFSET 1`],
+   ["repairs",repairs,"repairId",`SELECT r.RepairID AS id FROM Repair r JOIN ServiceAppointment a ON a.AppointmentID=r.AppointmentID JOIN Vehicle v ON v.VehicleID=a.VehicleID WHERE a.TechnicianID=? ORDER BY CONCAT_WS(' ',v.Year,v.Make,v.Model),r.RepairID LIMIT 1 OFFSET 1`]
+  ] as const){
+   const response=await get(await apiRequest(`${resource}?sort=vehicle&page=2&pageSize=1&technicianId=2`,"technician"));expect(response.status).toBe(200);
+   const page=await response.json();const [expected]=await administrator.execute<RowDataPacket[]>(expectedSql,[technicianId]);
+   expect(page.records.map((row:Record<string,number>)=>row[key])).toEqual(expected.map(row=>row.id));
+  }
  });
 });

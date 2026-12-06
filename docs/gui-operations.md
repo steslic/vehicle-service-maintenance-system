@@ -1,9 +1,46 @@
 # Operational creation and editing
 
-Open **Business records** for customers, vehicles, technicians, parts,
-appointments, repairs, estimates, invoices and financial lines. Existing
-operational lists also link to Create, and record details link to Edit.
-Appointment booking retains its existing customer/vehicle-dependent form.
+Use the shared sidebar for each resource. Entries depend on the employee's
+current API permissions; empty groups are hidden. On smaller screens the same
+navigation scrolls horizontally. There is no separate Business records menu.
+
+| Group | Manager | Service Advisor | Technician |
+| --- | --- | --- | --- |
+| Workspace | Overview, Appointments, Repairs, Parts inventory, Estimates, Invoices | Same as Manager | Appointments, Repairs, Parts inventory |
+| Records | Customers, Vehicles, Technicians | Same as Manager | Vehicles |
+| Reports | Parts usage, Service history, Workload | Same as Manager | Parts usage, Service history |
+| Administration | Accounts, Audit trail, Operational log, Record history | — | — |
+
+These are the standard TDD capabilities, not a hardcoded role menu. Revoking a
+resource's read permission hides its entry. API authorization remains independent
+of navigation, including assignment filtering on Technician appointments/repairs.
+
+Appointments, Repairs, Parts inventory and Invoices each have one primary route:
+`/appointments`, `/repairs`, `/parts` and `/invoices`. Their two existing screen
+implementations remain available through **Work view** and **Record fields**:
+
+| View | Preserved functionality |
+| --- | --- |
+| Work view | Business descriptions, status/date filters, summary grids, record details, status transitions and repair completion |
+| Record fields (`?view=records`) | Text search, additional metadata columns, Create/Edit forms, and financial line navigation |
+| Both | Authorized actions, sorting, viewport loading and pagination |
+
+Create and Edit links open the existing metadata editor on the primary route;
+appointment booking retains its customer/vehicle-dependent form at
+`/appointments/new`. **Status and workflow actions** opens the existing record
+detail. Estimates use `/estimates` with the same **Service operations** heading,
+retaining text search, Create/Edit and lifecycle actions in their metadata editor.
+Invoice/estimate lines are reached through **View and edit lines** on the parent
+list or editor, with a link back to the parent. Their old direct URLs still work.
+
+The four old `/manage/<resource>` URLs redirect to the corresponding primary
+route's Record fields view, preserving keys, search, sorting and paging query
+parameters. `/manage/estimates` redirects to `/estimates`, preserving its editor
+and list query state. Other `/manage/...` routes remain unchanged. Switching between Work
+view and Record fields starts with that view's default filters, since the APIs
+support different columns/filter contracts. No login destination or authentication
+redirect changed. This navigation consolidation needs no database or provisioning
+update.
 
 Select a record or Create, choose an available action, edit the metadata-authored
 fields, and confirm. Edit forms start with current values. Clearing an optional
@@ -21,6 +58,39 @@ The browser refreshes the record and viewport grid after success, retaining the
 current search, sorting, filters and bookmarked paging parameters. Existing grids
 retain their three-batch cache and viewport loading. After an uncertain write,
 refresh and reconcile before deciding to submit again; no mutation is replayed.
+
+## Technician workspace
+
+Technicians work primarily in **Appointments**, **Repairs**, and **Parts inventory**.
+The existing metadata-driven lists link through business labels while retaining
+primary/foreign keys internally for paging, details and stored procedures.
+
+| Page | Summary grid | Additional detail | Source |
+| --- | --- | --- | --- |
+| Appointments | Vehicle year/make/model, scheduled UTC time, status, service request, duration | Full VIN, own assignment, internal IDs | ServiceAppointment joined to Vehicle |
+| Repairs | Vehicle, decoded repair type, repair status, assignment, units of parts used, repair time | Repair description, appointment time/status, labor hours, VIN, completion time, bounded parts-used table | Repair joined to its ServiceAppointment/Vehicle; repair_type IndicatorValue; PartsUsage joined to Part |
+| Parts inventory | Part name/number, on-hand/minimum quantities, derived availability | Active status and internal part ID | Part |
+
+There is no license-plate column in the current schema. VIN is a detail field.
+Technician assignment labels say **You**; only Advisor/Manager projections join
+Technician.Name, matching their native read permissions. Repair parts details
+show part names/numbers, quantities and recorded UTC times, capped at 100 rows.
+No customer contacts, costs, selling prices, invoice/estimate amounts, or other
+employees' repairs are exposed by these projections. Counts and pages retain the
+same assignment predicate; parts detail is loaded only after its parent repair
+passes the check in the same snapshot.
+
+These queries mirror the existing own-work/reference views. The shared service
+cannot use the native own-work views directly because they resolve USER(), which
+identifies the service rather than the OIDC employee. The current profile remains
+the authority for assignment filtering. Create/Edit and procedure bindings are
+unchanged; appointment and repair statuses remain separate detail fields.
+
+The operations read profile now declares these joins' named SELECT columns.
+The complete eight-profile GUI setup already covered those columns, so its
+effective grants and 33 EXECUTEs/57 delegations do not broaden. Fresh setup seeds
+349 GUI rows. Existing installations require an explicitly approved catalog sync;
+this workspace change has not modified an installed database or permissions.
 
 ## Role permissions
 
@@ -126,11 +196,13 @@ It supplies all identity, edit-key and estimate-decision arguments. Success retu
 `status`, `recordId`, `key` and `warnings`, plus `deleted` for maintenance operations.
 After removal the GUI returns to the list; removal always requires confirmation. Origin, authentication, body limits,
 error sanitization and uncertain-outcome handling match the workflow API.
+Unavailable configured estimate transitions return 403 even when the employee
+can edit that estimate's header; stale field-edit forms retain their 409 response.
 Reviewed error reasons explain scheduling conflicts, insufficient stock, locked
 records, invalid transitions, duplicate values and financial-total mismatches;
 raw SQL diagnostics are never rendered.
 
-Fresh `setup_gui.py` installs 328 GUI rows, eight read profiles, 33 exact EXECUTEs
+Fresh `setup_gui.py` installs 349 GUI rows, eight read profiles, 33 exact EXECUTEs
 and 57 person/procedure delegations from the reviewed JSON policies. The
 `maintenance` profile adds only the named editor columns; it grants no business
 DML. Technician profile editing is Manager-only. Read-only business resources additionally expose parts usage, completed vehicle

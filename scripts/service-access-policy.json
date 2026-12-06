@@ -36,14 +36,18 @@
         "TechnicianID",
         "AppointmentDateTime",
         "Status",
-        "EstimatedDuration"
+        "EstimatedDuration",
+        "ServiceRequestDescription"
       ],
       "Repair": [
         "RepairID",
         "AppointmentID",
         "RepairDateTime",
         "CompletionDateTime",
-        "Status"
+        "Status",
+        "RepairType",
+        "RepairDescription",
+        "LaborHours"
       ],
       "Part": [
         "PartID",
@@ -59,6 +63,28 @@
         "InvoiceDate",
         "Status",
         "TotalAmount"
+      ],
+      "Vehicle": [
+        "VehicleID",
+        "VIN",
+        "Make",
+        "Model",
+        "Year"
+      ],
+      "Technician": [
+        "Name"
+      ],
+      "PartsUsage": [
+        "PartsUsageID",
+        "RepairID",
+        "PartID",
+        "QuantityUsed",
+        "RecordedDateTime"
+      ],
+      "IndicatorValue": [
+        "IndicatorName",
+        "ValueCode",
+        "Description"
       ]
     },
     "appointment-create": {

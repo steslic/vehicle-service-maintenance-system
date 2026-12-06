@@ -107,7 +107,7 @@ export class GuiCatalog {
   }
   screen(resource: FilterView): ScreenMetadata {
     if (!filterViews.includes(resource)) invalidGui();
-    const data = this.get("gui_screen", resource); keys(data, ["title", "listTitle", "help"]);
+    const data = this.get("gui_screen", resource); keys(data, ["title", "listTitle", "help", "recordLabelKey"]);
     const operational = Object.hasOwn(recordSchemas, resource);
     const allowed = operational ? gridSortKeys[resource as RecordResource] : extraGridKeys[resource];
     const fields = this.entries(`${operational ? "gui_detail" : "gui_grid"}_${resource}`).map(row => {
@@ -121,9 +121,27 @@ export class GuiCatalog {
     });
     if (!fields.length || fields.length > 32) invalidGui();
     const recordKey = operational ? recordSchemas[resource as RecordResource].key : undefined;
-    if (recordKey && !fields.some(item => item.field.key === recordKey && item.grid)) invalidGui();
+    const recordLabelKey = data.recordLabelKey === undefined ? recordKey : guiText(data.recordLabelKey, 100);
+    if (recordKey && !fields.some(item => item.field.key === recordKey)) invalidGui();
+    if (recordLabelKey && (!recordKey || !fields.some(item => item.field.key === recordLabelKey && item.grid))) invalidGui();
     return { resource, title: guiText(data.title), listTitle: guiText(data.listTitle), help: guiText(data.help),
-      fields: fields.map(item => item.field), gridFields: fields.filter(item => item.grid).map(item => item.field), ...(recordKey ? {recordKey} : {}) };
+      fields: fields.map(item => item.field), gridFields: fields.filter(item => item.grid).map(item => item.field), ...(recordKey ? {recordKey,recordLabelKey} : {}) };
+  }
+
+  /** Fixed related-record projection. Catalog rows can change presentation, never
+   * select another table, add private columns, or choose an unbounded query. */
+  repairPartsCollection() {
+    const data=this.get("gui_collection","repair_parts");keys(data,["title","emptyLabel"]);
+    const allowed=["partNumber","partName","quantityUsed","recordedDateTime"];
+    const fields: DetailField[]=this.entries("gui_collection_repair_parts").map(row=>{
+      if(!allowed.includes(row.valueCode))invalidGui();
+      const definition=this.definition(row);keys(definition,["label","kind"]);
+      const expected=row.valueCode==="quantityUsed" ? "integer" : row.valueCode==="recordedDateTime" ? "datetime" : "text";
+      if(definition.kind!==expected)invalidGui();
+      return {key:row.valueCode,label:guiText(definition.label),kind:expected};
+    });
+    if(fields.length!==allowed.length)invalidGui();
+    return {title:guiText(data.title),emptyLabel:guiText(data.emptyLabel),fields};
   }
 }
 

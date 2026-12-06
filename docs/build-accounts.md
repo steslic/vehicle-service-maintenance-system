@@ -338,7 +338,7 @@ to the same reviewed plan while preserving existing profiles and delegation pair
 it adds no procedure EXECUTE or delegation by itself.
 
 The `gui` profile reads only `IndicatorName`, `ValueCode`, `Description` and
-`DisplayOrder` from IndicatorValue. Fresh GUI setup seeds all 328 definitions and
+`DisplayOrder` from IndicatorValue. Fresh GUI setup seeds all 349 definitions and
 invokes the provisioner automatically. For older existing databases, the marked
 GUI seed block can be installed only through the separately approved data-only
 [maintenance procedure](gui-metadata.md#existing-database-installation). The service

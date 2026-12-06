@@ -91,8 +91,8 @@ def resolve_employees(owner, policy):
 def verify_catalog(connection):
     catalog = rows(connection, "SELECT JSON_ARRAY(IndicatorName,ValueCode,Description,DisplayOrder) FROM IndicatorValue "
                    "WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ORDER BY IndicatorName,ValueCode;")
-    if len(catalog) != 328 or len({(row[0], row[1]) for row in catalog}) != 328:
-        raise ProvisioningError('Fresh GUI catalog must contain all 328 unique metadata rows')
+    if len(catalog) != 349 or len({(row[0], row[1]) for row in catalog}) != 349:
+        raise ProvisioningError('Fresh GUI catalog must contain all 349 unique metadata rows')
     for domain, key, description, order in catalog:
         if not isinstance(json.loads(description), dict) or type(order) is not int or order < 0:
             raise ProvisioningError('Fresh GUI metadata is invalid')
@@ -194,7 +194,7 @@ def main(argv=None):
             if admin.run('SELECT @@global.read_only OR @@global.super_read_only;') != '0':
                 raise ProvisioningError('GUI setup requires a writable server')
             intent = {'database': args.database, 'profiles': policy['readProfiles'], 'employees': policy['employees'],
-                      'guiRows': 328, 'executeProcedures': sorted(procedures), 'delegationPairs': 57}
+                      'guiRows': 349, 'executeProcedures': sorted(procedures), 'delegationPairs': 57}
             log.write('GUI SETUP PLAN: ' + json.dumps(intent, sort_keys=True))
             if args.plan:
                 log.write('GUI SETUP PLAN ONLY: preflight passed; no database, accounts, grants or records changed')
@@ -238,7 +238,7 @@ def main(argv=None):
             service.run('ROLLBACK;')
             validate_service_schema(owner, args.database, contract, QuietLog())
             completion = {'database': args.database, 'profiles': sorted(policy['readProfiles']),
-                'employees': employees, 'guiRows': 328, 'executeGrants': 33, 'delegationPairs': 57, 'postApplyPlan': 'noop'}
+                'employees': employees, 'guiRows': 349, 'executeGrants': 33, 'delegationPairs': 57, 'postApplyPlan': 'noop'}
         log.write('GUI SETUP RESULT: ' + json.dumps(completion, sort_keys=True))
         log.write('GUI SETUP SUCCESS: fully configured fresh database; application secrets and OIDC mappings remain external')
         return 0

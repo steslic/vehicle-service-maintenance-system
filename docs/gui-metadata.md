@@ -48,7 +48,7 @@ The setup performs these steps in order and stops at the first failure:
 1. Validate inputs and privileges and refuse existing databases/project principals.
    A setup lock serializes cooperating GUI setups. Existing build/security locks
    and overwrite protection remain in the child tools.
-2. Run `build.py --with-application-security`, including all current SQL, the 328
+2. Run `build.py --with-application-security`, including all current SQL, the 349
    GUI metadata rows, 52 installation assertions and all 282 object/definer checks.
    It creates the native application roles, **without native demo logins or sample
    passwords**. `UserAccount` demo identities still come from the ordinary seed.
@@ -98,8 +98,8 @@ employee IDs, refusal/rerun behavior and failure/secret handling. CI runs both.
 ## Catalog contract
 
 The `-- BEGIN GUI METADATA` / `-- END GUI METADATA` block in
-[`sql/06_sample_data.sql`](../sql/06_sample_data.sql) seeds 328 namespaced rows.
-The existing 99 reference rows are retained, making 427 initial indicator values.
+[`sql/06_sample_data.sql`](../sql/06_sample_data.sql) seeds 349 namespaced rows.
+The existing 99 reference rows are retained, making 448 initial indicator values.
 For `gui_*` namespaces, `Description` contains a validated JSON descriptor (at most
 255 characters per row); `ValueCode` identifies the screen, field or action and
 `DisplayOrder` determines layout order. Existing business domains keep their
@@ -108,7 +108,7 @@ ordinary descriptions and reference codes. No tables or procedures were added.
 | Namespace | Meaning |
 | --- | --- |
 | `gui_manage`, `gui_manage_<resource>` | Editor titles and reviewed record fields |
-| `gui_screen` | Supported screen titles and help |
+| `gui_screen` | Supported screen titles, help and visible `recordLabelKey` |
 | `gui_detail_<resource>` | Operational detail/grid fields, types, order, category domains and grid visibility |
 | `gui_grid_<view>` | Audit/history column order and labels, using reviewed publication renderers |
 | `gui_action` | Labels and field-domain references for approved procedure adapters |
@@ -118,6 +118,13 @@ ordinary descriptions and reference codes. No tables or procedures were added.
 | `gui_filters`, `gui_filter_<view>` | Filter layout, defaults, indicator choices and validation |
 | `gui_keys_*` | Numeric key labels/bounds within the history reader's allowed key shapes |
 | `gui_inventory_filter`, `gui_repair_date_field` | Reference choices used by filters |
+| `gui_collection`, `gui_collection_repair_parts` | Related parts-used table title, empty state and approved display fields |
+
+Operational `recordKey` remains the internal primary key. `recordLabelKey` must
+name a visible approved grid field, so links can display vehicle/repair/part labels
+while IDs remain hidden from summary grids. The repair collection has a fixed
+nonfinancial SQL projection and a code-owned 100-row cap; metadata controls its
+labels/order but cannot change its query or assignment boundary.
 
 Supported form primitives are text, integer, exact decimal, date, datetime, record lookup, indicator
 choice and repeatable parts rows. Integer bounds, text lengths, future-time flags,
@@ -191,14 +198,18 @@ installations and must not be used to rebuild an existing database.
 The existing `vsm_dev_operational` database must not be reset or rebuilt for this
 change. Object definitions and the 282-object fingerprint inventory are unchanged.
 Only the reviewed `06_sample_data.sql` and `07_tests.sql` input hashes changed; the
-existing indicator-count assertion now expects 427. All 52 installation assertions
+existing indicator-count assertion now expects 448. All 52 installation assertions
 and existing fingerprint/definer checks remain enabled.
 
 Before applying local changes, obtain approval for the exact metadata rows and
-permission plan. Use the authorized schema-owner connection to compare the 328
+permission plan. Use the authorized schema-owner connection to compare the 349
 `gui_*` key/JSON/order tuples with the marked seed block. Insert missing tuples
 only, in one transaction. Matching tuples are a no-op; conflicting existing tuples
-must stop for review. Do not source the complete sample-data file, overwrite
+must stop for review. The Technician workspace adds 21 rows and revises the three
+operational layouts: obtain approval for those exact descriptor/order changes,
+then update only reviewed GUI keys with unchanged-value/concurrency checks in
+the same transaction. Preserve unrelated rows and all business data. Do not
+source the complete sample-data file, overwrite
 business/reference data, disable history triggers, or install a second metadata
 source. Existing temporal triggers record these owner changes as system maintenance.
 

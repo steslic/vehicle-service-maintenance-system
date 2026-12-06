@@ -31,6 +31,14 @@ describe("reusable record fields and action forms", () => {
     const html = renderToStaticMarkup(<RecordFields detail={detail} />);
     expect(html).toContain("Catalog draft"); expect(html).toContain("9,007,199,254,740,993.01");
   });
+  it("renders metadata-authored parts usage and empty states in record details",()=>{
+    const metadata=fixtureGuiCatalog().repairPartsCollection();
+    const value={...detail,collections:[{...metadata,records:[{partNumber:"FILTER-10",partName:"Oil filter",quantityUsed:2,recordedDateTime:"2026-12-06 12:00:00"}],truncated:false}]};
+    const html=renderToStaticMarkup(<RecordFields detail={value}/>);
+    expect(html).toContain('aria-label="Parts used"');expect(html).toContain("FILTER-10");expect(html).toContain("Oil filter");expect(html).toContain("Quantity used");
+    const empty=renderToStaticMarkup(<RecordFields detail={{...value,collections:[{...value.collections[0],records:[]}]}}/>);
+    expect(empty).toContain(metadata.emptyLabel);
+  });
   it("requires explicit confirmation and sends only an opaque action and validated values", async () => {
     await mountForm(); await submit(); expect(fetchMock).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Confirm finalize invoice");

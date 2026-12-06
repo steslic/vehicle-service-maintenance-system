@@ -5,6 +5,7 @@ import type { MetadataReadAccess } from "./read-access";
 import { authorizedReadSnapshot } from "./read-authorization";
 import { scopeForRole, type ReadResource } from "./read-policy";
 import { ApiError } from "./api-errors";
+import { presentActions } from "./workflow-presentation";
 
 type State = RowDataPacket & {
   entityType: string; status: string; indicatorName: string; description: string;
@@ -93,6 +94,25 @@ export function getActionMetadata(access: MetadataReadAccess) {
     const metadata = await readMetadata(connection, access.userId, scope.roleType);
     const executable = await nativeExecutableProcedures(connection);
     return { metadata, executable, catalog: await readGuiCatalog(connection) };
+  });
+}
+
+/** Recognize configured transition IDs solely to classify a denied request.
+ * This never supplies actions to a GUI or authorizes a procedure call. Public
+ * discovery still intersects role policy, delegation and native EXECUTE. */
+export function isKnownTransitionAction(access:MetadataReadAccess,entityType:string,status:string,actionId:string) {
+  return authorizedReadSnapshot("metadata",access,async(connection,scope)=>{
+    const metadata=await readMetadata(connection,access.userId,scope.roleType);
+    const [rows]=await connection.execute<Transition[]>({sql:`SELECT t.EntityType AS entityType,
+      t.FromStatus AS fromStatus, t.ToStatus AS toStatus, t.ProcedureName AS procedureName,
+      i.Description AS description, t.RequiresReason AS requiresReason
+      FROM WorkflowTransition t JOIN IndicatorValue i
+        ON i.IndicatorName=t.ProcedureIndicator AND i.ValueCode=t.ProcedureName
+      WHERE t.EntityType=? AND t.FromStatus=?`,timeout:5000},[entityType,status]);
+    const transitions=rows.map(row=>({...row,requiresReason:row.requiresReason===1}));
+    const known=presentActions(entityType,status,{...metadata,transitions},
+      new Set(rows.map(row=>row.procedureName.toLowerCase())),await readGuiCatalog(connection));
+    return known.some(action=>action.public.id===actionId);
   });
 }
 

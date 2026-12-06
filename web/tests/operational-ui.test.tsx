@@ -63,6 +63,18 @@ describe("dashboard presentation and drill-down navigation", () => {
     expect(html).toContain("Sign In");
     expect(html).not.toContain('type="password"');
   });
+  it("opens appointments through vehicle labels while retaining the internal record key",()=>{
+    const row={appointmentId:42,vehicleId:3,technicianId:1,appointmentDateTime:"2026-12-06 09:00:00",status:"Scheduled",estimatedDuration:60,
+      vehicle:"2024 Honda Civic",vin:"AUTHORIZEDVIN1234",assignedTechnician:"You",serviceRequestDescription:"Inspect warning light"};
+    const html=renderToStaticMarkup(<OperationalList view="appointments" screen={fixtureGuiCatalog().screen("appointments")} data={{records:[row],page:1,pageSize:25,total:1}}/>);
+    expect(html).toContain('href="/appointments/42"');expect(html).toContain("2024 Honda Civic");expect(html).toContain("Inspect warning light");
+    expect(html).not.toContain("AUTHORIZEDVIN1234");expect(html).not.toContain("Vehicle ID");expect(html).not.toContain("Technician ID");
+  });
+  it("opens inventory through part names and shows availability without numeric ID columns",()=>{
+    const html=renderToStaticMarkup(<OperationalList view="parts" screen={fixtureGuiCatalog().screen("parts")} data={{records:[{partId:17,partNumber:"FILTER-10",partName:"Oil filter",quantityOnHand:2,minimumInventoryLevel:5,active:1,availability:"Low stock"}],page:1,pageSize:25,total:1}}/>);
+    expect(html).toContain('href="/parts/17"');expect(html).toContain("Oil filter");expect(html).toContain("FILTER-10");expect(html).toContain("Low stock");
+    expect(html).not.toContain("Part ID");expect(html).not.toContain("Unit cost");
+  });
 });
 
 describe("authenticated client reads and decimal display", () => {

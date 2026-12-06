@@ -45,14 +45,14 @@ export function parseOperationalFilters(params: URLSearchParams, view: ListView)
 }
 
 /** Column identifiers come only from server-owned callers, never URL values. */
-export function operationalWhere(filters: OperationalFilters, dateColumn: string) {
+export function operationalWhere(filters: OperationalFilters, dateColumn: string, statusColumn = "Status") {
   const clauses: string[] = [];
   const values: (string | number)[] = [];
   if (filters.date) {
     clauses.push(`${dateColumn} >= ? AND ${dateColumn} < DATE_ADD(?, INTERVAL 1 DAY)`);
     values.push(filters.date, filters.date);
   }
-  if (filters.status) { clauses.push("Status = ?"); values.push(filters.status); }
+  if (filters.status) { clauses.push(`${statusColumn} = ?`); values.push(filters.status); }
   if (filters.lowInventory) clauses.push("QuantityOnHand < MinimumInventoryLevel");
   return { clauses, values };
 }

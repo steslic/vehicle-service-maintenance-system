@@ -22,6 +22,12 @@ export type RecordDetail = {
   resource: RecordResource; recordId: number; title: string; entityType: string;
   record: Record<string, string | number | null>; fields: DetailField[]; canEdit?: boolean;
   workflow: { availability: "ready" | "unavailable" | "read-only"; actions: RecordAction[] };
+  collections?: RecordCollection[];
+};
+
+export type RecordCollection = {
+  title: string; emptyLabel: string; fields: DetailField[];
+  records: Record<string, string | number | null>[]; truncated: boolean;
 };
 
 export type FormValues = Record<string, unknown>;

@@ -12,7 +12,7 @@ import { useAccessSession } from "./access-provider";
 import { ChangeComparison } from "./audit-workspace";
 import { ReadState, useProtectedRead } from "./read-state";
 import { MetadataFilters } from "./filter-form";
-import { OperationsNav } from "./operations-nav";
+import { OperationsWorkspace } from "./operations-nav";
 import { ViewportGrid } from "./viewport-grid";
 const noop = () => {};
 
@@ -53,7 +53,7 @@ export function TemporalTrail() {
   if(!params.has("entityType"))params.set("entityType","Repair");
   const session=useAccessSession();const [revision,refresh]=useState(0);
   const result=useProtectedRead<ScreenMetadata>("/api/metadata/screens?resource=audit-trail",session.authenticated,session.generation,revision,session.expire);
-  return <><OperationsNav view="audit-trail"/><main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
+  return <OperationsWorkspace view="audit-trail"><main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
     <div className="mb-6 flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-3xl font-bold">{result?.data?.listTitle??"History"}</h1>
       <p className="mt-3 max-w-3xl text-slate-600">{result?.data?.help??"Loading screen metadata…"}</p>
       <p className="mt-3 flex flex-wrap gap-4 text-sm font-semibold text-teal-800"><Link className="underline" href="/audit">Operational log, including rejected attempts</Link><Link className="underline" href="/history">Record versions and snapshots</Link></p></div>
@@ -61,5 +61,5 @@ export function TemporalTrail() {
     <MetadataFilters view="audit-trail" params={params}/>
     {!session.authenticated||!result||result.error?<><ReadState connected={session.authenticated} error={result?.error} retry={()=>refresh(value=>value+1)}/>{session.authenticated&&result?.error&&<p className="mt-4 text-sm text-slate-600">Expected access requires Manager authorization, the protected audit reader and an approved service delegation.</p>}</>
       :<TemporalTrailGrid key={`${session.generation}:${revision}:${params}`} params={params} screen={result.data!} onExpire={session.expire}/>}
-  </main></>;
+  </main></OperationsWorkspace>;
 }

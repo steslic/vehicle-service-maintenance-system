@@ -1434,7 +1434,7 @@ describe("metadata-driven operational details and forms", () => {
     expect(detail.recordId).toBe(1);
     expect(detail.fields.length).toBeGreaterThan(0);
     expect(Object.keys(detail.record).sort()).toEqual(detail.fields.map(field => field.key).sort());
-    expect(JSON.stringify(detail)).not.toMatch(/Password|SessionAccount|procedureName|sp_|CreatedBy|Description|VIN/);
+    expect(JSON.stringify(detail)).not.toMatch(/Password|SessionAccount|procedureName|sp_|CreatedBy|customerName|customerId|unitCost|unitSellingPrice/);
     if (resource === "parts") expect(detail.workflow).toEqual({ availability: "read-only", actions: [] });
   });
 
