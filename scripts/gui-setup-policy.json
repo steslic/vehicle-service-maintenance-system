@@ -27,6 +27,8 @@
         "sp_CreateTechnician",
         "sp_CreateVehicle",
         "sp_DecideRepairEstimate",
+        "sp_DeleteEstimateLineItem",
+        "sp_DeleteInvoiceLineItem",
         "sp_ExpireRepairEstimate",
         "sp_FinalizeInvoice",
         "sp_FinalizeRepairEstimate",
@@ -58,6 +60,8 @@
         "sp_CreateRepairEstimate",
         "sp_CreateServiceAppointment",
         "sp_CreateVehicle",
+        "sp_DeleteEstimateLineItem",
+        "sp_DeleteInvoiceLineItem",
         "sp_ExpireRepairEstimate",
         "sp_FinalizeInvoice",
         "sp_FinalizeRepairEstimate",
@@ -74,7 +78,10 @@
     },
     "tech_ben": {
       "role": "Technician",
-      "procedures": []
+      "procedures": [
+        "sp_CompleteRepair",
+        "sp_SetRepairStatus"
+      ]
     }
   }
 }

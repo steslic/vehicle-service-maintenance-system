@@ -8,6 +8,7 @@ import type { Pagination } from "./pagination";
 import { operationalWhere, type OperationalFilters } from "./operational-filters";
 import { recordSchemas } from "./record-schema";
 import { gridOrder } from "./grid-sort";
+import { assignedRecordFilter } from "./assigned-records";
 
 type Records = { repairs: Repair; parts: Part; invoices: Invoice };
 // Identifiers/projections are an allowlist, never constructed from request text.
@@ -29,10 +30,12 @@ const sources = {
 export async function listOperational<R extends keyof Records>(
   resource: R, { page, pageSize, offset }: Pagination, access: ReadAccess<R>, filters: OperationalFilters,
 ): Promise<Page<Records[R]>> {
-  return authorizedReadSnapshot(resource, access, async (connection) => {
+  return authorizedReadSnapshot(resource, access, async (connection, scope) => {
     const source = sources[resource];
     const column = resource === "repairs" && filters.dateField === "completion" ? "CompletionDateTime" : source.date;
     const { clauses, values } = operationalWhere(filters, column);
+    const assigned = assignedRecordFilter(resource, scope);
+    if (assigned.clause) { clauses.push(assigned.clause); values.push(...assigned.values); }
     const where = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
     const [counts] = await connection.execute<(RowDataPacket & { total: string | number })[]>(
       { sql: `SELECT COUNT(*) AS total FROM ${source.table}${where}`, timeout: 5000 }, values,

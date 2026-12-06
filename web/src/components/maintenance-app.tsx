@@ -11,7 +11,7 @@ import { MetadataForm } from "./metadata-form";
 import { ViewportGrid } from "./viewport-grid";
 import { OperationsNav } from "./operations-nav";
 
-const resources=["customers","vehicles","technicians","parts","appointments","repairs","estimates","invoices","estimate-lines","invoice-lines"];
+const resources=["customers","vehicles","technicians","parts","appointments","repairs","estimates","invoices","estimate-lines","invoice-lines","parts-usage","service-history","workload","accounts"];
 export function MaintenanceApp({resource}:{resource:string}) {
   const session=useAccessSession(),params=useSearchParams(),router=useRouter();
   const [revision,refresh]=useState(0),[selected,select]=useState(""),[feedback,notify]=useState("");
@@ -26,11 +26,11 @@ export function MaintenanceApp({resource}:{resource:string}) {
   const action=screen?.actions.find(action=>action.id===selected);
   const rowKey=(row:MaintenanceRecord)=>screen!.keyFields.map(key=>String(row[key])).join(":");
   return <><OperationsNav view="maintenance"/><main className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
-    <nav aria-label="Business records" className="mb-6 flex flex-wrap gap-3">{resources.map(item=><Link key={item} aria-current={resource===item ? "page" : undefined} className="text-teal-800 underline" href={`/manage/${item}`}>{item.replaceAll("-"," ")}</Link>)}</nav>
+    <nav aria-label="Business records" className="mb-6 flex flex-wrap gap-3">{resources.filter(item=>session.authenticated && session.permissions?.maintenance?.[item]?.view).map(item=><Link key={item} aria-current={resource===item ? "page" : undefined} className="text-teal-800 underline" href={`/manage/${item}`}>{item.replaceAll("-"," ")}</Link>)}</nav>
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3"><h1 className="text-3xl font-bold">{screen?.title ?? "Business records"}</h1><button className="button-secondary" disabled={busy} onClick={reload}>Refresh</button></div>
     {!session.authenticated || !result || result.error ? <ReadState connected={session.authenticated} error={result?.error} retry={reload}/> : screen && <>
       {feedback && <p role="status" className="mb-4 rounded bg-teal-50 p-4">{feedback}</p>}
-      <div className="mb-6 flex flex-wrap gap-3">{resource==="appointments" ? <Link className="button-primary" href="/appointments/new">Create appointment</Link> : <Link className="button-primary" href={href("new")}>Create record</Link>}
+      <div className="mb-6 flex flex-wrap gap-3">{session.permissions?.maintenance?.[resource]?.create && (resource==="appointments" ? <Link className="button-primary" href="/appointments/new">Create appointment</Link> : <Link className="button-primary" href={href("new")}>Create record</Link>)}
         {key && key!=="new" && ["appointments","repairs","parts","invoices"].includes(resource) && <Link className="button-secondary" href={`/${resource}/${key}`}>Status and workflow actions</Link>}
         {key && key!=="new" && ["estimates","invoices"].includes(resource) && <Link className="button-secondary" href={`/manage/${resource==="estimates" ? "estimate-lines" : "invoice-lines"}?parentId=${key}`}>View and edit lines</Link>}
       </div>
@@ -50,15 +50,15 @@ export function MaintenanceApp({resource}:{resource:string}) {
               const data=await response.json().catch(()=>null);
               if(!response.ok)throw new ActionError(response.status,data?.error?.code ?? "WORKFLOW_OUTCOME_UNCONFIRMED",data?.error?.reason);
               if(data?.status!=="completed" || typeof data.key!=="string")throw new ActionError(0,"WORKFLOW_OUTCOME_UNCONFIRMED");
-              return {warnings:data.warnings===true,key:data.key as string};
+              return {warnings:data.warnings===true,key:data.key as string,deleted:data.deleted===true};
             }}
-            onSuccess={result=>{setBusy(false);notify(result.warnings ? "Saved with a notice. Review the refreshed record." : "Saved. The record and results have been refreshed.");router.replace(href(result.key));reload();}}/>}</>}
+            onSuccess={result=>{setBusy(false);notify(result.deleted ? "Line removed. The results have been refreshed." : result.warnings ? "Saved with a notice. Review the refreshed record." : "Saved. The record and results have been refreshed.");router.replace(href(result.deleted ? null : result.key));reload();}}/>}</>}
       </section>}
       <form className="mb-5 flex flex-wrap items-end gap-3" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);const next=new URLSearchParams(query);next.set("q",String(form.get("q") ?? ""));next.delete("page");router.push(`/manage/${resource}?${next}`);}}>
         <label>Search records<input className="field mt-1 block" type="search" name="q" maxLength={100} defaultValue={search}/></label><button className="button-secondary">Apply search</button>
       </form>
       <ViewportGrid<MaintenanceRecord> key={`${session.generation}:${revision}:${query}`} resource="maintenance" endpoint={`/api/maintenance/${resource}`} sortKeys={screen.fields.map(field=>field.key)} path={`/manage/${resource}`} params={listParams} onExpire={session.expire} rowKey={rowKey}
-        columns={screen.fields.map((field,index)=>({key:field.key,label:field.label,render:row=>index===0 ? <Link className="text-teal-800 underline" href={href(rowKey(row))}>Open #{row[field.key]}{resource==="estimate-lines" ? ` / ${row.lineNumber}` : ""}</Link> : displayRecordField(field,row[field.key])}))}/>
+        columns={screen.fields.map((field,index)=>({key:field.key,label:field.label,render:row=>index===0 && !screen.readOnly ? <Link className="text-teal-800 underline" href={href(rowKey(row))}>Open #{row[field.key]}{resource==="estimate-lines" ? ` / ${row.lineNumber}` : ""}</Link> : displayRecordField(field,row[field.key])}))}/>
     </>}
   </main></>;
 }

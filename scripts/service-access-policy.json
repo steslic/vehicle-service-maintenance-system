@@ -431,6 +431,45 @@
         "Quantity",
         "UnitPrice",
         "LineTotal"
+      ],
+      "PartsUsage": [
+        "PartsUsageID",
+        "RepairID",
+        "PartID",
+        "QuantityUsed",
+        "UnitSellingPriceAtTimeOfUse",
+        "UnitCostAtTimeOfUse",
+        "RecordedDateTime"
+      ],
+      "UserAccount": [
+        "UserID",
+        "Username",
+        "Name",
+        "RoleType",
+        "TechnicianID"
+      ],
+      "vw_VehicleServiceHistory": [
+        "VehicleID",
+        "VIN",
+        "Make",
+        "Model",
+        "Year",
+        "AppointmentID",
+        "RepairID",
+        "RepairTypeDescription",
+        "RepairDescription",
+        "CompletionDateTime",
+        "PartID",
+        "PartName",
+        "QuantityUsed"
+      ],
+      "vw_TechnicianWorkload": [
+        "TechnicianID",
+        "TechnicianName",
+        "ActiveStatus",
+        "AppointmentID",
+        "AppointmentDateTime",
+        "AppointmentStatusDescription"
       ]
     }
   },
@@ -465,6 +504,8 @@
     "sp_CreateInvoiceLineItem",
     "sp_UpdateInvoiceLineItem",
     "sp_UpdateServiceAppointment",
-    "sp_AdjustPartInventory"
+    "sp_AdjustPartInventory",
+    "sp_DeleteEstimateLineItem",
+    "sp_DeleteInvoiceLineItem"
   ]
 }

@@ -8,6 +8,8 @@ import { readGuiCatalog } from "./gui-metadata";
 import { recordSchemas } from "./record-schema";
 import { getActionMetadata } from "./metadata";
 import { presentActions, type ResolvedAction } from "./workflow-presentation";
+import { assignedRecordFilter } from "./assigned-records";
+import { canEditMaintenanceRecord } from "./maintenance";
 
 function unavailable(error: unknown) {
   const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
@@ -18,17 +20,21 @@ function unavailable(error: unknown) {
 /** Same privacy projection and assignment boundary as the operational lists. */
 export async function resolveRecordDetail(resource: RecordResource, recordId: number, access: ReadAccess<RecordResource>) {
   const schema = recordSchemas[resource];
-  const { record, screen } = await authorizedReadSnapshot(resource, access, async (connection, scope) => {
-    const assigned = resource === "appointments" && scope.scope === "assigned";
+  const { record, screen, canEdit } = await authorizedReadSnapshot(resource, access, async (connection, scope) => {
+    const assigned = assignedRecordFilter(resource, scope);
     const [rows] = await connection.execute<RowDataPacket[]>({
-      sql: `SELECT ${schema.projection} FROM ${schema.table} WHERE ${schema.id} = ?${assigned ? " AND TechnicianID = ?" : ""} LIMIT 1`, timeout: 5000,
-    }, assigned ? [recordId, scope.technicianId] : [recordId]);
+      sql: `SELECT ${schema.projection} FROM ${schema.table} WHERE ${schema.id} = ?${assigned.clause ? ` AND ${assigned.clause}` : ""} LIMIT 1`, timeout: 5000,
+    }, [recordId, ...assigned.values]);
     // An assigned reader cannot distinguish another person's record from absence.
     if (!rows.length) throw new ApiError(404, "RECORD_NOT_FOUND", "The record was not found.");
-    return { record: rows[0] as Record<string, string | number | null>, screen: (await readGuiCatalog(connection)).screen(resource) };
+    const record = rows[0] as Record<string, string | number | null>;
+    let canEdit = false;
+    try { canEdit = await canEditMaintenanceRecord(connection, resource, record, access); }
+    catch (error) { if (!unavailable(error)) throw error; }
+    return { record, canEdit, screen: (await readGuiCatalog(connection)).screen(resource) };
   });
   const detail: RecordDetail = { resource, recordId, entityType: schema.entityType, title: screen.title,
-    record, fields: screen.fields,
+    record, canEdit, fields: screen.fields,
     workflow: { availability: resource === "parts" ? "read-only" : "ready", actions: [] } };
   let actions: ResolvedAction[] = [];
   if (resource !== "parts") {

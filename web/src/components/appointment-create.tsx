@@ -13,7 +13,7 @@ import { ReadState, useProtectedRead } from "./read-state";
 export function AppointmentCreateLink() {
   const session = useAccessSession();
   const result = useProtectedRead<AppointmentCreation>("/api/appointments/create", session.authenticated, session.generation, 0, session.expire);
-  if (result?.data?.resource !== "appointments" || result.error) return null;
+  if (result?.data?.resource !== "appointments" || result.error || result.data.availability !== "ready" || !result.data.action) return null;
   return <Link className="button-primary" href="/appointments/new">{result.data.title}</Link>;
 }
 

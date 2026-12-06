@@ -44,7 +44,7 @@ export function OperationalApp({ view }: { view: View }) {
           {session.authenticated && (
             <div className="flex flex-wrap gap-3">
             {view === "appointments" && <AppointmentCreateLink />}
-            {view !== "dashboard" && view !== "appointments" && <Link className="button-primary" href={`/manage/${view}?key=new`}>Create record</Link>}
+            {view !== "dashboard" && view !== "appointments" && session.permissions?.maintenance?.[view]?.create && <Link className="button-primary" href={`/manage/${view}?key=new`}>Create record</Link>}
             <button
               className="button-secondary"
               onClick={() => refresh((value) => value + 1)}

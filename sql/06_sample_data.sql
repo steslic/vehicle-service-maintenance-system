@@ -373,6 +373,47 @@ INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VA
 ('gui_action','sp_FinalizeRepairEstimate','{"label":"Finalize estimate","form":"gui_form_estimate_transition"}',0),
 ('gui_action','sp_DecideRepairEstimate','{"label":"Decide estimate","form":"gui_form_estimate_transition"}',0),
 ('gui_form','gui_form_estimate_transition','{"empty":true}',0);
+
+-- TDD-authorized reference readers and protected financial-line removal.
+INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VALUES
+('gui_manage','parts-usage','{"title":"Parts Usage"}',0),
+('gui_manage_parts-usage','partsUsageId','{"label":"Parts usage id","kind":"integer"}',1),
+('gui_manage_parts-usage','repairId','{"label":"Repair id","kind":"integer"}',2),
+('gui_manage_parts-usage','partId','{"label":"Part id","kind":"integer"}',3),
+('gui_manage_parts-usage','quantityUsed','{"label":"Quantity used","kind":"integer"}',4),
+('gui_manage_parts-usage','unitSellingPriceAtUse','{"label":"Unit selling price at use","kind":"money"}',5),
+('gui_manage_parts-usage','unitCostAtUse','{"label":"Unit cost at use","kind":"money"}',6),
+('gui_manage_parts-usage','usedDateTime','{"label":"Used date time","kind":"datetime"}',7),
+('gui_manage','service-history','{"title":"Service History"}',0),
+('gui_manage_service-history','vehicleId','{"label":"Vehicle id","kind":"integer"}',1),
+('gui_manage_service-history','vin','{"label":"Vin","kind":"text"}',2),
+('gui_manage_service-history','make','{"label":"Make","kind":"text"}',3),
+('gui_manage_service-history','model','{"label":"Model","kind":"text"}',4),
+('gui_manage_service-history','year','{"label":"Year","kind":"integer"}',5),
+('gui_manage_service-history','appointmentId','{"label":"Appointment id","kind":"integer"}',6),
+('gui_manage_service-history','repairId','{"label":"Repair id","kind":"integer"}',7),
+('gui_manage_service-history','repairType','{"label":"Repair type","kind":"text"}',8),
+('gui_manage_service-history','repairDescription','{"label":"Repair description","kind":"text"}',9),
+('gui_manage_service-history','completionDateTime','{"label":"Completion date time","kind":"datetime"}',10),
+('gui_manage_service-history','partId','{"label":"Part id","kind":"integer"}',11),
+('gui_manage_service-history','partName','{"label":"Part name","kind":"text"}',12),
+('gui_manage_service-history','quantityUsed','{"label":"Quantity used","kind":"integer"}',13),
+('gui_manage','workload','{"title":"Workload"}',0),
+('gui_manage_workload','technicianId','{"label":"Technician id","kind":"integer"}',1),
+('gui_manage_workload','technicianName','{"label":"Technician name","kind":"text"}',2),
+('gui_manage_workload','activeStatus','{"label":"Active status","kind":"integer"}',3),
+('gui_manage_workload','appointmentId','{"label":"Appointment id","kind":"integer"}',4),
+('gui_manage_workload','appointmentDateTime','{"label":"Appointment date time","kind":"datetime"}',5),
+('gui_manage_workload','status','{"label":"Status","kind":"text"}',6),
+('gui_manage','accounts','{"title":"Accounts"}',0),
+('gui_manage_accounts','userId','{"label":"User id","kind":"integer"}',1),
+('gui_manage_accounts','username','{"label":"Username","kind":"text"}',2),
+('gui_manage_accounts','name','{"label":"Name","kind":"text"}',3),
+('gui_manage_accounts','roleType','{"label":"Role type","kind":"text"}',4),
+('gui_manage_accounts','technicianId','{"label":"Technician id","kind":"integer"}',5),
+('gui_action','sp_DeleteEstimateLineItem','{"label":"Remove estimate line","form":"gui_form_remove_line"}',0),
+('gui_action','sp_DeleteInvoiceLineItem','{"label":"Remove invoice line","form":"gui_form_remove_line"}',0),
+('gui_form','gui_form_remove_line','{"empty":true}',0);
 -- END GUI METADATA
 
 INSERT INTO `UserRolePolicy` (`RoleType`, `RequiresTechnician`) VALUES

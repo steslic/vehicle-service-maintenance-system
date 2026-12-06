@@ -4,12 +4,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccessProvider, useAccessSession } from "../src/components/access-provider";
 import { useProtectedRead } from "../src/components/read-state";
+import { OperationsNav } from "../src/components/operations-nav";
+import type { GuiPermissions } from "../src/lib/gui-permissions";
 
 let container: HTMLDivElement;
 let root: Root;
 let signedIn: boolean;
 let expiresAt: number;
 let dataStatus: number;
+let permissions: GuiPermissions;
 const fetchMock = vi.fn();
 function Probe() {
   const session = useAccessSession();
@@ -20,7 +23,9 @@ async function settle() { await act(async () => { await new Promise((resolve) =>
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   signedIn = true; dataStatus = 200; expiresAt = Math.floor(Date.now() / 1000) + 300;
+  permissions = {resources:["dashboard","appointments","audit"],maintenance:{}};
   fetchMock.mockImplementation(async (path) => path === "/api/auth/session" ? Response.json({ authenticated: signedIn, expiresAt })
+    : path === "/api/auth/permissions" ? Response.json(permissions)
     : dataStatus === 200 ? Response.json({ value: "Authorized dashboard result" }) : Response.json({ error: { code: "INVALID_AUTHENTICATION" } }, { status: dataStatus }));
   vi.stubGlobal("fetch", fetchMock);
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
@@ -67,5 +72,17 @@ describe("browser session lifecycle", () => {
     await mount(); await settle();
     expect(container.textContent).toContain("Your session expired. Sign in again.");
     expect(container.textContent).not.toContain("Authorized dashboard result");
+  });
+  it("clears and reloads navigation capabilities after an authority change or sign-out", async () => {
+    await act(async()=>root.render(<AccessProvider><OperationsNav view="dashboard"/></AccessProvider>));await settle();await settle();
+    expect(container.querySelector('a[href="/audit"]')).not.toBeNull();
+    permissions={resources:["appointments","repairs","parts"],maintenance:{}};
+    await act(async()=>window.dispatchEvent(new Event("focus")));await settle();await settle();
+    expect(container.querySelector('a[href="/audit"]')).toBeNull();
+    expect(container.querySelector('a[href="/dashboard"]')).toBeNull();
+    expect(container.querySelector('a[href="/repairs"]')).not.toBeNull();
+    signedIn=false;
+    await act(async()=>window.dispatchEvent(new Event("focus")));await settle();
+    expect(container.querySelector('nav[aria-label="Operations"] a')).toBeNull();
   });
 });

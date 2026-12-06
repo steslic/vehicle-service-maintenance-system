@@ -20,7 +20,7 @@ export type RecordAction = {
 };
 export type RecordDetail = {
   resource: RecordResource; recordId: number; title: string; entityType: string;
-  record: Record<string, string | number | null>; fields: DetailField[];
+  record: Record<string, string | number | null>; fields: DetailField[]; canEdit?: boolean;
   workflow: { availability: "ready" | "unavailable" | "read-only"; actions: RecordAction[] };
 };
 

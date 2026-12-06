@@ -7,7 +7,7 @@ const resources: ReadResource[] = ["appointments", "dashboard", "metadata", "aud
 describe("reviewable server read policy", () => {
   it.each([
     ["Service Advisor", ["shop", "shop", "workflow", null, null, "shop", "shop", "shop"]],
-    ["Technician", ["assigned", null, "workflow", null, null, null, null, null]],
+    ["Technician", ["assigned", null, "workflow", null, null, "assigned", "shop", null]],
     ["Manager", ["shop", "shop", "workflow", "shop", "shop", "shop", "shop", "shop"]],
   ] as const)("declares minimal grants for %s", (role, scopes) => {
     resources.forEach((resource, index) => {
@@ -34,7 +34,7 @@ describe("reviewable server read policy", () => {
       for (const [resource, scope] of Object.entries(grants)) {
         const tables = resource === "appointments" ? [scope === "assigned" ? "vw_MyAppointments" : "ServiceAppointment"]
           : resource === "dashboard" ? ["ServiceAppointment", "Repair", "Part", "Invoice"]
-          : resource === "repairs" ? ["Repair"] : resource === "parts" ? ["Part"] : resource === "invoices" ? ["Invoice"]
+          : resource === "repairs" ? [scope === "assigned" ? "vw_MyRepairs" : "Repair"] : resource === "parts" ? ["Part"] : resource === "invoices" ? ["Invoice"]
           : resource === "audit" ? ["AuditLog"] : resource === "history" ? ["vw_AuditTrail"] : [];
         for (const table of tables) expect(sql).toContain(`GRANT SELECT ON vehicle_service_maintenance.${table} TO '${nativeRole}';`);
         if (resource === "metadata") expect(sql).toContain(`GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_ListIndicatorValues TO '${nativeRole}';`);

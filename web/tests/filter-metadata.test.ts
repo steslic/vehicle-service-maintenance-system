@@ -41,7 +41,9 @@ describe("authorized filter metadata", () => {
     expect((await GET(request("view=appointments"))).status).toBe(200);
     expect(db.execute.mock.calls[0][0].sql).toContain("FROM IndicatorValue");
     expect(db.execute.mock.calls[0][0].sql).not.toContain("ServiceAppointment");
-    expect((await GET(request("view=repairs"))).status).toBe(403);
+    expect((await GET(request("view=repairs"))).status).toBe(200);
+    expect((await GET(request("view=parts"))).status).toBe(200);
+    expect((await GET(request("view=invoices"))).status).toBe(403);
   });
   it("combines catalog key controls with the reviewed history key whitelist", async () => {
     const response = await GET(request("view=history")); expect(response.status).toBe(200);

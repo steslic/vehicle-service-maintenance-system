@@ -48,13 +48,13 @@ The setup performs these steps in order and stops at the first failure:
 1. Validate inputs and privileges and refuse existing databases/project principals.
    A setup lock serializes cooperating GUI setups. Existing build/security locks
    and overwrite protection remain in the child tools.
-2. Run `build.py --with-application-security`, including all current SQL, the 290
+2. Run `build.py --with-application-security`, including all current SQL, the 328
    GUI metadata rows, 52 installation assertions and all 282 object/definer checks.
    It creates the native application roles, **without native demo logins or sample
    passwords**. `UserAccount` demo identities still come from the ordinary seed.
 3. Resolve `mgr_mike`, `sa_amy`, and `tech_ben` from current `UserAccount` rows and
    verify exact usernames, expected roles, distinct valid IDs and active technician
-   linkage. Build the 51 exact pairs from the reviewed
+   linkage. Build the 57 exact pairs from the reviewed
    [GUI setup policy](../scripts/gui-setup-policy.json), never assumed numeric IDs.
 4. Run `provision_service.py --plan`, verify the exact fresh plan, then `--apply`
    with all eight profiles: `operations`, `gui`, `metadata`, `audit`, `history`,
@@ -66,10 +66,11 @@ The setup performs these steps in order and stops at the first failure:
 
 The [GUI setup policy](../scripts/gui-setup-policy.json) owns the exact
 person/procedure matrix. The [operational mapping](gui-operations.md#procedure-mapping)
-describes the available work: **31 distinct EXECUTE grants and 51 exact delegations**.
+describes the available work: **33 distinct EXECUTE grants and 57 exact delegations**.
 The service has reviewed column SELECTs and public procedure EXECUTEs only;
 unrestricted audit access, internal writers, business DML and grant/admin options
-remain denied. Technician read scope remains assigned appointments.
+remain denied. Technician scope includes assigned appointments/repairs and permitted reference
+reads; see the [role matrix](gui-operations.md#role-permissions).
 
 After success, follow [installation step 4](installation.md#4-configure-and-start-the-gui-against-the-same-ods)
 for the private GUI environment and HTTPS startup. `MYSQL_DATABASE` and the
@@ -91,14 +92,14 @@ It does not add the broader workflow delegations used by the legacy API test
 fixture. Initial readiness, reads, booking and status execution are checked with
 no native person logins. Test-only native accounts are created later solely to
 arrange the retained baseline workflow fixture. New create/edit scenarios use only
-the GUI API. The database suite also verifies exact grants, 51 pairs, changed
+the GUI API. The database suite also verifies exact grants, 57 pairs, changed
 employee IDs, refusal/rerun behavior and failure/secret handling. CI runs both.
 
 ## Catalog contract
 
 The `-- BEGIN GUI METADATA` / `-- END GUI METADATA` block in
-[`sql/06_sample_data.sql`](../sql/06_sample_data.sql) seeds 290 namespaced rows.
-The existing 99 reference rows are retained, making 389 initial indicator values.
+[`sql/06_sample_data.sql`](../sql/06_sample_data.sql) seeds 328 namespaced rows.
+The existing 99 reference rows are retained, making 427 initial indicator values.
 For `gui_*` namespaces, `Description` contains a validated JSON descriptor (at most
 255 characters per row); `ValueCode` identifies the screen, field or action and
 `DisplayOrder` determines layout order. Existing business domains keep their
@@ -158,9 +159,9 @@ form IDs. Stored-procedure names cannot be supplied through this GUI contract.
 `GET /api/metadata/screens?resource=<supported-view>` supplies the layout. Existing
 `/api/metadata/filters`, record-detail and appointment-creation endpoints now use the
 same catalog parser. Each checks the current authenticated database profile and
-read scope before reading/publishing descriptors. Technician scope remains assigned
-appointments; this milestone does not broaden repair, inventory, financial or audit
-read access. Native role and delegation checks remain independent of UI metadata.
+read scope before reading/publishing descriptors. The [current role matrix](gui-operations.md#role-permissions)
+covers assigned Technician appointments/repairs and permitted reference reads.
+Native role and delegation checks remain independent of UI metadata.
 
 The optional `gui` service read profile grants only `IndicatorValue` columns
 `IndicatorName`, `ValueCode`, `Description`, `DisplayOrder`. It grants no writes or
@@ -190,11 +191,11 @@ installations and must not be used to rebuild an existing database.
 The existing `vsm_dev_operational` database must not be reset or rebuilt for this
 change. Object definitions and the 282-object fingerprint inventory are unchanged.
 Only the reviewed `06_sample_data.sql` and `07_tests.sql` input hashes changed; the
-existing indicator-count assertion now expects 389. All 52 installation assertions
+existing indicator-count assertion now expects 427. All 52 installation assertions
 and existing fingerprint/definer checks remain enabled.
 
 Before applying local changes, obtain approval for the exact metadata rows and
-permission plan. Use the authorized schema-owner connection to compare the 290
+permission plan. Use the authorized schema-owner connection to compare the 328
 `gui_*` key/JSON/order tuples with the marked seed block. Insert missing tuples
 only, in one transaction. Matching tuples are a no-op; conflicting existing tuples
 must stop for review. Do not source the complete sample-data file, overwrite
@@ -210,7 +211,7 @@ python3 -B scripts/provision_service.py \
   --database vsm_dev_operational \
   --read-profile operations --read-profile audit --read-profile history \
   --read-profile appointment-create --read-profile appointment-options \
-  --read-profile gui --read-profile maintenance \
+  --read-profile gui --read-profile metadata --read-profile maintenance \
   --delegations /private/path/reviewed-delegations.json \
   -p --admin-password --service-password --plan
 ```
@@ -222,36 +223,14 @@ credentials. Keep the protected audit-wrapper delegation and booking pairs on
 reruns. Do not grant direct `sp_ListAuditTrail`, history-wide SELECT, internal
 procedures or metadata writes to make screens work.
 
-Compared with the five-profile baseline, adding `gui` and `metadata` proposes
-16 additional SELECT columns. Include `--read-profile metadata` only for separately
-approved transition discovery:
-
-| Table | Additional columns |
-| --- | --- |
-| `IndicatorValue` | `Description`, `DisplayOrder` |
-| `WorkflowState` | `StatusIndicator`, `IsTerminal`, `LocksFinancialContent` |
-| `WorkflowTransition` | `EntityType`, `FromStatus`, `ToStatus`, `ProcedureName`, `ProcedureIndicator`, `RequiresReason` |
-| `WorkflowTransitionRole` | `EntityType`, `FromStatus`, `ToStatus`, `ProcedureName`, `RoleType` |
-
-The five supported transition adapters are `sp_SetServiceAppointmentStatus`,
-`sp_SetRepairStatus`, `sp_CompleteRepair`, `sp_OverrideRepairCompletion` and
-`sp_FinalizeInvoice`. Any proposed EXECUTE/delegation additions need separate
-approval for the actual employees. A Manager may be delegated all five; a Service
-Advisor's existing native entitlement permits only appointment status and invoice
-finalization among these five. Native business checks still apply. This change
-does not broaden Technician read scopes or add Technician delegations by default.
-Preserve the existing creation and protected-audit-reader pairs in the manifest.
-These are proposed additions, not evidence that the existing database was changed.
-
-The local `vsm_dev_operational` screen-access repair has now installed all 120 GUI
-rows and added only the two IndicatorValue columns above using the existing
-provisioner. Its repeat plan is a no-op. All 38 non-catalog business/security
-tables and the three existing delegation pairs remained unchanged; the ordinary
-triggers recorded 120 system-attributed catalog events. All 282 schema definitions
-still match. Protected live Manager requests passed for every screen/filter,
-operational list/detail, AuditLog, record history, temporal audit trail and booking
-discovery. No new EXECUTE grant or delegation was applied. The remaining 14 metadata
-columns and any transition EXECUTEs/delegations still require separate approval.
+For current GUI permissions, preserve every approved pair and review the exact
+column/procedure additions from the [service policy](../scripts/service-access-policy.json)
+and [GUI role matrix](gui-operations.md#role-permissions). Include `metadata` for
+current transition and navigation discovery. Technicians need only the two
+assigned-repair procedure delegations; financial-line removal is Advisor/Manager
+only. Use verified employee IDs from the actual target, never assumed seed IDs.
+These instructions describe a maintenance plan; this source change has not
+modified an installed database, credentials, native roles or delegations.
 
 The standalone `build.py` still seeds the rows but does not create `shop_service`.
 For a complete fresh GUI use `setup_gui.py`, which invokes both existing tools.

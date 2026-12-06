@@ -296,11 +296,11 @@ this check. Keep `web/.env.local` aligned with the schema actually validated.
 ### Optional profiles and workflow delegations
 
 Repeat `--read-profile` for `metadata`, `audit`, `history`, `appointment-create`,
-`appointment-options`, or `gui` only when those APIs
+`appointment-options`, `gui`, or `maintenance` only when those APIs
 are required. Common authentication-profile columns are included automatically.
 [service-access-policy.json](../scripts/service-access-policy.json) lists every
-allowed SELECT column, the nine existing transition workflow procedures,
-`sp_CreateServiceAppointment`, and the protected `sp_ListAuditTrailForActor` reader. No
+allowed SELECT column and the 33 reviewed public EXECUTEs for maintenance,
+workflow, booking and the protected `sp_ListAuditTrailForActor` reader. No
 `SELECT *`, schema-wide grant, human role membership, business DML, internal
 EXECUTE, grant option, or policy/context/audit/history write is given to the
 service. `shop_service_calls@%` is the dedicated native role used by the existing
@@ -338,7 +338,7 @@ to the same reviewed plan while preserving existing profiles and delegation pair
 it adds no procedure EXECUTE or delegation by itself.
 
 The `gui` profile reads only `IndicatorName`, `ValueCode`, `Description` and
-`DisplayOrder` from IndicatorValue. Fresh GUI setup seeds all 120 definitions and
+`DisplayOrder` from IndicatorValue. Fresh GUI setup seeds all 328 definitions and
 invokes the provisioner automatically. For older existing databases, the marked
 GUI seed block can be installed only through the separately approved data-only
 [maintenance procedure](gui-metadata.md#existing-database-installation). The service
@@ -405,3 +405,11 @@ Tests create private servers, bootstrap and lock root, and verify exact scopes,
 protected metadata, no fallback, developer definers, demo collisions, failed
 provisioning, binary-logging preflight, and unchanged permissions during validation.
 No test uses the installed project database.
+
+GUI role/resource authorization and the fresh setup's exact person/procedure
+matrix are documented in [GUI permissions](gui-operations.md#role-permissions).
+The service `maintenance` profile includes only named columns for authorized
+reference readers (including the existing service-history/workload views); it
+grants no table/view DML. Native roles and protected procedures are unchanged.
+An existing installation needs an explicitly approved catalog/service-provisioning
+plan. Source updates do not apply permissions or change credentials in a live ODS.

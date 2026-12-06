@@ -1,6 +1,6 @@
 import {afterAll,beforeAll,describe,expect,it} from "vitest";
 import type {RowDataPacket} from "mysql2/promise";
-import {administrator,apiRequest,connectNativeFixtureActors,native,scalar,startFixture,stopFixture} from "./support/api-fixture";
+import {administrator,apiRequest,connectNativeFixtureActors,native,technician,scalar,startFixture,stopFixture} from "./support/api-fixture";
 import {getDatabasePool} from "../src/lib/server/db";
 import {GET as dashboard} from "../src/app/api/dashboard/route";
 import {GET as appointments} from "../src/app/api/appointments/route";
@@ -18,6 +18,9 @@ import {GET as trail} from "../src/app/api/audit-trail/route";
 import {POST as workflow} from "../src/app/api/workflow/actions/route";
 import type {RecordAction,RecordDetail} from "../src/lib/record-contract";
 import type {AppointmentCreation} from "../src/lib/appointment-creation";
+import {GET as permissions} from "../src/app/api/auth/permissions/route";
+import {GET as metadata} from "../src/app/api/metadata/route";
+import type {GuiPermissions} from "../src/lib/gui-permissions";
 
 beforeAll(async()=>{
   if(process.env.VSM_FIXTURE_GUI_SETUP!=="1")throw new Error("Use npm run test:gui-setup; this suite requires the exact production setup policy");
@@ -33,16 +36,16 @@ async function execute(record:RecordDetail,action:RecordAction,parameters:Record
 }
 
 describe("GUI readiness immediately after the one-command fresh setup",()=>{
-  it("has exactly 31 service EXECUTEs and 51 username-resolved delegation pairs",async()=>{
-    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(290);
-    expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost'")).toBe(51);
+  it("has exactly 33 service EXECUTEs and 57 username-resolved delegation pairs",async()=>{
+    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(328);
+    expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost'")).toBe(57);
     expect(await scalar("SELECT COUNT(*) FROM mysql.user WHERE User IN ('sa_amy','mgr_mike','tech_ben')")).toBe(0);
     const [rows]=await getDatabasePool().query<RowDataPacket[]>("SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%'");
     const grants=rows.flatMap(row=>Object.values(row)) as string[];
     const executes=grants.filter(grant=>grant.startsWith("GRANT EXECUTE ON PROCEDURE "));
-    expect(executes).toHaveLength(31);expect(executes.some(grant=>grant.includes("sp_listaudittrailforactor"))).toBe(true);
+    expect(executes).toHaveLength(33);expect(executes.some(grant=>grant.includes("sp_listaudittrailforactor"))).toBe(true);
     expect(executes.some(grant=>/`sp_listaudittrail`|sp_resolveactor|sp_validat/i.test(grant))).toBe(false);
-    expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation d JOIN UserAccount u ON u.UserID=d.UserID WHERE u.Username='tech_ben'")).toBe(0);
+    expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation d JOIN UserAccount u ON u.UserID=d.UserID WHERE u.Username='tech_ben'")).toBe(2);
     await expect(getDatabasePool().query("CALL sp_ListAuditTrail('Repair',NULL,NULL,NULL,NULL,NULL,1)")).rejects.toMatchObject({code:"ER_PROCACCESS_DENIED_ERROR"});
   });
   it.each(["appointments","repairs","parts","invoices","audit","history","audit-trail"])("loads the %s screen and filter metadata without extra activation",async resource=>{
@@ -61,7 +64,7 @@ describe("GUI readiness immediately after the one-command fresh setup",()=>{
   });
   it("denies unauthenticated, forged-role and manager-only reads without broadening Technician scopes",async()=>{
     expect((await screens(new Request("https://app.example.invalid/api/metadata/screens?resource=parts"))).status).toBe(401);
-    expect((await screens(await apiRequest("metadata/screens?resource=parts","technician",undefined,{role:"Manager",userId:1}))).status).toBe(403);
+    expect((await screens(await apiRequest("metadata/screens?resource=invoices","technician",undefined,{role:"Manager",userId:1}))).status).toBe(403);
     expect((await dashboard(await apiRequest("dashboard","technician"))).status).toBe(403);
     for(const subject of ["advisor","technician"]){
       expect((await audit(await apiRequest("audit",subject))).status).toBe(403);
@@ -164,7 +167,8 @@ describe("operational INSERT and UPDATE using fresh setup permissions",()=>{
   const context={params:Promise.resolve({resource:"customers"})};
   expect((await maintenanceGet(new Request("https://app.example.invalid/api/maintenance/customers?key=new"),context)).status).toBe(401);
   expect((await maintenanceGet(await apiRequest("maintenance/customers?key=new","technician"),context)).status).toBe(403);
-  expect((await maintenanceGet(await apiRequest("maintenance/technicians?key=new","advisor"),{params:Promise.resolve({resource:"technicians"})})).status).toBe(403);
+  expect((await maintenanceGet(await apiRequest("maintenance/technicians?key=new","advisor"),{params:Promise.resolve({resource:"technicians"})})).status).toBe(200);
+  expect((await editor("technicians")).actions).toHaveLength(0);
   const create=await editor("customers");
   expect((await maintenancePost(await apiRequest("maintenance/customers","advisor",{key:null,actionId:create.actions[0].id,parameters:{name:"",actorUserId:1}}),context)).status).toBe(400);
   const screen=await editor("vehicles");
@@ -203,6 +207,9 @@ describe("operational INSERT and UPDATE using fresh setup permissions",()=>{
   appointment=await record("appointments",appointmentId);expect((await execute(appointment,appointment.workflow.actions.find(action=>action.target==="Completed")!,{},"advisor")).status).toBe(200);
   const invoice=await save("invoices",null,{appointmentId,invoiceDate:"2026-12-06",totalAmount:"0.00"});
   const line=await save("invoice-lines",null,{invoiceId:invoice.recordId,description:"Labor",quantity:1,unitPrice:"15.25"});
+  const removable=await save("invoice-lines",null,{invoiceId:invoice.recordId,description:"Remove draft invoice line",quantity:1,unitPrice:"1.00"});
+  const removed=await save("invoice-lines",removable.key,{},"manager","Remove invoice line");expect(removed.deleted).toBe(true);
+  expect(await scalar("SELECT COUNT(*) FROM InvoiceLineItem WHERE InvoiceLineItemID=?",[removable.recordId])).toBe(0);
   await save("invoice-lines",line.key,{description:"Labor updated",quantity:2,unitPrice:"15.25"});
   let detail=await record("invoices",invoice.recordId);expect((await execute(detail,detail.workflow.actions[0],{},"advisor")).status).toBe(409);
   await save("invoices",invoice.key,{invoiceDate:"2026-12-06",totalAmount:"30.50"});
@@ -216,6 +223,9 @@ describe("operational INSERT and UPDATE using fresh setup permissions",()=>{
   const appointmentId=(await booking.json()).recordId;
   const estimate=await save("estimates",null,{appointmentId,estimateDate:"2026-12-06",totalAmount:"0.00"});
   const line=await save("estimate-lines",null,{estimateId:estimate.recordId,lineNumber:0,description:"Inspection",quantity:1,unitPrice:"10.25"});expect(line.key).toBe(`${estimate.recordId}:0`);
+  const removed=await save("estimate-lines",null,{estimateId:estimate.recordId,lineNumber:-1,description:"Remove draft line",quantity:1,unitPrice:"1.00"});
+  const deletion=await save("estimate-lines",removed.key,{},"advisor","Remove estimate line");expect(deletion.deleted).toBe(true);
+  expect(await scalar("SELECT COUNT(*) FROM EstimateLineItem WHERE EstimateID=? AND LineNumber=-1",[estimate.recordId])).toBe(0);
   await save("estimate-lines",line.key,{description:"Inspection updated",quantity:2,unitPrice:"10.25"});
   await save("estimates",estimate.key,{estimateDate:"2026-12-07",totalAmount:"20.50"});
   await save("estimates",estimate.key,{},"advisor","Submit estimate");
@@ -223,6 +233,112 @@ describe("operational INSERT and UPDATE using fresh setup permissions",()=>{
   const pending=await editor("estimates",estimate.key,"manager");const approve=pending.actions.find(action=>action.target==="Approved")!;expect(approve).toBeTruthy();
   const approved=await maintenancePost(await apiRequest("maintenance/estimates","manager",{key:estimate.key,actionId:approve.id,parameters:{}}),{params:Promise.resolve({resource:"estimates"})});expect(approved.status).toBe(200);
   expect((await editor("estimate-lines",line.key)).actions).toHaveLength(0);
+  const dateCorrection=await editor("estimates",estimate.key);
+  const updateDate=dateCorrection.actions.find(action=>action.label==="Edit repair estimate") ?? dateCorrection.actions.find(action=>action.fields.some(field=>field.key==="estimateDate"));
+  expect(updateDate).toBeTruthy();expect(updateDate!.fields.map(field=>field.key)).toEqual(["estimateDate"]);
+  const corrected=await maintenancePost(await apiRequest("maintenance/estimates","advisor",{key:estimate.key,actionId:updateDate!.id,parameters:{estimateDate:"2026-12-08"}}),{params:Promise.resolve({resource:"estimates"})});expect(corrected.status).toBe(200);
+  expect((await editor("estimates",estimate.key)).record).toMatchObject({estimateDate:"2026-12-08",totalAmount:"20.50"});
   await save("estimates",estimate.key,{},"advisor","Finalize estimate");expect((await editor("estimates",estimate.key)).actions).toHaveLength(0);
+ });
+});
+
+const allResources=["customers","vehicles","technicians","parts","appointments","repairs","estimates","invoices","estimate-lines","invoice-lines","parts-usage","service-history","workload","accounts"];
+const technicianResources=["vehicles","parts","appointments","repairs","parts-usage","service-history"];
+describe("current TDD role permissions on the freshly provisioned service",()=>{
+ it.each(["manager","advisor","technician"])("enforces every resource and its metadata for %s",async subject=>{
+  const expected=subject==="manager" ? allResources : subject==="advisor" ? allResources.filter(resource=>resource!=="accounts") : technicianResources;
+  const response=await permissions(await apiRequest("auth/permissions",subject));expect(response.status).toBe(200);
+  const capabilities=await response.json() as GuiPermissions;
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(Object.entries(capabilities.maintenance).filter(([,permission])=>permission.view).map(([resource])=>resource).sort()).toEqual([...expected].sort());
+  expect(JSON.stringify(capabilities)).not.toMatch(/UserID|ProcedureName|shop_service|sp_|roleType|subject/);
+  for(const resource of allResources){
+   const context={params:Promise.resolve({resource})};
+   const list=await maintenanceGet(await apiRequest(`maintenance/${resource}?pageSize=1`,subject),context);
+   const screen=await maintenanceGet(await apiRequest(`maintenance/${resource}?key=new`,subject),context);
+   expect(list.status,`${subject} ${resource} list`).toBe(expected.includes(resource)?200:403);
+   expect(screen.status,`${subject} ${resource} screen`).toBe(expected.includes(resource)?200:403);
+   if(screen.status===200){
+    const data=await screen.json() as MaintenanceScreen;expect(data.fields.length).toBeGreaterThan(0);
+    expect((await list.json()).pageSize).toBe(1);
+    if(!capabilities.maintenance[resource].create)expect(data.actions).toHaveLength(0);
+   }
+  }
+  for(const resource of ["appointments","repairs","parts","invoices"]){
+   expect((await screens(await apiRequest(`metadata/screens?resource=${resource}`,subject))).status).toBe(expected.includes(resource)?200:403);
+   expect((await filters(await apiRequest(`metadata/filters?view=${resource}`,subject))).status).toBe(expected.includes(resource)?200:403);
+  }
+  if(subject==="technician"){
+   const policy=await(await metadata(await apiRequest("metadata",subject))).json();
+   expect(policy.states.every((state:{entityType:string})=>["Repair","ServiceAppointment"].includes(state.entityType))).toBe(true);
+   expect(policy.transitions.every((transition:{procedureName:string})=>["sp_SetRepairStatus","sp_CompleteRepair"].includes(transition.procedureName))).toBe(true);
+   expect(capabilities.resources.sort()).toEqual(["appointments","parts","repairs"]);
+   expect(Object.values(capabilities.maintenance).every(permission=>!permission.create&&!permission.edit&&!permission.remove)).toBe(true);
+  }
+ });
+ it("returns 401 without identity and denies unauthorized INSERT/UPDATE even with another role's action",async()=>{
+  expect((await permissions(new Request("https://app.example.invalid/api/auth/permissions"))).status).toBe(401);
+  const customer=await editor("customers");
+  const request={key:null,actionId:customer.actions[0].id,parameters:{name:"Forbidden insert"}};
+  expect((await maintenancePost(await apiRequest("maintenance/customers","technician",request),{params:Promise.resolve({resource:"customers"})})).status).toBe(403);
+  expect((await maintenancePost(new Request("https://app.example.invalid/api/maintenance/customers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)}),{params:Promise.resolve({resource:"customers"})})).status).toBe(401);
+  const part=await editor("parts",null,"manager");
+  expect((await maintenancePost(await apiRequest("maintenance/parts","advisor",{key:null,actionId:part.actions[0].id,parameters:{}}),{params:Promise.resolve({resource:"parts"})})).status).toBe(403);
+  const technician=await editor("technicians","1","manager");
+  expect((await maintenancePost(await apiRequest("maintenance/technicians","advisor",{key:"1",actionId:technician.actions[0].id,parameters:{}}),{params:Promise.resolve({resource:"technicians"})})).status).toBe(403);
+ });
+ it("matches native assigned repair reads and hides unassigned records in both API workspaces",async()=>{
+  const technicianId=Number(await scalar("SELECT TechnicianID FROM UserAccount WHERE Username='tech_ben'"));
+  const own=await(await repairs(await apiRequest("repairs?pageSize=100&sort=repairId","technician",undefined,{role:"Manager",technicianId:2}))).json();
+  expect(own.total).toBe(await scalar("SELECT COUNT(*) FROM Repair r JOIN ServiceAppointment a ON a.AppointmentID=r.AppointmentID WHERE a.TechnicianID=?",[technicianId]));
+  const [nativeRows]=await technician.query<RowDataPacket[]>("SELECT RepairID FROM vw_MyRepairs ORDER BY RepairID");
+  expect(own.records.map((row:{repairId:number})=>row.repairId)).toEqual(nativeRows.map(row=>row.RepairID));
+  const assignedId=Number(await scalar("SELECT MIN(r.RepairID) FROM Repair r JOIN ServiceAppointment a ON a.AppointmentID=r.AppointmentID WHERE a.TechnicianID=?",[technicianId]));
+  const otherId=Number(await scalar("SELECT MIN(r.RepairID) FROM Repair r JOIN ServiceAppointment a ON a.AppointmentID=r.AppointmentID WHERE a.TechnicianID<>?",[technicianId]));
+  expect((await record("repairs",assignedId,"technician")).canEdit).toBe(false);
+  for(const resource of ["repairs","appointments"]){
+   const other=resource==="repairs" ? otherId : Number(await scalar("SELECT AppointmentID FROM Repair WHERE RepairID=?",[otherId]));
+   expect((await detail(await apiRequest(`records/${resource}/${other}`,"technician"),{params:Promise.resolve({resource,recordId:String(other)})})).status).toBe(404);
+   expect((await maintenanceGet(await apiRequest(`maintenance/${resource}?key=${other}`,"technician"),{params:Promise.resolve({resource})})).status).toBe(404);
+  }
+ });
+ it("allows assigned Technician status/completion, rejects other work, and rechecks revoked authority",async()=>{
+  const technicianId=Number(await scalar("SELECT TechnicianID FROM UserAccount WHERE Username='tech_ben'"));
+  const creation=await(await create(await apiRequest("appointments/create"))).json() as AppointmentCreation;
+  const when=await scalar("SELECT DATE_FORMAT(TIMESTAMP(UTC_DATE()+INTERVAL 3900 DAY,'09:00:00'),'%Y-%m-%dT%H:%i')");
+  const booked=await workflow(await apiRequest("workflow/actions","advisor",{intent:"create",resource:"appointments",actionId:creation.action!.id,parameters:{customerId:1,vehicleId:5,technicianId,appointmentDateTime:when,serviceRequestDescription:"Assigned authorization regression",estimatedDuration:60}}));expect(booked.status).toBe(200);
+  const appointmentId=(await booked.json()).recordId;
+  for(const target of ["Checked In","In Progress"]){const appointment=await record("appointments",appointmentId,"advisor");expect((await execute(appointment,appointment.workflow.actions.find(action=>action.target===target)!,{},"advisor")).status).toBe(200);}
+  const repair=await save("repairs",null,{appointmentId,repairDateTime:"2026-12-06 12:00:00",repairType:"Diagnostic",repairDescription:"Assigned technician work",laborHours:"1.00"});
+  let current=await record("repairs",repair.recordId,"technician");
+  const start=current.workflow.actions.find(action=>action.target==="In Progress")!;expect(start).toBeTruthy();
+  const other=Number(await scalar("SELECT MIN(r.RepairID) FROM Repair r JOIN ServiceAppointment a ON a.AppointmentID=r.AppointmentID WHERE a.TechnicianID<>?",[technicianId]));
+  const otherDetail=await record("repairs",other,"manager");
+  expect((await workflow(await apiRequest("workflow/actions","technician",{resource:"repairs",recordId:other,expectedStatus:otherDetail.record.status,actionId:start.id,parameters:{}}))).status).toBe(404);
+  expect((await maintenancePost(await apiRequest("maintenance/repairs","technician",{key:repair.key,actionId:(await editor("repairs",repair.key,"manager")).actions[0].id,parameters:{}}),{params:Promise.resolve({resource:"repairs"})})).status).toBe(403);
+  expect((await execute(current,start,{},"technician")).status).toBe(200);
+  current=await record("repairs",repair.recordId,"technician");
+  const complete=current.workflow.actions.find(action=>action.fields.some(field=>field.kind==="parts"))!;expect(complete).toBeTruthy();
+  expect(current.workflow.actions.some(action=>action.fields.some(field=>field.key==="reason"))).toBe(false);
+  expect((await maintenanceOptions(await apiRequest("maintenance/options?resource=parts","technician"))).status).toBe(200);
+  const ben=Number(await scalar("SELECT UserID FROM UserAccount WHERE Username='tech_ben'"));
+  await administrator.execute("DELETE FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost' AND UserID=? AND ProcedureName='sp_CompleteRepair'",[ben]);
+  try{
+   expect((await record("repairs",repair.recordId,"technician")).workflow.actions.some(action=>action.fields.some(field=>field.kind==="parts"))).toBe(false);
+   expect((await execute(current,complete,{parts:[]},"technician")).status).toBe(403);
+   await expect(getDatabasePool().query("CALL sp_CompleteRepair(?,?,?,NULL)",[repair.recordId,technicianId,ben])).rejects.toMatchObject({errno:52004});
+  }finally{await administrator.execute("INSERT INTO PrincipalDelegation(SessionAccount,UserID,ProcedureName) VALUES('shop_service@localhost',?,'sp_CompleteRepair')",[ben]);}
+  const database=process.env.MYSQL_DATABASE!;
+  await administrator.query(`REVOKE EXECUTE ON PROCEDURE \`${database}\`.sp_CompleteRepair FROM 'shop_service_calls'@'%'`);
+  try{
+   expect((await record("repairs",repair.recordId,"technician")).workflow.actions.some(action=>action.fields.some(field=>field.kind==="parts"))).toBe(false);
+   expect((await execute(current,complete,{parts:[]},"technician")).status).toBe(403);
+   await expect(getDatabasePool().query("CALL sp_CompleteRepair(?,?,?,NULL)",[repair.recordId,technicianId,ben])).rejects.toMatchObject({code:"ER_PROCACCESS_DENIED_ERROR"});
+  }finally{await administrator.query(`GRANT EXECUTE ON PROCEDURE \`${database}\`.sp_CompleteRepair TO 'shop_service_calls'@'%'`);}
+  const before=Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"));
+  expect((await execute(current,complete,{parts:[{partId:1,qty:1}]},"technician")).status).toBe(200);
+  expect(Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"))).toBe(before-1);
+  expect((await record("repairs",repair.recordId,"technician")).workflow.actions).toHaveLength(0);
+  expect(await scalar("SELECT RecordedByUserID FROM PartsUsage WHERE RepairID=?",[repair.recordId])).toBe(ben);
  });
 });

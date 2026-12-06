@@ -118,6 +118,61 @@ export const maintenanceSchemas = {
       "unitPrice": "UnitPrice",
       "lineTotal": "LineTotal"
     }
+  },
+  "parts-usage": {
+    "table": "PartsUsage",
+    "id": "PartsUsageID",
+    "columns": {
+      "partsUsageId": "PartsUsageID",
+      "repairId": "RepairID",
+      "partId": "PartID",
+      "quantityUsed": "QuantityUsed",
+      "unitSellingPriceAtUse": "UnitSellingPriceAtTimeOfUse",
+      "unitCostAtUse": "UnitCostAtTimeOfUse",
+      "usedDateTime": "RecordedDateTime"
+    }
+  },
+  "service-history": {
+    "table": "vw_VehicleServiceHistory",
+    "id": "VehicleID",
+    "columns": {
+      "vehicleId": "VehicleID",
+      "vin": "VIN",
+      "make": "Make",
+      "model": "Model",
+      "year": "Year",
+      "appointmentId": "AppointmentID",
+      "repairId": "RepairID",
+      "repairType": "RepairTypeDescription",
+      "repairDescription": "RepairDescription",
+      "completionDateTime": "CompletionDateTime",
+      "partId": "PartID",
+      "partName": "PartName",
+      "quantityUsed": "QuantityUsed"
+    }
+  },
+  "workload": {
+    "table": "vw_TechnicianWorkload",
+    "id": "TechnicianID",
+    "columns": {
+      "technicianId": "TechnicianID",
+      "technicianName": "TechnicianName",
+      "activeStatus": "ActiveStatus",
+      "appointmentId": "AppointmentID",
+      "appointmentDateTime": "AppointmentDateTime",
+      "status": "AppointmentStatusDescription"
+    }
+  },
+  "accounts": {
+    "table": "UserAccount",
+    "id": "UserID",
+    "columns": {
+      "userId": "UserID",
+      "username": "Username",
+      "name": "Name",
+      "roleType": "RoleType",
+      "technicianId": "TechnicianID"
+    }
   }
 } as const;
 export const maintenanceOperations = {
@@ -380,7 +435,35 @@ export const maintenanceOperations = {
       "partId"
     ],
     "result": "PartID"
+  },
+  "sp_DeleteEstimateLineItem": {
+    "resource": "estimate-lines",
+    "mode": "delete",
+    "fields": [],
+    "keys": [
+      "estimateId",
+      "lineNumber"
+    ],
+    "result": "LineNumber"
+  },
+  "sp_DeleteInvoiceLineItem": {
+    "resource": "invoice-lines",
+    "mode": "delete",
+    "fields": [],
+    "keys": [
+      "invoiceLineItemId"
+    ],
+    "result": "InvoiceLineItemID"
   }
 } as const;
 export type MaintenanceResource = keyof typeof maintenanceSchemas;
 export type MaintenanceOperation = keyof typeof maintenanceOperations;
+
+/** Additional read-only projections share the metadata-authored grid. */
+export const readOnlyResources: readonly MaintenanceResource[] = ["parts-usage", "service-history", "workload", "accounts"];
+export function maintenanceKeyFields(resource: MaintenanceResource): string[] {
+  if (resource === "estimate-lines") return ["estimateId", "lineNumber"];
+  if (resource === "service-history") return ["vehicleId", "repairId", "partId"];
+  if (resource === "workload") return ["technicianId", "appointmentId"];
+  return [Object.keys(maintenanceSchemas[resource].columns)[0]];
+}
