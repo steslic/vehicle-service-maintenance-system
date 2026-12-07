@@ -9,9 +9,9 @@ export type DetailField = {
   options?: { value: string; label: string }[];
 };
 export type InputField = {
-  key: string; label: string; kind: "text" | "parts" | "integer" | "datetime" | "record" | "choice"; required: boolean;
-  maxLength?: number; maxItems?: number; min?: number; max?: number; future?: boolean;
-  reference?: "customers" | "vehicles" | "technicians"; dependsOn?: string;
+  key: string; label: string; kind: "text" | "parts" | "integer" | "datetime" | "record" | "choice" | "decimal" | "date"; required: boolean;
+  maxLength?: number; optionsPath?: string; maxItems?: number; min?: number; max?: number; future?: boolean;
+  reference?: "customers" | "vehicles" | "technicians" | "appointments" | "estimates" | "invoices" | "parts"; dependsOn?: string;
   items?: InputField[]; options?: { value: string; label: string }[];
 };
 export type RecordAction = {
@@ -20,8 +20,14 @@ export type RecordAction = {
 };
 export type RecordDetail = {
   resource: RecordResource; recordId: number; title: string; entityType: string;
-  record: Record<string, string | number | null>; fields: DetailField[];
+  record: Record<string, string | number | null>; fields: DetailField[]; canEdit?: boolean;
   workflow: { availability: "ready" | "unavailable" | "read-only"; actions: RecordAction[] };
+  collections?: RecordCollection[];
+};
+
+export type RecordCollection = {
+  title: string; emptyLabel: string; fields: DetailField[];
+  records: Record<string, string | number | null>[]; truncated: boolean;
 };
 
 export type FormValues = Record<string, unknown>;
@@ -32,11 +38,13 @@ export function validateActionValues(fields: readonly InputField[], input: unkno
   if (!input || typeof input !== "object" || Array.isArray(input)) return { values, errors: { form: "Provide valid form values." } };
   const source = input as FormValues;
   if (Object.keys(source).some(key => !fields.some(field => field.key === key))) errors.form = "Unexpected form fields. Refresh the record.";
-  const integer = (value: unknown) => (typeof value === "number" || (typeof value === "string" && /^[0-9]+$/.test(value)))
-    && Number.isSafeInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 2147483647;
+  const integer = (value: unknown) => (typeof value === "number" || (typeof value === "string" && /^-?[0-9]+$/.test(value)))
+    && Number.isSafeInteger(Number(value)) && Number(value) >= -2147483648 && Number(value) <= 2147483647;
   for (const field of fields) {
     const complete = field.kind === "text" ? Number.isSafeInteger(field.maxLength) && field.maxLength! > 0
       : field.kind === "integer" || field.kind === "record" ? Number.isSafeInteger(field.min) && Number.isSafeInteger(field.max) && field.min! <= field.max!
+      : field.kind === "decimal" ? typeof field.min === "number" && typeof field.max === "number" && field.min <= field.max
+      : field.kind === "date" ? true
       : field.kind === "datetime" ? typeof field.future === "boolean"
       : field.kind === "choice" ? Array.isArray(field.options) && field.options.length > 0
       : field.kind === "parts" && Number.isSafeInteger(field.maxItems) && field.maxItems! > 0 && Array.isArray(field.items) && field.items.length > 0;
@@ -54,6 +62,18 @@ export function validateActionValues(fields: readonly InputField[], input: unkno
       } else if (!integer(value) || Number(value) < field.min! || Number(value) > field.max!) {
         errors[field.key] = `${field.label} must be a whole number from ${field.min} to ${field.max}.`;
       } else values[field.key] = Number(value);
+    } else if (field.kind === "decimal" || field.kind === "date") {
+      if (value === undefined || value === null || value === "") {
+        if (field.required) errors[field.key] = `Enter ${field.label.toLowerCase()}.`;
+      } else if (field.kind === "decimal") {
+        const decimal = String(value);
+        if (!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?$/.test(decimal) || Number(decimal) < field.min! || Number(decimal) > field.max!) errors[field.key] = `${field.label} must be an amount from ${field.min} to ${field.max}, with at most two decimal places.`;
+        else values[field.key] = decimal;
+      } else {
+        const date = typeof value === "string" ? new Date(`${value}T00:00:00Z`) : new Date(NaN);
+        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "1000-01-01" || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) errors[field.key] = `Enter a valid date for ${field.label.toLowerCase()}.`;
+        else values[field.key] = value;
+      }
     } else if (field.kind === "choice") {
       if (value === undefined || value === null || value === "") {
         if (field.required) errors[field.key] = `Select ${field.label.toLowerCase()}.`;

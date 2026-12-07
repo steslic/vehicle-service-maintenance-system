@@ -11,7 +11,7 @@ class GuiMetadataInstallationTests(CurrentBuildTestCase):
                  "WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ORDER BY IndicatorName,ValueCode;")
         expected = self.value(query)
         rows = [json.loads(line) for line in expected.splitlines()]
-        self.assertEqual(len(rows), 120)
+        self.assertEqual(len(rows), 349)
         for _, _, description, _ in rows:
             self.assertIsInstance(json.loads(description), dict)
         excluded = ('IndicatorValue', 'IndicatorValueHistory', 'TemporalEvent')
@@ -26,7 +26,7 @@ class GuiMetadataInstallationTests(CurrentBuildTestCase):
         self.assertEqual(self.value(query), expected)
         self.assertEqual(self.application_snapshot(exclude=excluded), business)
         self.assertEqual(self.value("SELECT COUNT(*) FROM IndicatorValueHistory WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' "
-                                    "AND HistoryIsCurrent=1 AND HistoryOrigin='Insert' AND HistoryUserID IS NULL;"), '120')
+                                    "AND HistoryIsCurrent=1 AND HistoryOrigin='Insert' AND HistoryUserID IS NULL;"), '349')
         self.validate_current_schema()
         # An accidental replay is rejected, never treated as an overwrite.
         duplicate = self.sql(f'USE `{self.database}`; START TRANSACTION;\n' + block + '\nCOMMIT;', check=False)

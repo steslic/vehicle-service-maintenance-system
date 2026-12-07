@@ -9,9 +9,12 @@ function edit(domain:string,key:string,update:(value:Record<string,unknown>)=>Re
 }
 describe("database-authored GUI catalog",()=>{
   it("loads seeded layouts, all form constraints, collection items and live indicator choices",()=>{
-    const catalog=fixtureGuiCatalog();expect(catalog.rows).toHaveLength(219);
-    expect(catalog.rows.filter(row=>row.indicatorName.startsWith("gui_")).length).toBe(120);
-    expect(catalog.screen("appointments").fields.map(field=>field.key)).toEqual(["appointmentId","appointmentDateTime","vehicleId","technicianId","status","estimatedDuration"]);
+    const catalog=fixtureGuiCatalog();expect(catalog.rows).toHaveLength(448);
+    expect(catalog.rows.filter(row=>row.indicatorName.startsWith("gui_")).length).toBe(349);
+    expect(catalog.screen("appointments").gridFields.map(field=>field.key)).toEqual(["vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration"]);
+    expect(catalog.screen("appointments").recordKey).toBe("appointmentId");
+    expect(catalog.screen("appointments").recordLabelKey).toBe("vehicle");
+    expect(catalog.screen("appointments").fields.map(field=>field.key)).toContain("vin");
     expect(catalog.action("sp_CreateServiceAppointment",parameters).fields.find(field=>field.key==="vehicleId")).toMatchObject({kind:"record",reference:"vehicles",dependsOn:"customerId",required:true});
     expect(catalog.action("sp_CompleteRepair",["parts"]).fields[0].items?.map(field=>field.key)).toEqual(["partId","qty"]);
     expect(catalog.screen("appointments").fields.find(field=>field.key==="status")?.options?.[0]).toEqual({value:"Scheduled",label:"Scheduled"});
@@ -49,5 +52,18 @@ describe("database-authored GUI catalog",()=>{
   it("keeps procedure eligibility in native/role/workflow authorization",()=>{
     const metadata={states:[{entityType:"Repair",status:"Open",indicatorName:"repair_status",description:"Open",displayOrder:1,isInitial:true,isTerminal:false,locksFinancialContent:false},{entityType:"Repair",status:"Completed",indicatorName:"repair_status",description:"Done",displayOrder:2,isInitial:false,isTerminal:true,locksFinancialContent:false}],transitions:[{entityType:"Repair",fromStatus:"Open",toStatus:"Completed",procedureName:"sp_ArbitrarySQL",description:"Untrusted",requiresReason:false}],indicatorValues:[]};
     expect(presentActions("Repair","Open",metadata,new Set(["sp_arbitrarysql"]),fixtureGuiCatalog())).toEqual([]);
+  });
+  it("validates business link labels independently of hidden internal record IDs",()=>{
+    const catalog=fixtureGuiCatalog();
+    expect(catalog.screen("repairs").recordLabelKey).toBe("repairType");
+    expect(catalog.screen("parts").gridFields.map(field=>field.key)).toEqual(["partName","partNumber","quantityOnHand","minimumInventoryLevel","availability"]);
+    expect(()=>new GuiCatalog(edit("gui_screen","parts",data=>({...data,recordLabelKey:"unitCost"}))).screen("parts")).toThrow();
+    expect(()=>new GuiCatalog(edit("gui_screen","parts",data=>({...data,recordLabelKey:"partId"}))).screen("parts")).toThrow();
+  });
+  it("uses catalog collection labels and rejects private parts-usage columns",()=>{
+    const catalog=new GuiCatalog(edit("gui_collection_repair_parts","partName",data=>({...data,label:"Installed part"}),0));
+    expect(catalog.repairPartsCollection().fields[0]).toMatchObject({key:"partName",label:"Installed part"});
+    const injected=fixtureGuiRows();injected.push({indicatorName:"gui_collection_repair_parts",valueCode:"UnitCostAtTimeOfUse",description:'{"label":"Cost","kind":"money"}',displayOrder:99});
+    expect(()=>new GuiCatalog(injected).repairPartsCollection()).toThrow();
   });
 });

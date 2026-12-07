@@ -265,7 +265,7 @@ describe("real MySQL reads under the production authorization policy", () => {
     const reads = [["appointments", appointments], ["dashboard", dashboard], ["metadata", metadata],
       ["audit", audit], ["history?entityType=Repair", history], ["repairs", repairs], ["parts", parts], ["invoices", invoices]] as const;
     for (const [subject, allowed] of [["advisor", [200, 200, 200, 403, 403, 200, 200, 200]],
-      ["technician", [200, 403, 200, 403, 403, 403, 403, 403]], ["manager", [200, 200, 200, 200, 200, 200, 200, 200]]] as const) {
+      ["technician", [200, 403, 200, 403, 403, 200, 200, 403]], ["manager", [200, 200, 200, 200, 200, 200, 200, 200]]] as const) {
       for (let index = 0; index < reads.length; index++) {
         const [path, get] = reads[index];
         expect((await get(await apiRequest(path, subject))).status, `${subject} ${path}`).toBe(allowed[index]);
@@ -314,7 +314,7 @@ describe("real MySQL reads under the production authorization policy", () => {
     const tech = await metadata(await apiRequest("metadata", "technician"));
     expect(tech.status).toBe(200);
     const body = await tech.json();
-    expect(body.states.length).toBe(Number(await scalar("SELECT COUNT(*) FROM WorkflowState")));
+    expect(body.states.length).toBe(Number(await scalar("SELECT COUNT(*) FROM WorkflowState WHERE EntityType IN ('Repair','ServiceAppointment')")));
     expect(body.transitions.some((row: { procedureName: string }) => row.procedureName === "sp_CompleteRepair")).toBe(true);
     expect(body.transitions.some((row: { procedureName: string }) => row.procedureName === "sp_OverrideRepairCompletion")).toBe(false);
     expect(body.transitions.some((row: { procedureName: string }) => row.procedureName === "sp_DecideRepairEstimate")).toBe(false);
@@ -609,7 +609,7 @@ describe("live database-authored GUI screens and validation", () => {
     try{
       const response=await screenMetadata(await apiRequest("metadata/screens?resource=appointments"));expect(response.status).toBe(503);expect(JSON.stringify(await response.json())).not.toContain("CustomerPhone");
     }finally{await administrator.execute("DELETE FROM IndicatorValue WHERE IndicatorName='gui_detail_appointments' AND ValueCode='CustomerPhone'");}
-    for(const resource of ["repairs","invoices","audit","history","audit-trail"]){
+    for(const resource of ["invoices","audit","history","audit-trail"]){
       const response=await screenMetadata(await apiRequest(`metadata/screens?resource=${resource}`,"technician",undefined,{role:"Manager",userId:1}));expect(response.status).toBe(403);
     }
     expect((await screenMetadata(await apiRequest("metadata/screens?resource=appointments","technician"))).status).toBe(200);
@@ -1312,9 +1312,11 @@ describe("server-managed OIDC login and session integration", () => {
   it("preserves role restrictions and assignment-scoped appointment totals through sessions", async () => {
     const flow = await browserLogin("technician");
     const cookie = cookieFrom(flow.response, SESSION_COOKIE);
-    for (const [path, get] of [["dashboard", dashboard], ["repairs", repairs], ["parts", parts], ["invoices", invoices], ["audit", audit], ["history?entityType=Repair", history]] as const) {
+    for (const [path, get] of [["dashboard", dashboard], ["invoices", invoices], ["audit", audit], ["history?entityType=Repair", history]] as const) {
       expect((await get(sessionRequest(path, cookie))).status, path).toBe(403);
     }
+    expect((await repairs(sessionRequest("repairs",cookie))).status).toBe(200);
+    expect((await parts(sessionRequest("parts",cookie))).status).toBe(200);
     const response = await appointments(sessionRequest("appointments?pageSize=2&technicianId=2&role=Manager", cookie));
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -1432,16 +1434,17 @@ describe("metadata-driven operational details and forms", () => {
     expect(detail.recordId).toBe(1);
     expect(detail.fields.length).toBeGreaterThan(0);
     expect(Object.keys(detail.record).sort()).toEqual(detail.fields.map(field => field.key).sort());
-    expect(JSON.stringify(detail)).not.toMatch(/Password|SessionAccount|procedureName|sp_|CreatedBy|Description|VIN/);
+    expect(JSON.stringify(detail)).not.toMatch(/Password|SessionAccount|procedureName|sp_|CreatedBy|customerName|customerId|unitCost|unitSellingPrice/);
     if (resource === "parts") expect(detail.workflow).toEqual({ availability: "read-only", actions: [] });
   });
 
-  it("preserves assigned appointment details and the existing technician repair-read restriction", async () => {
+  it("preserves assigned appointment details, permits parts, and denies invoices to technicians", async () => {
     const own = await book(1); const other = await book(2);
     expect((await detailResponse("appointments", own, "technician")).status).toBe(200);
     expect((await detailResponse("appointments", other, "technician")).status).toBe(404);
     expect((await detailResponse("appointments", 2147483647, "technician")).status).toBe(404);
-    for (const resource of ["repairs", "parts", "invoices"]) expect((await detailResponse(resource, 1, "technician")).status).toBe(403);
+    expect((await detailResponse("parts",1,"technician")).status).toBe(200);
+    expect((await detailResponse("invoices",1,"technician")).status).toBe(403);
   });
 
   it("authenticates before parsing detail references and rejects unsupported resources", async () => {

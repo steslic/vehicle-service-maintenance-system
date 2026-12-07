@@ -34,7 +34,7 @@ describe("protected operational count/page queries", () => {
     const [[count, countValues], [page, pageValues]] = db.execute.mock.calls;
     expect(countValues).toEqual(values);
     expect(pageValues).toEqual([...values, 2, 4]);
-    expect(count.sql.split(" WHERE ")[1].trim()).toBe(page.sql.split(" WHERE ")[1].split("ORDER BY")[0].trim());
+    expect(page.sql.replace(/\s+/g," ")).toContain(`${count.sql.slice(count.sql.indexOf(" WHERE "))} ORDER BY`);
     if (column) expect(count.sql).toContain(`${column} >= ? AND ${column} < DATE_ADD(?, INTERVAL 1 DAY)`);
     else expect(count.sql).toContain("QuantityOnHand < MinimumInventoryLevel");
     expect(page.sql.replace(/\s+/g, " ")).toContain(`ORDER BY ${order} LIMIT ? OFFSET ?`);
@@ -49,7 +49,14 @@ describe("protected operational count/page queries", () => {
     expect(db.execute.mock.calls[1][1]).toEqual([8, "2026-12-02", "2026-12-02", "Scheduled", 25, 0]);
     expect(db.execute.mock.calls.every(([options]) => options.sql.includes("TechnicianID = ? AND AppointmentDateTime >= ?"))).toBe(true);
   });
-  it.each([repairs, parts, invoices, dashboard])("denies technician aggregates and shop-wide drill-downs before reading business data", async (get) => {
+  it("filters both repair count and page by the verified technician's assignment", async () => {
+    role = "Technician";
+    expect((await repairs(new Request("https://app.invalid/api/repairs"))).status).toBe(200);
+    expect(db.execute.mock.calls[0][1]).toEqual([8]);
+    expect(db.execute.mock.calls[1][1]).toEqual([8,25,0]);
+    for (const [query] of db.execute.mock.calls) expect(query.sql).toContain("assigned.AppointmentID = Repair.AppointmentID AND assigned.TechnicianID = ?");
+  });
+  it.each([invoices, dashboard])("denies technician financial reads and aggregates before reading business data", async (get) => {
     role = "Technician";
     expect((await get(new Request("https://app.invalid/api/read"))).status).toBe(403);
     expect(db.execute).not.toHaveBeenCalled();

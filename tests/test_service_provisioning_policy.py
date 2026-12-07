@@ -32,7 +32,7 @@ class ServicePolicyTests(unittest.TestCase):
         self.assertEqual(tables['UserAccount'], {'UserID', 'RoleType', 'TechnicianID'})
         self.assertNotIn('AuditLog', tables)
         self.assertNotIn('Customer', tables)
-        self.assertEqual(len(procedures), 11)
+        self.assertEqual(len(procedures), 33)
         self.assertNotIn('sp_ResolveActor', procedures)
         self.assertIn('sp_ListAuditTrailForActor', procedures)
         self.assertNotIn('sp_ListAuditTrail', procedures)

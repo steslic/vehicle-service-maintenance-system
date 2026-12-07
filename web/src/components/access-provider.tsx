@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { GuiPermissions } from "@/lib/gui-permissions";
+import { useProtectedRead } from "./read-state";
 
 export type SessionState = {
   authenticated: boolean;
@@ -9,6 +11,7 @@ export type SessionState = {
   expiresAt?: number;
   error?: string;
   canSignOut?: boolean;
+  permissions?: GuiPermissions;
 };
 const initial: SessionState = { authenticated: false, loading: true, generation: 0 };
 const AccessContext = createContext({ ...initial, refresh: async () => {}, expire: () => {} });
@@ -58,8 +61,9 @@ export function AccessProvider({ children }: { children: ReactNode }) {
     const timeout = setTimeout(expire, Math.max(0, session.expiresAt * 1000 - Date.now()));
     return () => clearTimeout(timeout);
   }, [session.authenticated, session.expiresAt, expire]);
+  const permissions = useProtectedRead<GuiPermissions>("/api/auth/permissions", session.authenticated, session.generation, 0, expire);
 
-  return <AccessContext.Provider value={{ ...session, refresh, expire }}>
+  return <AccessContext.Provider value={{ ...session, permissions:permissions?.data, refresh, expire }}>
     <section aria-label="Account session" className="border-b border-slate-200 bg-white px-5 py-4 sm:px-8">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
         <div aria-live="polite">

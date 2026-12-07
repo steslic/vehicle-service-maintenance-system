@@ -22,7 +22,12 @@
   },
   "profiles": {
     "gui": {
-      "IndicatorValue": ["IndicatorName", "ValueCode", "Description", "DisplayOrder"]
+      "IndicatorValue": [
+        "IndicatorName",
+        "ValueCode",
+        "Description",
+        "DisplayOrder"
+      ]
     },
     "operations": {
       "ServiceAppointment": [
@@ -31,14 +36,18 @@
         "TechnicianID",
         "AppointmentDateTime",
         "Status",
-        "EstimatedDuration"
+        "EstimatedDuration",
+        "ServiceRequestDescription"
       ],
       "Repair": [
         "RepairID",
         "AppointmentID",
         "RepairDateTime",
         "CompletionDateTime",
-        "Status"
+        "Status",
+        "RepairType",
+        "RepairDescription",
+        "LaborHours"
       ],
       "Part": [
         "PartID",
@@ -54,17 +63,63 @@
         "InvoiceDate",
         "Status",
         "TotalAmount"
+      ],
+      "Vehicle": [
+        "VehicleID",
+        "VIN",
+        "Make",
+        "Model",
+        "Year"
+      ],
+      "Technician": [
+        "Name"
+      ],
+      "PartsUsage": [
+        "PartsUsageID",
+        "RepairID",
+        "PartID",
+        "QuantityUsed",
+        "RecordedDateTime"
+      ],
+      "IndicatorValue": [
+        "IndicatorName",
+        "ValueCode",
+        "Description"
       ]
     },
     "appointment-create": {
-      "WorkflowState": ["EntityType", "Status", "IsInitial"],
-      "RoleProcedurePermission": ["RoleType", "ProcedureName"],
-      "PrincipalDelegation": ["SessionAccount", "UserID", "ProcedureName"]
+      "WorkflowState": [
+        "EntityType",
+        "Status",
+        "IsInitial"
+      ],
+      "RoleProcedurePermission": [
+        "RoleType",
+        "ProcedureName"
+      ],
+      "PrincipalDelegation": [
+        "SessionAccount",
+        "UserID",
+        "ProcedureName"
+      ]
     },
     "appointment-options": {
-      "Customer": ["CustomerID", "Name"],
-      "Vehicle": ["VehicleID", "CustomerID", "Make", "Model", "Year"],
-      "Technician": ["TechnicianID", "Name", "ActiveStatus"]
+      "Customer": [
+        "CustomerID",
+        "Name"
+      ],
+      "Vehicle": [
+        "VehicleID",
+        "CustomerID",
+        "Make",
+        "Model",
+        "Year"
+      ],
+      "Technician": [
+        "TechnicianID",
+        "Name",
+        "ActiveStatus"
+      ]
     },
     "metadata": {
       "WorkflowState": [
@@ -323,6 +378,125 @@
         "HistoryClosedByUserID",
         "HistoryCloseOperation"
       ]
+    },
+    "maintenance": {
+      "Customer": [
+        "CustomerID",
+        "Name",
+        "Phone",
+        "Email"
+      ],
+      "Vehicle": [
+        "VehicleID",
+        "CustomerID",
+        "VIN",
+        "Make",
+        "Model",
+        "Year"
+      ],
+      "Technician": [
+        "TechnicianID",
+        "Name",
+        "Phone",
+        "Email",
+        "ActiveStatus"
+      ],
+      "Part": [
+        "PartID",
+        "PartNumber",
+        "PartName",
+        "UnitCost",
+        "UnitSellingPrice",
+        "MinimumInventoryLevel",
+        "ActiveStatus",
+        "QuantityOnHand"
+      ],
+      "ServiceAppointment": [
+        "AppointmentID",
+        "TechnicianID",
+        "AppointmentDateTime",
+        "ServiceRequestDescription",
+        "EstimatedDuration",
+        "Status"
+      ],
+      "Repair": [
+        "RepairID",
+        "AppointmentID",
+        "RepairDateTime",
+        "RepairType",
+        "RepairDescription",
+        "LaborHours",
+        "Status"
+      ],
+      "RepairEstimate": [
+        "EstimateID",
+        "AppointmentID",
+        "EstimateDate",
+        "TotalAmount",
+        "Status"
+      ],
+      "Invoice": [
+        "InvoiceID",
+        "AppointmentID",
+        "InvoiceDate",
+        "TotalAmount",
+        "Status"
+      ],
+      "EstimateLineItem": [
+        "EstimateID",
+        "LineNumber",
+        "Description",
+        "Quantity",
+        "UnitPrice",
+        "LineTotal"
+      ],
+      "InvoiceLineItem": [
+        "InvoiceLineItemID",
+        "InvoiceID",
+        "Description",
+        "Quantity",
+        "UnitPrice",
+        "LineTotal"
+      ],
+      "PartsUsage": [
+        "PartsUsageID",
+        "RepairID",
+        "PartID",
+        "QuantityUsed",
+        "UnitSellingPriceAtTimeOfUse",
+        "UnitCostAtTimeOfUse",
+        "RecordedDateTime"
+      ],
+      "UserAccount": [
+        "UserID",
+        "Username",
+        "Name",
+        "RoleType",
+        "TechnicianID"
+      ],
+      "vw_VehicleServiceHistory": [
+        "VehicleID",
+        "VIN",
+        "Make",
+        "Model",
+        "Year",
+        "AppointmentID",
+        "RepairID",
+        "RepairTypeDescription",
+        "RepairDescription",
+        "CompletionDateTime",
+        "PartID",
+        "PartName",
+        "QuantityUsed"
+      ],
+      "vw_TechnicianWorkload": [
+        "TechnicianID",
+        "TechnicianName",
+        "ActiveStatus",
+        "AppointmentID",
+        "AppointmentDateTime",
+        "AppointmentStatusDescription"
+      ]
     }
   },
   "publicProcedures": [
@@ -336,6 +510,28 @@
     "sp_FinalizeRepairEstimate",
     "sp_FinalizeInvoice",
     "sp_ListAuditTrailForActor",
-    "sp_CreateServiceAppointment"
+    "sp_CreateServiceAppointment",
+    "sp_CreateCustomer",
+    "sp_UpdateCustomer",
+    "sp_CreateVehicle",
+    "sp_UpdateVehicle",
+    "sp_CreateTechnician",
+    "sp_UpdateTechnician",
+    "sp_CreatePart",
+    "sp_UpdatePart",
+    "sp_CreateRepair",
+    "sp_UpdateRepair",
+    "sp_CreateRepairEstimate",
+    "sp_UpdateRepairEstimate",
+    "sp_CreateInvoice",
+    "sp_UpdateInvoice",
+    "sp_CreateEstimateLineItem",
+    "sp_UpdateEstimateLineItem",
+    "sp_CreateInvoiceLineItem",
+    "sp_UpdateInvoiceLineItem",
+    "sp_UpdateServiceAppointment",
+    "sp_AdjustPartInventory",
+    "sp_DeleteEstimateLineItem",
+    "sp_DeleteInvoiceLineItem"
   ]
 }

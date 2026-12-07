@@ -12,8 +12,8 @@ import { ReadState } from "./read-state";
 
 /** One measured viewport for operational, audit and history grids. Only nearby
  * API pages are loaded; scroll extent is represented by virtual row positions. */
-export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExpire, cursor = false }: {
-  resource: GridResource | "audit-trail"; cursor?: boolean; path: string; params: URLSearchParams; columns: GridColumn<T>[];
+export function ViewportGrid<T>({ resource, path, params, navigationParams = params, columns, rowKey, onExpire, cursor = false, endpoint, sortKeys }: {
+  resource: GridResource | "audit-trail" | "maintenance"; endpoint?: string; sortKeys?: readonly string[]; cursor?: boolean; path: string; params: URLSearchParams; navigationParams?: URLSearchParams; columns: GridColumn<T>[];
   rowKey: (record: T) => string | number; onExpire: () => void;
 }) {
   const parent = useRef<HTMLDivElement>(null); const [height, setHeight] = useState(0); const [, render] = useState(0);
@@ -27,13 +27,13 @@ export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExp
     if (cursor) { position.current.index = 0; return new CursorGridWindow<T>(batch, position.current.cursor, async (boundary,pageSize,signal) => {
       const query=new URLSearchParams(encoded); query.set("pageSize",String(pageSize));
       if (boundary === null) query.delete("beforeEventId"); else query.set("beforeEventId",boundary);
-      return fetchRead<CursorPage<T>>(`/api/${resource}?${query}`,signal);
+      return fetchRead<CursorPage<T>>(`${endpoint ?? `/api/${resource}`}?${query}`,signal);
     }, changed,onExpire); }
     return new GridWindow<T>(batch, async (page,pageSize,signal) => {
       const query=new URLSearchParams(encoded);query.set("page",String(page));query.set("pageSize",String(pageSize));
-      return fetchRead<Page<T>>(`/api/${resource}?${query}`,signal);
+      return fetchRead<Page<T>>(`${endpoint ?? `/api/${resource}`}?${query}`,signal);
     },changed,onExpire);
-  }, [batch, encoded, resource, onExpire, cursor]);
+  }, [batch, encoded, resource, onExpire, cursor, endpoint]);
   useEffect(() => { cache.activate(); return () => cache.dispose(); }, [cache]);
   useEffect(() => {
     const element = parent.current; if (!element) return;
@@ -63,7 +63,7 @@ export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExp
     if (height > 0 && !anchor.error) cache.ensure(starting ? position.current.index : first, starting ? position.current.index + batch - 1 : last);
   }, [cache, first, last, height, anchor.error, starting, batch]);
   const error = anchor.error ?? cache.error;
-  const sorting = resource === "audit-trail" ? null : defaultGridSort[resource];
+  const sorting = resource === "audit-trail" ? null : resource === "maintenance" ? {key:sortKeys?.[0],direction:"asc"} : defaultGridSort[resource];
   const active = params.get("sort") ?? sorting?.key;
   const direction = params.get("direction") ?? (params.has("sort") ? "asc" : sorting?.direction);
   const totalPages = cache.total === undefined ? 1 : Math.max(1, Math.ceil(cache.total / batch));
@@ -73,10 +73,10 @@ export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExp
   const reachedEnd = knownEnd !== undefined && virtualizer.range?.endIndex === knownEnd - 1;
   const page = reachedEnd ? Math.max(1, Math.ceil(knownEnd / batch)) : Math.floor((virtualizer.range?.startIndex ?? first) / batch) + 1;
   const outOfRange = cache instanceof CursorGridWindow ? cache.extent === 0 : cache.total !== undefined && anchor.offset >= cache.total;
-  const newest = new URLSearchParams(params); newest.delete("beforeEventId");
-  const firstPage = cursor ? gridHref(path,newest,{pageSize:String(batch)}) : gridHref(path,params,{page:"1",pageSize:String(batch)});
+  const newest = new URLSearchParams(navigationParams); newest.delete("beforeEventId");
+  const firstPage = cursor ? gridHref(path,newest,{pageSize:String(batch)}) : gridHref(path,navigationParams,{page:"1",pageSize:String(batch)});
   const cursorHref = (index: number) => {
-    const query=new URLSearchParams(params); const boundary=cache instanceof CursorGridWindow ? cache.cursorFor(index) : undefined;
+    const query=new URLSearchParams(navigationParams); const boundary=cache instanceof CursorGridWindow ? cache.cursorFor(index) : undefined;
     if (boundary) query.set("beforeEventId",boundary); else query.delete("beforeEventId"); query.set("pageSize",String(batch)); return `${path}?${query}`;
   };
   const templates = `repeat(${columns.length}, minmax(144px, 1fr))`;
@@ -97,9 +97,9 @@ export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExp
         aria-rowcount={cache.total === undefined ? -1 : cache.total + 1} aria-busy={cache.pending.size > 0}>
         <caption className="sr-only">Filtered {resource}; viewport loading</caption>
         <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600" style={{display: "grid"}}><tr style={{display: "grid", gridTemplateColumns: templates}}>{columns.map(column => {
-          const sortable = resource !== "audit-trail" && (gridSortKeys[resource] as readonly string[]).includes(column.key);
+          const sortable = resource !== "audit-trail" && (sortKeys ?? (resource === "maintenance" ? [] : gridSortKeys[resource]) as readonly string[]).includes(column.key);
           return <th key={column.key} scope="col" className="px-5 py-3 font-semibold" aria-sort={sortable ? active === column.key ? direction === "asc" ? "ascending" : "descending" : "none" : undefined}>
-            {sortable ? <Link className="hover:text-teal-800 hover:underline" href={gridHref(path, params, {sort: column.key, direction: active === column.key && direction === "asc" ? "desc" : "asc", page: "1"})}>{column.label}{active === column.key ? direction === "asc" ? " ↑" : " ↓" : ""}</Link> : column.label}
+            {sortable ? <Link className="hover:text-teal-800 hover:underline" href={gridHref(path, navigationParams, {sort: column.key, direction: active === column.key && direction === "asc" ? "desc" : "asc", page: "1"})}>{column.label}{active === column.key ? direction === "asc" ? " ↑" : " ↓" : ""}</Link> : column.label}
           </th>;
         })}</tr></thead>
         <tbody style={{display: "grid", height: virtualizer.getTotalSize(), position: "relative"}}>{virtualRows.map(item => {
@@ -115,8 +115,8 @@ export function ViewportGrid<T>({ resource, path, params, columns, rowKey, onExp
     <nav aria-label="Results pagination" className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-4 text-sm">
       <p>Viewport batches of {batch} rows · {cursor ? `Event batch ${page}` : `Page ${page} of ${totalPages}`}</p>
       <div className="flex gap-2">{cursor && <Link className="button-secondary" href={firstPage}>Newest events</Link>}
-        {!error && page > 1 ? <Link className="button-secondary" href={cursor ? cursorHref(page-2) : gridHref(path,params,{page:String(page-1),pageSize:String(batch)})}>Previous</Link> : <span className="button-secondary opacity-40" aria-disabled="true">Previous</span>}
-        {!error && (cache instanceof CursorGridWindow ? cache.cursorFor(page) !== undefined : page < totalPages) ? <Link className="button-secondary" href={cursor ? cursorHref(page) : gridHref(path,params,{page:String(page+1),pageSize:String(batch)})}>{cursor ? "Older events" : "Next"}</Link> : <span className="button-secondary opacity-40" aria-disabled="true">{cursor ? "Older events" : "Next"}</span>}</div>
+        {!error && page > 1 ? <Link className="button-secondary" href={cursor ? cursorHref(page-2) : gridHref(path,navigationParams,{page:String(page-1),pageSize:String(batch)})}>Previous</Link> : <span className="button-secondary opacity-40" aria-disabled="true">Previous</span>}
+        {!error && (cache instanceof CursorGridWindow ? cache.cursorFor(page) !== undefined : page < totalPages) ? <Link className="button-secondary" href={cursor ? cursorHref(page) : gridHref(path,navigationParams,{page:String(page+1),pageSize:String(batch)})}>{cursor ? "Older events" : "Next"}</Link> : <span className="button-secondary opacity-40" aria-disabled="true">{cursor ? "Older events" : "Next"}</span>}</div>
       <p className="w-full text-slate-500">Scroll or use the page links. Rows load in small batches; at most three batches are retained.</p>
     </nav>
   </section>;

@@ -7,13 +7,13 @@ import type { AppointmentCreation } from "@/lib/appointment-creation";
 import { createAppointment } from "@/lib/client-api";
 import { useAccessSession } from "./access-provider";
 import { MetadataForm } from "./metadata-form";
-import { OperationsNav } from "./operations-nav";
+import { OperationsWorkspace } from "./operations-nav";
 import { ReadState, useProtectedRead } from "./read-state";
 
 export function AppointmentCreateLink() {
   const session = useAccessSession();
   const result = useProtectedRead<AppointmentCreation>("/api/appointments/create", session.authenticated, session.generation, 0, session.expire);
-  if (result?.data?.resource !== "appointments" || result.error) return null;
+  if (result?.data?.resource !== "appointments" || result.error || result.data.availability !== "ready" || !result.data.action) return null;
   return <Link className="button-primary" href="/appointments/new">{result.data.title}</Link>;
 }
 
@@ -22,7 +22,7 @@ export function AppointmentCreate() {
   const [created, setCreated] = useState<{ recordId: number; warnings: boolean; generation: number }>();
   const result = useProtectedRead<AppointmentCreation>("/api/appointments/create", session.authenticated, session.generation, revision, session.expire);
   const reload = () => refresh(value => value + 1);
-  return <><OperationsNav view="appointments" /><main className="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
+  return <OperationsWorkspace view="appointments"><main className="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
     <Link className="text-sm font-semibold text-teal-800 hover:underline" href="/appointments">← Back to appointments</Link>
     <h1 className="mt-6 text-3xl font-bold">{result?.data?.title ?? "New appointment"}</h1>
     <p className="mb-6 mt-3 text-slate-600">{result?.data?.help ?? "Select existing records and enter appointment details. Times use UTC; your signed-in identity is recorded as creator."}</p>
@@ -37,5 +37,5 @@ export function AppointmentCreate() {
         targetCaption="Initial status" refreshLabel="Refresh creation form" pendingText="Creating the appointment. Keep this page open; do not submit it again."
         unconfirmedMessage="The booking outcome could not be confirmed. Check the Appointments list before trying again; the appointment may already have been created."
         confirmationText="Create this appointment for the selected customer, vehicle and technician using the UTC time, description and duration shown? Review the details before confirming." /></section>}
-  </main></>;
+  </main></OperationsWorkspace>;
 }

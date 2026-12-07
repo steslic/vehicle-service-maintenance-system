@@ -1,9 +1,9 @@
 /** Public sort keys only; SQL identifiers remain on the server. */
 export type GridSort = { key: string; direction: "asc" | "desc" };
 export const gridSortKeys = {
-  appointments: ["appointmentId", "appointmentDateTime", "vehicleId", "technicianId", "status", "estimatedDuration"],
-  repairs: ["repairId", "appointmentId", "repairDateTime", "completionDateTime", "status"],
-  parts: ["partId", "partNumber", "partName", "quantityOnHand", "minimumInventoryLevel", "active"],
+  appointments: ["appointmentId", "appointmentDateTime", "vehicleId", "technicianId", "status", "estimatedDuration", "vehicle", "vin", "serviceRequestDescription", "assignedTechnician"],
+  repairs: ["repairId", "appointmentId", "repairDateTime", "completionDateTime", "status", "vehicleId", "technicianId", "vehicle", "vin", "assignedTechnician", "appointmentDateTime", "appointmentStatus", "repairType", "repairDescription", "laborHours", "partsUsed"],
+  parts: ["partId", "partNumber", "partName", "quantityOnHand", "minimumInventoryLevel", "active", "availability"],
   invoices: ["invoiceId", "appointmentId", "invoiceDate", "status", "totalAmount"],
   audit: ["auditId", "timestamp", "actorUserId", "action", "entityType", "entityId"],
   history: ["historyId", "version", "timestamp", "actorUserId", "validFrom", "validTo"],

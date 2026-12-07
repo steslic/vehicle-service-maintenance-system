@@ -9,6 +9,9 @@ The route implementations are under [web/src/app/api](../web/src/app/api).
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| GET | `/api/maintenance/[resource]` | Authorized record editor metadata or bounded business record list. |
+| GET | `/api/maintenance/options` | Authorized paginated editor foreign-key labels. |
+| POST | `/api/maintenance/[resource]` | Execute a presented create/edit or estimate lifecycle action. |
 | GET | `/api/health` | Public minimal database connectivity probe. |
 | POST | `/api/auth/login` | Start same-origin provider sign-in. |
 | GET | `/api/auth/callback` | Validate the OIDC callback and establish a server session. |
@@ -41,7 +44,7 @@ An explicit invalid Authorization header never falls back to a cookie.
 | Current database role | Appointment list/details | Dashboard, repairs, parts, invoices and booking | Workflow metadata | Audit, history and temporal trail |
 | --- | --- | --- | --- | --- |
 | Service Advisor | Shop-wide | Shop-wide | Eligible transitions | Denied |
-| Technician | Assigned appointments | Denied | Eligible transitions | Denied |
+| Technician | Assigned appointments | Assigned repairs; shop parts; dashboard/invoices/booking denied | Eligible transitions | Denied |
 | Manager | Shop-wide | Shop-wide | Eligible transitions | Shop-wide |
 | Unknown/unlisted | Denied | Denied | Denied | Denied |
 
@@ -139,9 +142,9 @@ with numeric/DECIMAL sorting, native NULL ordering and a unique-key tie-breaker.
 
 | Resource | Optional filters | Record fields | Default order |
 | --- | --- | --- | --- |
-| Appointments | `date`, `status` | `appointmentId`, `vehicleId`, `technicianId`, `appointmentDateTime`, `status`, `estimatedDuration` | AppointmentDateTime ASC, AppointmentID ASC |
-| Repairs | `date`, `dateField=repair` or `completion`, `status` | `repairId`, `appointmentId`, `repairDateTime`, `completionDateTime`, `status` | RepairDateTime ASC, RepairID ASC |
-| Parts | `lowInventory=true` or `false` | `partId`, `partNumber`, `partName`, `quantityOnHand`, `minimumInventoryLevel`, `active` | PartNumber ASC, PartID ASC |
+| Appointments | `date`, `status` | `appointmentId`, `vehicleId`, `technicianId`, `appointmentDateTime`, `status`, `estimatedDuration`, `vehicle`, `vin`, `serviceRequestDescription`, `assignedTechnician` | AppointmentDateTime ASC, AppointmentID ASC |
+| Repairs | `date`, `dateField=repair` or `completion`, `status` | `repairId`, `appointmentId`, `repairDateTime`, `completionDateTime`, `status`, `vehicleId`, `technicianId`, `vehicle`, `vin`, `assignedTechnician`, `appointmentDateTime`, `appointmentStatus`, `repairType`, `repairDescription`, `laborHours`, `partsUsed` | RepairDateTime ASC, RepairID ASC |
+| Parts | `lowInventory=true` or `false` | `partId`, `partNumber`, `partName`, `quantityOnHand`, `minimumInventoryLevel`, `active`, `availability` | PartNumber ASC, PartID ASC |
 | Invoices | `date`, `status` | `invoiceId`, `appointmentId`, `invoiceDate`, `status`, `totalAmount` | InvoiceDate ASC, InvoiceID ASC |
 
 Dates are real `YYYY-MM-DD` values from `1000-01-01` through `9999-12-30`;
@@ -194,13 +197,16 @@ and empty breakdowns. Cards/statuses link to corresponding filtered lists.
   support appointments, repairs, parts, invoices, audit, history and audit-trail.
   They enforce the requested resource's read policy. The
   [catalog contract](gui-metadata.md#catalog-contract) owns field kinds, labels,
-  order, indicator choices, dependencies and validation bounds; metadata cannot
+  order, indicator choices, dependencies and validation bounds. `recordKey` retains
+  the internal ID; `recordLabelKey` selects the visible grid link field. Metadata cannot
   expand fixed privacy projections or choose arbitrary SQL identifiers/procedures.
 - `/api/records/<resource>/<recordId>` supports the four operational resources.
   It returns resource/ID/entity/title, projected record fields and workflow
   availability/actions. Assigned readers cannot distinguish another person's
-  appointment from a missing record. Parts are read-only; estimates have typed
-  API adapters but no GUI detail/read resource. Missing transition capabilities
+  appointment or repair from a missing record. Repair details additionally return
+  metadata-authored `collections` with bounded, nonfinancial parts-usage rows.
+  Parts are read-only in the operational workflow view; authorized maintenance
+  remains separate. Estimates use the authorized maintenance editor. Missing transition capabilities
   can make workflow actions unavailable without hiding authorized record data.
 - `/api/appointments/create` returns screen/help and either a ready opaque action
   or an unavailable capability. Creation requires a shop-scoped Advisor/Manager,
@@ -337,6 +343,12 @@ remains denied. Native wrapper behavior, its broader native-manager payload and
 installation permissions are documented in the
 [protected reader contract](audit-reader-service-design.md#identity-and-api-contracts).
 
+## Record creation and editing
+
+The [operational GUI guide](gui-operations.md) owns the maintenance endpoint
+contracts, editable resources, procedure mapping and current role scope. Existing
+booking and workflow endpoints below retain their contracts.
+
 ## Workflow actions
 
 All three request shapes use `POST /api/workflow/actions` with JSON, a maximum
@@ -396,8 +408,8 @@ are callable; a requested procedure name is not authority:
 Top-level/parameter extras, actor/role fields, arbitrary identifiers and SQL are
 rejected. IDs are positive SQL INTs. The database validates indicator membership,
 workflow rules and claimed technician assignment. Duplicate part entries remain
-for native validation/aggregation/locking. Estimate adapters have no GUI detail
-screen and are not among the fresh GUI setup's seven EXECUTE grants.
+for native validation/aggregation/locking. Estimate lifecycle actions also appear in the maintenance editor and are included
+in fresh setup's exact procedure grants.
 
 ### Execution and failure handling
 

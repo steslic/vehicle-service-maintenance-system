@@ -3,9 +3,9 @@ import { ApiError } from "./api-errors";
 import { defaultGridSort, gridSortKeys, type GridResource, type GridSort } from "../grid-contract";
 
 const columns: Record<GridResource, Record<string, string>> = {
-  appointments: { appointmentId: "AppointmentID", appointmentDateTime: "AppointmentDateTime", vehicleId: "VehicleID", technicianId: "TechnicianID", status: "Status", estimatedDuration: "EstimatedDuration" },
-  repairs: { repairId: "RepairID", appointmentId: "AppointmentID", repairDateTime: "RepairDateTime", completionDateTime: "CompletionDateTime", status: "Status" },
-  parts: { partId: "PartID", partNumber: "PartNumber", partName: "PartName", quantityOnHand: "QuantityOnHand", minimumInventoryLevel: "MinimumInventoryLevel", active: "ActiveStatus" },
+  appointments: { appointmentId: "AppointmentID", appointmentDateTime: "AppointmentDateTime", vehicleId: "vehicleId", technicianId: "technicianId", status: "status", estimatedDuration: "EstimatedDuration", vehicle:"vehicle", vin:"vin", serviceRequestDescription:"serviceRequestDescription", assignedTechnician:"assignedTechnician" },
+  repairs: { repairId: "RepairID", appointmentId: "appointmentId", repairDateTime: "RepairDateTime", completionDateTime: "CompletionDateTime", status: "status", vehicleId:"vehicleId", technicianId:"technicianId", vehicle:"vehicle", vin:"vin", assignedTechnician:"assignedTechnician", appointmentDateTime:"appointmentDateTime", appointmentStatus:"appointmentStatus", repairType:"repairType", repairDescription:"repairDescription", laborHours:"Repair.LaborHours", partsUsed:"partsUsed" },
+  parts: { partId: "PartID", partNumber: "PartNumber", partName: "PartName", quantityOnHand: "QuantityOnHand", minimumInventoryLevel: "MinimumInventoryLevel", active: "ActiveStatus", availability:"availability" },
   // Qualify the DECIMAL column: MySQL resolves unqualified TotalAmount to the
   // case-insensitive totalAmount CHAR projection alias, which sorts lexically.
   invoices: { invoiceId: "InvoiceID", appointmentId: "AppointmentID", invoiceDate: "InvoiceDate", status: "Status", totalAmount: "Invoice.TotalAmount" },

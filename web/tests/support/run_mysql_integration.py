@@ -18,6 +18,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from mysql_test_support import DisposableMySQLTestCase
+from operation_contract import OPERATIONS
 
 
 class WebFixture(DisposableMySQLTestCase):
@@ -26,8 +27,11 @@ class WebFixture(DisposableMySQLTestCase):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--gui-setup', action='store_true', help='Use the production fresh GUI setup and its exact seven-procedure/ten-pair policy')
+    parser.add_argument('--gui-setup', action='store_true', help='Use the production fresh GUI setup and its exact reviewed procedure/delegation policy')
+    parser.add_argument('--browser-audit', action='store_true', help='Run real-browser workflows against a fresh GUI setup (requires a production web build)')
     args = parser.parse_args()
+    if args.browser_audit:
+        args.gui_setup = True
     fixture = WebFixture
     try:
         fixture.setUpClass()
@@ -80,7 +84,7 @@ def main():
         if args.gui_setup:
             if 'GUI SETUP SUCCESS:' not in build.stdout:
                 raise RuntimeError('GUI setup did not verify complete readiness')
-            print('Fresh GUI setup: production command verified all metadata, seven EXECUTEs and ten exact delegations.', flush=True)
+            print('Fresh GUI setup: production command verified all metadata, 33 EXECUTEs and 57 exact delegations.', flush=True)
         else:
             print("Private MySQL schema: built from unchanged production SQL; 52 assertions and schema contract passed.", flush=True)
 
@@ -117,7 +121,7 @@ def main():
             provision = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/provision_service.py'),
                 '--mysql', fixture.mysql, '--socket', fixture.socket, '--database', database,
                 '--read-profile', 'operations', '--read-profile', 'metadata', '--read-profile', 'audit',
-                '--read-profile', 'history', '--read-profile', 'appointment-options', '--read-profile', 'gui', '--delegations', str(manifest), '--apply'],
+                '--read-profile', 'history', '--read-profile', 'appointment-options', '--read-profile', 'gui', '--read-profile', 'maintenance', '--delegations', str(manifest), '--apply'],
                 env=dict(env, VSM_SERVICE_PASSWORD=service_password), text=True, capture_output=True, timeout=120)
             if provision.returncode:
                 raise RuntimeError('Private service provisioning failed')
@@ -146,13 +150,24 @@ def main():
             "OIDC_SESSION_SECRET": uuid.uuid4().hex + uuid.uuid4().hex,
             "VSM_FIXTURE_GUI_SETUP": '1' if args.gui_setup else '0',
         })
+        if args.browser_audit:
+            # Observe exact prepared CALLs only on this private server. The log
+            # is deleted with the server and is never included in the report.
+            sql_log = fixture.server_dir / 'browser-sql.log'
+            fixture.admin_sql(f"SET GLOBAL general_log_file='{sql_log}'; SET GLOBAL log_output='FILE'; SET GLOBAL general_log=ON;")
+            inventory = dict(OPERATIONS)
+            inventory['sp_CreateServiceAppointment'] = {'entity': 'ServiceAppointment', 'roles': ['Service Advisor', 'Manager']}
+            inventory['sp_CompleteRepair'] = {'entity': 'Repair', 'roles': ['Technician', 'Manager']}
+            env['VSM_AUDIT_OPERATIONS_JSON'] = json.dumps(inventory)
+            env['VSM_AUDIT_SQL_LOG'] = str(sql_log)
         print("Integration scope: real MySQL + private Redis + local HTTPS OIDC code/PKCE flow; no external provider account.", flush=True)
         node = os.environ.get("VSM_TEST_NODE") or shutil.which("node")
         if not node:
             raise RuntimeError("Node.js is required")
-        suite = 'tests/gui-setup.integration.test.ts' if args.gui_setup else 'tests/api.integration.test.ts'
+        suite = ('tests/workflow-browser.integration.test.ts' if args.browser_audit else
+                 'tests/gui-setup.integration.test.ts' if args.gui_setup else 'tests/api.integration.test.ts')
         return subprocess.run([node, "node_modules/vitest/vitest.mjs", "run", suite],
-                              cwd=ROOT / "web", env=env, timeout=180).returncode
+                              cwd=ROOT / "web", env=env, timeout=900 if args.browser_audit else 180).returncode
     except Exception as error:
         # Driver/setup exceptions can carry SQL containing generated credentials.
         # Report only the class, never its raw message, SQL, or environment.

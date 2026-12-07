@@ -16,14 +16,18 @@ export type Dashboard = {
 export type Appointment = {
   appointmentId: number; vehicleId: number; technicianId: number;
   appointmentDateTime: string; status: string; estimatedDuration: number;
+  vehicle: string; vin: string; serviceRequestDescription: string; assignedTechnician: string;
 };
 export type Repair = {
   repairId: number; appointmentId: number; repairDateTime: string;
   completionDateTime: string | null; status: string;
+  vehicleId: number; technicianId: number; vehicle: string; vin: string; assignedTechnician: string;
+  appointmentDateTime: string; appointmentStatus: string; repairType: string; repairDescription: string;
+  laborHours: string | null; partsUsed: string | number;
 };
 export type Part = {
   partId: number; partNumber: string; partName: string; quantityOnHand: number;
-  minimumInventoryLevel: number; active: number;
+  minimumInventoryLevel: number; active: number; availability: string;
 };
 export type Invoice = {
   invoiceId: number; appointmentId: number; invoiceDate: string;

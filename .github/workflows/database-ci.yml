@@ -131,6 +131,11 @@ jobs:
         working-directory: web
         run: npm run test:browser
 
+      - name: Audit every protected employee workflow in the real browser
+        # Fresh setup, real APIs/MySQL, private HTTPS OIDC and exact SQL CALLs.
+        working-directory: web
+        run: npm run test:audit
+
       - name: Check TypeScript including generated routes
         working-directory: web
         run: npm run typecheck

@@ -139,9 +139,15 @@ class ServiceProvisioningTests(CurrentBuildTestCase):
         self.service('SELECT SessionAccount,UserID,ProcedureName FROM PrincipalDelegation LIMIT 1;')
         created = self.service(f"CALL sp_CreateServiceAppointment(1,5,1,{amy},TIMESTAMP(UTC_DATE()+INTERVAL 900 DAY,'09:00:00'),'Private booking fixture',60);").stdout.strip()
         self.assertEqual(self.value(f'SELECT CreatedByUserID FROM ServiceAppointment WHERE AppointmentID={int(created)};'), str(amy))
+        # provision() always includes operations. Its vehicle context and repair
+        # labels remain available when appointment-create is added to that base.
+        self.service('SELECT VehicleID,VIN,Make,Model,Year FROM Vehicle LIMIT 1;')
+        self.service('SELECT IndicatorName,ValueCode,Description FROM IndicatorValue LIMIT 1;')
         self.assertNotEqual(self.service('SELECT CustomerID FROM Customer;', check=False).returncode, 0)
-        self.assertNotEqual(self.service('SELECT VehicleID FROM Vehicle;', check=False).returncode, 0)
-        self.assertNotEqual(self.service('SELECT Description FROM IndicatorValue;', check=False).returncode, 0)
+        for sql in ('SELECT CustomerID FROM Vehicle;', 'SELECT DisplayOrder FROM IndicatorValue;',
+                    'SELECT Phone FROM Technician;', 'SELECT UnitCost FROM Part;',
+                    'SELECT UnitSellingPrice FROM Part;'):
+            self.assertNotEqual(self.service(sql, check=False).returncode, 0, sql)
         state = self.application_snapshot()
         self.ok(self.provision('--apply', '--read-profile', 'appointment-create', '--delegations', path))
         self.assertEqual(self.application_snapshot(), state)
@@ -167,10 +173,14 @@ class ServiceProvisioningTests(CurrentBuildTestCase):
         self.absent()
         self.ok(self.provision('--apply', *options))
         self.service('SELECT CustomerID,Name FROM Customer LIMIT 1;')
-        self.service('SELECT VehicleID,CustomerID,Make,Model,Year FROM Vehicle WHERE CustomerID=1 LIMIT 1;')
+        self.service('SELECT VehicleID,CustomerID,VIN,Make,Model,Year FROM Vehicle WHERE CustomerID=1 LIMIT 1;')
         self.service('SELECT TechnicianID,Name FROM Technician WHERE ActiveStatus=1 LIMIT 1;')
-        for sql in ('SELECT Email FROM Customer;', 'SELECT Phone FROM Technician;', 'SELECT VIN FROM Vehicle;'):
-            self.assertNotEqual(self.service(sql, check=False).returncode, 0)
+        # The options profile adds lookups to operations; VIN was already
+        # authorized by operations, while contacts/prices and writes stay denied.
+        for sql in ('SELECT Email FROM Customer;', 'SELECT Phone FROM Technician;',
+                    'SELECT UnitCost FROM Part;', 'SELECT UnitSellingPrice FROM Part;',
+                    "UPDATE Vehicle SET VIN=VIN;", 'SELECT ProcedureName FROM WorkflowTransition;'):
+            self.assertNotEqual(self.service(sql, check=False).returncode, 0, sql)
         state = self.application_snapshot()
         self.ok(self.provision('--apply', *options))
         self.assertEqual(self.application_snapshot(), state)

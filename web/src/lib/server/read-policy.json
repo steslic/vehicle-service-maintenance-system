@@ -8,11 +8,26 @@
       "repairs": "shop",
       "parts": "shop",
       "invoices": "shop",
-      "metadata": "workflow"
+      "metadata": "workflow",
+      "maintenance": "shop",
+      "vehicles": "shop",
+      "parts-usage": "shop",
+      "service-history": "shop",
+      "customers": "shop",
+      "technicians": "shop",
+      "estimates": "shop",
+      "estimate-lines": "shop",
+      "invoice-lines": "shop",
+      "workload": "shop"
     },
     "Technician": {
       "appointments": "assigned",
-      "metadata": "workflow"
+      "metadata": "workflow",
+      "vehicles": "shop",
+      "parts-usage": "shop",
+      "service-history": "shop",
+      "repairs": "assigned",
+      "parts": "shop"
     },
     "Manager": {
       "appointments": "shop",
@@ -23,7 +38,19 @@
       "invoices": "shop",
       "metadata": "workflow",
       "audit": "shop",
-      "history": "shop"
+      "history": "shop",
+      "maintenance": "shop",
+      "catalog-maintenance": "shop",
+      "vehicles": "shop",
+      "parts-usage": "shop",
+      "service-history": "shop",
+      "customers": "shop",
+      "technicians": "shop",
+      "estimates": "shop",
+      "estimate-lines": "shop",
+      "invoice-lines": "shop",
+      "workload": "shop",
+      "accounts": "shop"
     }
   }
 }

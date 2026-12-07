@@ -14,7 +14,9 @@ export let manager: Connection;
 export let technician: Connection;
 export let issuer: string;
 
-export async function startFixture() {
+export async function startFixture() { return startConfiguredFixture(); }
+export async function startBrowserFixture(appUrl:string) { return startConfiguredFixture({appUrl,browserLogin:true}); }
+async function startConfiguredFixture({appUrl = "https://app.example.invalid", browserLogin = false}: {appUrl?: string; browserLogin?: boolean} = {}) {
   if (process.env.VSM_WEB_PRIVATE_FIXTURE !== "1"
       || !/^vsm_dev_web_[a-f0-9]{12}$/.test(process.env.MYSQL_DATABASE ?? "")
       || !/^\/tmp\/vsm-tests-[^/]+\/mysql.sock$/.test(process.env.MYSQL_SOCKET_PATH ?? "")) {
@@ -22,7 +24,7 @@ export async function startFixture() {
   }
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   signingKey = privateKey;
-  process.env.OIDC_APP_URL = "https://app.example.invalid";
+  process.env.OIDC_APP_URL = appUrl;
   process.env.OIDC_CLIENT_ID = "vsm-private-client";
   process.env.OIDC_CLIENT_SECRET = randomBytes(32).toString("hex");
   const jwk = { ...await exportJWK(publicKey), kid: "private-fixture", alg: "RS256", use: "sig" };
@@ -41,6 +43,11 @@ export async function startFixture() {
       }
       if (url.pathname === "/authorize") {
         const params = url.searchParams;
+        if(browserLogin && !params.has("fixture_subject")){
+          const escape=(value:string)=>value.replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+          const hidden=[...params].map(([key,value])=>`<input type="hidden" name="${escape(key)}" value="${escape(value)}">`).join("");
+          response.writeHead(200,{"Content-Type":"text/html"}).end(`<form action="/authorize">${hidden}<label>Test employee<select name="fixture_subject"><option value="advisor">Amy</option><option value="technician">Ben</option><option value="manager">Mike</option></select></label><button>Continue</button></form>`);return;
+        }
         if (params.get("client_id") !== process.env.OIDC_CLIENT_ID || params.get("redirect_uri") !== process.env.OIDC_APP_URL + "/api/auth/callback"
             || params.get("response_type") !== "code" || params.get("code_challenge_method") !== "S256"
             || !params.get("nonce") || !params.get("state") || !params.get("code_challenge")) { json({ error: "invalid_request" }, 400); return; }

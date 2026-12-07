@@ -29,7 +29,7 @@ export async function executeWorkflowAction(command: WorkflowCommand) {
     const [result] = await connection.execute({ sql: command.sql, timeout: 30000 }, command.values);
     if (!Array.isArray(result)) throw new Error("Unexpected workflow outcome");
     const recordId = Array.isArray(result[0]) && result[0].length === 1 ? result[0][0][command.resultColumn] : undefined;
-    if (typeof recordId !== "number" || !Number.isSafeInteger(recordId) || recordId < 1 || recordId > 2147483647
+    if (typeof recordId !== "number" || !Number.isSafeInteger(recordId) || recordId < (command.signedResult ? -2147483648 : 1) || recordId > 2147483647
         || command.recordId !== null && recordId !== command.recordId) {
       throw new Error("Unexpected workflow outcome");
     }

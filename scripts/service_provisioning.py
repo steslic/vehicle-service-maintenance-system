@@ -96,8 +96,8 @@ def load_policy(path, profiles, contract):
             raise ProvisioningError('Invalid read-column inventory')
         for table, columns in mapping.items():
             identifier(table)
-            if 'TABLE:' + table.lower() not in contract['objects'] or not isinstance(columns, list) or not columns:
-                raise ProvisioningError('Read inventory must reference existing application tables and explicit columns')
+            if not any(kind + ':' + table.lower() in contract['objects'] for kind in ('TABLE', 'VIEW')) or not isinstance(columns, list) or not columns:
+                raise ProvisioningError('Read inventory must reference existing application tables/views and explicit columns')
             for column in columns:
                 identifier(column)
             if len(columns) != len(set(columns)):

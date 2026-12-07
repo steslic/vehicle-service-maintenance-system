@@ -17,8 +17,9 @@ encrypted server-side Redis sessions; users do not paste tokens into the GUI.
 | Record history | `/history` | Manager-only versions, snapshots, validity and before/after values. |
 | Temporal trail | `/audit-trail` | Manager-only successful changes with EventID cursor navigation. |
 
-`/` redirects to `/dashboard`. Technicians use assigned appointments; the dashboard
-and other shop-wide lists are restricted. Service Advisors and Managers can use
+`/` redirects to `/dashboard`. Technicians use their assigned Appointments/Repairs
+and authorized Parts inventory; the dashboard and financial/audit pages remain
+restricted. See the [workspace fields](../docs/gui-operations.md#technician-workspace). Service Advisors and Managers can use
 operational screens; audit/history require a Manager. Actions additionally depend
 on current workflow state, role entitlement, native EXECUTE and exact delegation.
 
@@ -114,7 +115,8 @@ On a clean checkout, build before checking TypeScript to generate Next route typ
 | --- | --- |
 | `npm test` | Unit/component tests; mocks are identified in test files. |
 | `npm run test:integration` | Real disposable MySQL/Redis/HTTPS OIDC tests of the wider existing API. |
-| `npm run test:gui-setup` | The production fresh-setup command followed by GUI readiness and authorized/unauthorized API operations with the exact seven-procedure/ten-pair policy. |
+| `npm run test:gui-setup` | The production fresh-setup command followed by GUI readiness and authorized/unauthorized API operations with the exact reviewed procedure/delegation policy. |
+| `npm run build`, then `npm run test:audit` | Real browser INSERT/UPDATE/state-transition audit of Amy, Ben and Mike against a fresh disposable GUI database, private Redis/OIDC and the production HTTPS app. No application APIs are mocked. |
 | `npm run build` | Production Webpack build; no live database/provider credentials required. |
 | `npm run typecheck` | TypeScript, including generated routes. |
 | `npx playwright install chromium`, then `npm run test:browser` | Real browser rendering/scrolling tests with mocked UI transport and deployment settings blanked. |
@@ -124,6 +126,10 @@ The integration runners accept executable overrides `MYSQL_BIN`, `MYSQLD_BIN`,
 `REDIS_SERVER_BIN` and `VSM_TEST_NODE`, not an installed socket/database or production
 credentials. They create and clean up private services and ephemeral credentials.
 Tests verify local protocol behavior, not an external provider or deployed proxy.
+For the real-browser audit, `VSM_BROWSER_CHANNEL=chrome npm run test:audit` can use
+installed Chrome instead of Playwright Chromium. The detailed matrix is written to
+`test-results/workflow-audit.json` and `.csv`. The private MySQL CALL log is deleted
+with its server. See the [audit report](../docs/workflow-audit.md) for scope and limits.
 See [database tests and CI](../README.md#tests-and-ci), the
 [integration runner](tests/support/run_mysql_integration.py) and
 [CI workflow](../.github/workflows/database-ci.yml) for full coverage and tooling.
@@ -173,3 +179,7 @@ accounts, grants or delegations; use the reviewed setup/maintenance tools first.
 | [GUI guide](../docs/gui-metadata.md) | Automated database setup, supported forms, catalog rules and viewport behavior. |
 | [Authentication guide](../docs/web-authentication.md) | Provider/environment setup, secure sessions and login troubleshooting. |
 | [API reference](../docs/web-api.md) | Endpoint index, response contracts, revenue and audit semantics. |
+
+Create/Edit actions, the shared sidebar and compatible resource routes are documented in the
+[operational GUI guide](../docs/gui-operations.md), including exact procedures,
+permissions, financial locks and deployment limits.

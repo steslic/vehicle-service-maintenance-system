@@ -6,13 +6,14 @@ import { authorizedReadSnapshot } from "./read-authorization";
 import type { ReadAccess } from "./read-policy";
 import { operationalWhere, type OperationalFilters } from "./operational-filters";
 import type { Appointment } from "../operational-contract";
-import { recordSchemas } from "./record-schema";
+import { recordReadSource } from "./record-schema";
 import { gridOrder } from "./grid-sort";
 
 export type { Appointment } from "../operational-contract";
 
 export async function listAppointments({ page, pageSize, offset }: Pagination, access: ReadAccess<"appointments">, filters: OperationalFilters = {}) {
   return authorizedReadSnapshot("appointments", access, async (connection, scope) => {
+    const source = recordReadSource("appointments", scope);
     const { clauses, values } = operationalWhere(filters, "AppointmentDateTime");
     if (scope.scope === "assigned") { clauses.unshift("TechnicianID = ?"); values.unshift(scope.technicianId!); }
     const where = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
@@ -22,8 +23,8 @@ export async function listAppointments({ page, pageSize, offset }: Pagination, a
     }, values);
     const [records] = await connection.execute<(RowDataPacket & Appointment)[]>(
       {
-        sql: `SELECT ${recordSchemas.appointments.projection}
-              FROM ServiceAppointment${where}
+        sql: `SELECT ${source.projection}
+              FROM ${source.from}${where}
               ORDER BY ${gridOrder("appointments", filters.sort)}
               LIMIT ? OFFSET ?`,
         timeout: 5000,

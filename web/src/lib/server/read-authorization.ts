@@ -5,7 +5,7 @@ import { readSnapshot, temporaryTableReadSnapshot } from "./read-snapshot";
 import { scopeForRole, type ReadAccess, type ReadResource, type ReadScope } from "./read-policy";
 
 type Profile = RowDataPacket & { userId: number; roleType: string; technicianId: number | null };
-export type AuthorizedReadScope = Readonly<{ userId: number; scope: ReadScope; technicianId: number | null }>;
+export type AuthorizedReadScope = Readonly<{ userId: number; roleType: string; scope: ReadScope; technicianId: number | null }>;
 
 /** Resolve current authority in the SAME snapshot as the data being read. */
 export async function authorizedReadSnapshot<T, R extends ReadResource>(
@@ -55,6 +55,6 @@ async function authorizedSnapshot<T, R extends ReadResource>(
     if (scope === "assigned" && (!Number.isSafeInteger(profile.technicianId) || profile.technicianId! < 1)) {
       throw new ApiError(403, "FORBIDDEN", "Access denied.");
     }
-    return read(connection, { userId: access.userId, scope, technicianId: profile.technicianId });
+    return read(connection, { userId: access.userId, roleType: profile.roleType, scope, technicianId: profile.technicianId });
   });
 }
