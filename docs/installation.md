@@ -5,6 +5,9 @@ installation. Run the numbered steps in order from the repository root. The
 existing MySQL operational database is the ODS; the GUI and warehouse reader must
 select that same database.
 
+Already installed? Skip the fresh setup and use
+[Demonstrating Reporting with an Existing Installation](#demonstrating-reporting-with-an-existing-installation).
+
 | Setting | Value throughout this guide |
 | --- | --- |
 | Operational database / ODS | `vsm_dev_operational` |
@@ -442,6 +445,250 @@ fi
 Shutdown retains this instance's data, logs and warehouse for inspection; do not
 reinitialize that directory. A new rehearsal starts at step 1 with a new
 `mktemp` directory and warehouse, while the installed instance stays intact.
+
+## Demonstrating Reporting with an Existing Installation
+
+Run from the repository root in one Terminal. Use the existing Python 3.11+
+warehouse environment (`.venv-warehouse/bin/python`, with the DuckDB version in
+[`requirements-warehouse.txt`](../requirements-warehouse.txt)); substitute its
+actual path if different. Do not repeat fresh setup or shut down the installed server.
+
+**Before class:** complete the [detailed read-only preflight](existing-installation-reporting-reference.md#2-locate-and-verify-the-existing-warehouse--read-only)
+and [publication checks](existing-installation-reporting-reference.md#6-verify-existing-financial-publication-metadata--read-only).
+Steps 1–4 below are read-only; steps 5–6 contain explicitly labeled optional writes.
+
+### 1. Configure the existing MySQL connection — read-only
+
+**Find the MySQL client executable.** `command -v` prints the path when `mysql`
+is on your Terminal's PATH. The loop also checks common macOS installer and
+Homebrew locations, including a client-only Homebrew installation:
+
+```bash
+command -v mysql
+for mysql_candidate in /usr/local/mysql/bin/mysql /opt/homebrew/bin/mysql \
+                       /opt/homebrew/opt/mysql-client/bin/mysql /usr/local/bin/mysql \
+                       /usr/local/opt/mysql-client/bin/mysql; do
+  if [ -x "$mysql_candidate" ]; then
+    printf '%s\n' "$mysql_candidate"
+  fi
+done
+
+printf 'MySQL client absolute executable path: '
+IFS= read -r MYSQL_BIN
+test -x "$MYSQL_BIN" && "$MYSQL_BIN" --no-defaults --no-login-paths --version
+```
+
+Paste the absolute path to the intended installation's `mysql` client, without
+quotes or escapes; `mysqld` is the server executable and does not belong in
+`MYSQL_BIN`. Confirm the version output identifies MySQL. If nothing is found,
+check where the existing client was installed; do not install or start another
+server for this demonstration.
+
+**Find the server's socket.** Look for `--socket=...` and `--datadir=...` in the
+running server command. An omitted `--socket` means the path may come from
+configuration or a default; it does not mean the server has no socket. `lsof`
+can help, but may show no results when the server runs as another OS user
+(for example, `--user=mysql`). In that case, use the filesystem search below:
+
+```bash
+ps -ax -o pid=,command= | rg '[m]ysqld'
+lsof -nP -a -U -c mysqld
+
+# If no socket path appears above, search common locations and this checkout.
+for socket_root in /private/tmp /private/var/mysql /usr/local/mysql \
+                   /opt/homebrew/var/mysql /usr/local/var/mysql "$PWD"; do
+  if [ -d "$socket_root" ]; then
+    find -H "$socket_root" -type s -name '*.sock' -print
+  fi
+done | sort -u
+
+# Paste a candidate path printed above, without quotes or escapes.
+printf 'Existing MySQL socket absolute path: '
+IFS= read -r DEV_SOCKET
+test -S "$DEV_SOCKET"
+```
+
+On macOS, `/private/tmp` is the physical location behind `/tmp`; a result such as
+`/private/tmp/mysql.sock` is only a candidate until the connection check below
+succeeds. The search follows a starting-directory symlink such as
+`/usr/local/mysql`, but does not bypass permissions. Keep permission errors
+visible; they identify directories that could not be searched. A custom socket
+outside these locations, or with a different filename suffix, must be located
+through the server's saved configuration.
+
+Match the socket to the intended server's PID/data directory and saved launch
+configuration. If several sockets appear, choose its MySQL connection socket;
+do not choose the first entry or the MySQL X Protocol socket (often
+`mysqlx.sock`). If discovery is
+inconclusive or access is denied, consult the installation owner/configuration
+without changing permissions. Do not assume `/tmp/mysql.sock`.
+
+**Verify a real connection.** A successful `test -S` only proves a socket file
+exists. This SELECT proves the selected socket accepts the existing credentials
+and identifies the server and ODS it actually reaches:
+
+```bash
+ODS_DATABASE=vsm_dev_operational
+REPORTING_DATABASE=vsm_dev_reporting_dec6
+
+# Reuse this connection for the SELECT commands below; password is prompted.
+demo_mysql() {
+  "$MYSQL_BIN" --no-defaults --no-login-paths --protocol=SOCKET \
+    --socket="$DEV_SOCKET" --user=vsm_developer --password "$@"
+}
+demo_mysql --database="$ODS_DATABASE" --table --execute="
+  SELECT @@server_uuid AS ServerUUID, @@socket AS ServerSocket,
+         @@datadir AS DataDirectory, DATABASE() AS OperationalDatabase;"
+```
+
+Use the actual existing database names: separate lowercase identifiers, with
+reporting named `vsm_dev_reporting_*`. Use the existing developer password (or an
+already-authorized reader), not the GUI service password. Confirm the returned
+UUID, socket, data directory and ODS match the intended installation; macOS
+`/tmp` and `/private/tmp` can name the same location. Stop on any failed command,
+authentication error or unexpected identity; do not start a server, reset a
+password or change grants to make this check pass.
+
+### 2. Locate and select the existing DuckDB file — read-only
+
+```bash
+for search_root in "$PWD" "$HOME/Developer" "$HOME/Projects" "$HOME/projects" \
+                   "$HOME/src" "$HOME/Documents" "$HOME/Desktop" /private/tmp; do
+  if [ -d "$search_root" ]; then
+    find "$search_root" -type f -name 'appointments.duckdb' -print
+  fi
+done | sort -u
+
+# Paste one absolute path from the results, without quotes or backslash escapes.
+printf 'Existing warehouse absolute path: '
+IFS= read -r WAREHOUSE_FILE
+test -f "$WAREHOUSE_FILE" && test -r "$WAREHOUSE_FILE"
+printf 'MYSQL_BIN=%s\nDEV_SOCKET=%s\nODS_DATABASE=%s\nREPORTING_DATABASE=%s\nWAREHOUSE_FILE=%s\n' \
+  "$MYSQL_BIN" "$DEV_SOCKET" "$ODS_DATABASE" "$REPORTING_DATABASE" "$WAREHOUSE_FILE"
+```
+
+Choose the path recorded by the intended installation's `--warehouse` setting,
+not the first/newest file. If no file is found, access is denied, or several
+candidates remain ambiguous, stop and use the [discovery/recovery guidance](existing-installation-reporting-reference.md#2-locate-and-verify-the-existing-warehouse--read-only).
+Do not create a file, change permissions or run ETL to resolve discovery.
+
+### 3. Confirm the warehouse belongs to this MySQL ODS — read-only
+
+This compares the recorded server UUID **and** database name with the live ODS.
+Stop if either command fails. `read_only=True` prevents creating a missing DuckDB file.
+
+```bash
+ODS_IDENTITY=$(demo_mysql --database="$ODS_DATABASE" --batch --raw --skip-column-names \
+  --execute="SELECT JSON_OBJECT('server_uuid', @@server_uuid, 'database', DATABASE());")
+
+.venv-warehouse/bin/python -B - "$WAREHOUSE_FILE" "$ODS_IDENTITY" <<'PY'
+import json
+from pathlib import Path
+import sys
+import duckdb
+
+path = Path(sys.argv[1])
+expected = json.loads(sys.argv[2])
+if not (path.is_absolute() and path.is_file()):
+    raise SystemExit('STOP: select an existing absolute warehouse path')
+with duckdb.connect(str(path), read_only=True) as warehouse:
+    rows = warehouse.execute('SELECT Singleton, Identity FROM main.WarehouseSource').fetchall()
+    if len(rows) != 1 or rows[0][0] != 1 or json.loads(rows[0][1]) != expected:
+        raise SystemExit('STOP: warehouse source does not match this MySQL ODS')
+    warehouse.execute('SELECT AppointmentID, AppointmentDateTime, Status '
+                      'FROM main.ServiceAppointment LIMIT 0')
+    print('Verified warehouse:', path)
+    print('Verified source:', expected)
+PY
+```
+
+A match identifies the source, not which copy is current. Use the configured path
+and the [financial instance/generation checks](existing-installation-reporting-reference.md#6-verify-existing-financial-publication-metadata--read-only)
+if copies share that source. On a mismatch or lock error, leave the file unchanged
+and follow the reference; do not edit metadata or remove lock/WAL files.
+
+### 4. Show appointment and quarterly financial reports — read-only
+
+These are the [appointment SQL](../sql/reporting/power_bi_pull.sql) and
+[financial SQL](../sql/reporting/financial_power_bi_pull.sql), using your selected
+reporting database instead of the sample name:
+
+```bash
+demo_mysql --database="$REPORTING_DATABASE" --table --execute="
+  START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;
+  SELECT AppointmentDate, Status, AppointmentCount, RefreshedAtUTC
+    FROM AppointmentCounts ORDER BY AppointmentDate, Status;
+  SELECT COALESCE(SUM(AppointmentCount),0) AS TotalAppointments FROM AppointmentCounts;
+  COMMIT;"
+
+demo_mysql --database="$REPORTING_DATABASE" --table --execute="
+  START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;
+  SELECT CalendarYear, CalendarQuarter, RegionCode, RegionName, InvoiceCount,
+         FinalizedInvoiceValue, PartsUsageCount, CapturedPartsCost, CapturedPartsSalesValue,
+         CapturedPartsSalesValue-CapturedPartsCost AS CapturedPartsSpread,
+         ActualLaborCost, WarehouseRevision, PublishedUTC
+    FROM QuarterlyFinancials ORDER BY QuarterKey, RegionKey;
+  SELECT SourceDatabase, WarehouseInstanceID, Revision, SourceSnapshotStartedUTC,
+         SourceSnapshotFinishedUTC, PublishedUTC FROM FinancialPublication;
+  COMMIT;"
+```
+
+Missing tables/access or no publication row requires inspection, not setup or
+grants. For an appointment-only installation, show the appointment query and
+report financial reporting as uninitialized. Unknown region and NULL labor cost
+are intentional; captured parts spread is not total profit. See the reference for
+[DuckDB comparisons](existing-installation-reporting-reference.md#5-display-existing-quarterly-financial-reports--read-only).
+
+### 5. Optional ETL refresh — WRITES warehouse and reporting database
+
+Skip this step for a read-only presentation. Before approved writes to these
+exact targets, stop other writers, retain a closed-file warehouse backup and the
+reporting database's normal backup, and complete the reference's
+[write prerequisites](existing-installation-reporting-reference.md#7-optional-appointment-refresh-and-financial-sweep--writes).
+The financial model must already be version 2 with a matching sweep generation;
+otherwise stop for separate recovery review. Recheck step 3 before refreshing.
+
+```bash
+# WRITES existing DuckDB appointment rows and MySQL AppointmentCounts; reads ODS only.
+.venv-warehouse/bin/python -B scripts/refresh_warehouse.py \
+  --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
+  --ods-database "$ODS_DATABASE" --reporting-database "$REPORTING_DATABASE" \
+  --warehouse "$WAREHOUSE_FILE"
+
+# WRITES existing DuckDB analytics/etl and MySQL financial snapshots; reads ODS only.
+.venv-warehouse/bin/python -B scripts/sweep_warehouse.py \
+  --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
+  --ods-database "$ODS_DATABASE" --reporting-database "$REPORTING_DATABASE" \
+  --warehouse "$WAREHOUSE_FILE"
+```
+
+Stop if either command fails. Each prompts for existing ODS/reporting credentials
+unless approved secret inputs are configured. Neither has a dry-run flag. Do not
+add `--full`, run a loader, migrate, rebuild or change grants here. Appointment
+refresh handles sequential new IDs, not prior edits/deletes; see
+[appointment limits](warehouse-reporting.md#demo-limits) and
+[financial recovery](warehouse-sweeps.md#reporting-snapshot-and-recovery).
+
+### 6. Optional update and no-duplication demonstration — WRITES when repeating step 5
+
+1. After the first successful step 5, rerun step 4 and record total **T** and the
+   date/status groups. Keep other source activity and refresh writers paused.
+2. **Optional ODS WRITE, requiring approval:** book exactly one appointment through
+   the existing GUI as an authorized advisor/manager, using an available future
+   UTC slot. This must be a new sequential ID above the warehouse watermark.
+3. Repeat step 5 (**WRITES**), then step 4 (read-only). Expect `extracted_rows=1`,
+   total **T+1**, and the selected `(date, Scheduled)` group increased by one.
+   A booking alone need not change financial measures.
+4. Without another source change, repeat step 5 (**WRITES**) and step 4 again.
+   Expect `extracted_rows=0`, the same **T+1** total and groups, and financial
+   `source_changed=0`, `source_deleted=0`, `warehouse_delta={}` with unchanged
+   revision and measures. Refresh/publication timestamps may advance.
+
+If source writes are not approved, omit the booking and demonstrate unchanged
+results across two approved ETL runs. For exact saved-row comparisons, warehouse
+key/count checks, recovery and disposable change demonstrations, use the
+[detailed reference](existing-installation-reporting-reference.md#8-demonstrate-a-second-refresh-without-duplicate-report-data--optional-writes)
+and [isolated integration tests](existing-installation-reporting-reference.md#9-demonstrate-changed-reporting-data-in-an-isolated-environment).
 
 ## Demo checklist and verification
 
