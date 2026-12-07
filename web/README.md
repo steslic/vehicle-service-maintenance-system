@@ -155,6 +155,10 @@ accounts, grants or delegations; use the reviewed setup/maintenance tools first.
 
 ## Troubleshooting
 
+`npm run dev` uses Webpack, matching the production build, to avoid a Turbopack
+hot-reload loop observed in local development. Start the authenticated GUI with
+`npm run dev -- --experimental-https` and open `https://localhost:3000`.
+
 | Symptom | First checks |
 | --- | --- |
 | Authentication unavailable / no provider redirect | Run `auth:check`, verify all nine auth variables, then provider discovery/TLS and Redis. See [login troubleshooting](../docs/web-authentication.md#check-configuration-and-troubleshoot-login). |
