@@ -63,6 +63,11 @@ fallback or automatic global-setting change occurs.
 
 ## Fresh installation
 
+> **GUI login needs external services.** A configured OIDC provider and Redis
+> 6.2+ are required. Seeded MySQL employees are not browser login accounts.
+> Read the [GUI login prerequisite](docs/installation.md#gui-login-prerequisite)
+> before starting; step 4 provides a complete local Redis/Auth0 walkthrough.
+
 Follow the [complete fresh-installation guide](docs/installation.md) in order:
 account creation with **both ODS and reporting scopes** → GUI/ODS setup → matching
 GUI configuration → reporting setup → warehouse refresh → reporting queries.
