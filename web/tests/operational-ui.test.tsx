@@ -7,6 +7,7 @@ import { ReadState } from "../src/components/read-state";
 import { AccessProvider } from "../src/components/access-provider";
 import { fetchRead, formatAmount, ReadError } from "../src/lib/client-api";
 import type { Dashboard } from "../src/lib/operational-contract";
+import { fixtureFilterMetadata } from "./support/filter-metadata-fixtures";
 
 const search = vi.hoisted(() => ({ value: "date=2026-12-02&status=Finalized&page=2&pageSize=1" }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(search.value), useRouter: () => ({ push: vi.fn() }) }));
@@ -14,6 +15,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const data: Dashboard = {
   date: "2026-12-02", timeZone: "UTC",
+  filters: fixtureFilterMetadata("appointments"),
   daily: { appointmentsScheduled: 2, appointmentsByStatus: [{ status: "Checked In", count: 2 }], repairsDated: 1, repairsCompleted: 1, revenue: "1234.56" },
   repairsByStatus: [{ status: "In Progress", count: 3 }], lowInventoryParts: 4,
 };
@@ -30,6 +32,11 @@ describe("dashboard presentation and drill-down navigation", () => {
     const html = renderToStaticMarkup(<DashboardSummary data={{ ...data, daily: { appointmentsScheduled: 0, appointmentsByStatus: [], repairsDated: 0, repairsCompleted: 0, revenue: "0.00" }, repairsByStatus: [], lowInventoryParts: 0 }} />);
     expect(html).toContain("0.00");
     expect(html.match(/No records in this period/g)).toHaveLength(2);
+  });
+  it("uses catalog labels while preserving raw status codes in zero-count drill-down links", () => {
+    const html=renderToStaticMarkup(<DashboardSummary data={{...data,daily:{...data.daily,appointmentsByStatus:[{status:"In Progress",label:"Catalog active appointments",count:0}]}}}/>);
+    expect(html).toContain("Catalog active appointments");
+    expect(html).toContain('href="/appointments?date=2026-12-02&amp;status=In+Progress"');
   });
   it("keeps filters and page size on Previous and Next links", () => {
     const html = renderToStaticMarkup(<OperationalList screen={fixtureGuiCatalog().screen("invoices")} view="invoices" data={{ records: [{ invoiceId: 10, appointmentId: 20, invoiceDate: "2026-12-02", status: "Finalized", totalAmount: "12.34" }], total: 3, page: 2, pageSize: 1 }} />);

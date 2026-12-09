@@ -16,6 +16,15 @@ const settle = async () => act(async () => { await new Promise(resolve => setTim
 const submit = async () => act(async () => { container.querySelector("form[aria-label]")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
 
 describe("metadata-driven filter controls", () => {
+  it("reuses the catalog date control for the dashboard without grid paging parameters", async () => {
+    const metadata=fixtureFilterMetadata("appointments");metadata.fields=metadata.fields.filter(field=>field.key==="date");
+    await act(async()=>root.render(<FilterForm metadata={metadata} params={new URLSearchParams("date=2026-12-02&pageSize=100&sort=status")} path="/dashboard" pagination={false}/>));
+    expect(container.querySelector('form[aria-label="dashboard filters"]')).not.toBeNull();
+    expect(container.querySelector<HTMLInputElement>('input[name="date"]')!.value).toBe("2026-12-02");
+    expect(container.querySelector('select[name="status"]')).toBeNull();
+    await submit();expect(navigation.push).toHaveBeenCalledWith("/dashboard?date=2026-12-02");
+    expect(container.querySelector('a[href="/dashboard"]')).not.toBeNull();
+  });
   it("uses selects for categories and bounded number inputs for known IDs", () => {
     const html = renderToStaticMarkup(<FilterForm metadata={fixtureFilterMetadata("audit")} params={new URLSearchParams("entityType=Repair&actorUserId=3&auditId=44&entityId=11")} />);
     container.innerHTML = html;

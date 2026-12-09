@@ -55,6 +55,23 @@ test("honors a bookmarked page offset and adapts batches to a resized viewport",
   await expect.poll(()=>requests.at(-1)!.size).toBeLessThan(firstSize);
   await expect.poll(()=>viewport.locator("tbody tr").count()).toBeLessThan(30);
 });
+test("reloads when concurrent edits move a record into an already cached page",async({page})=>{
+  await inventory(page);let moved=true;
+  await page.route("**/api/parts?**",async route=>{
+    const query=new URL(route.request().url()).searchParams,number=Number(query.get("page")),size=Number(query.get("pageSize"));
+    if(number===1||!moved)return route.fallback();
+    const offset=(number-1)*size;
+    const records=Array.from({length:size},(_,index)=>({partId:index===0?1:offset+index+1,partName:`Part ${index===0?1:offset+index+1}`}));
+    return route.fulfill({json:{records,total:10000,page:number,pageSize:size}});
+  });
+  await page.goto("/parts");const viewport=page.locator('[data-grid-viewport="parts"]');
+  await expect(viewport.getByText("Part 1",{exact:true})).toBeVisible();
+  await viewport.evaluate(element=>{element.scrollTop=600;});
+  await expect(page.getByText(/Records moved between pages/)).toBeVisible();
+  await expect(page.getByText("10,000 matching records",{exact:true})).toHaveCount(0);
+  moved=false;await page.getByRole("button",{name:"Try again",exact:true}).click();
+  await expect(page.getByText("10,000 matching records",{exact:true})).toBeVisible();
+});
 test("clears cached records and totals after a forbidden page response and clears protected screens on sign-out",async({page})=>{
   const {mode}=await inventory(page);await page.goto("/parts");const viewport=page.locator('[data-grid-viewport="parts"]');
   await expect(viewport.getByText("Part 1",{exact:true})).toBeVisible();mode.denied=true;

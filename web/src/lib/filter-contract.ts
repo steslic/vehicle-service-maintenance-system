@@ -48,7 +48,8 @@ function integer(value: string, field: IntegerFilter) {
 
 /** Keep the existing API query contracts. Metadata shapes inputs; every API
  * still independently validates filters and current read authorization. */
-export function filterDestination(metadata: FilterMetadata, current: URLSearchParams, values: Record<string, string>) {
+export function filterDestination(metadata: FilterMetadata, current: URLSearchParams, values: Record<string, string>,
+  { path = `/${metadata.view}`, pagination = true }: { path?: string; pagination?: boolean } = {}) {
   const next = new URLSearchParams();
   for (const field of metadata.fields) {
     const value = values[field.key] ?? "";
@@ -76,8 +77,8 @@ export function filterDestination(metadata: FilterMetadata, current: URLSearchPa
       }
     }
   }
-  const preserved = metadata.pagination === "offset" ? ["sort", "direction", "pageSize"] : ["pageSize"];
+  const preserved = !pagination ? [] : metadata.pagination === "offset" ? ["sort", "direction", "pageSize"] : ["pageSize"];
   for (const key of preserved) if (current.has(key)) next.set(key, current.get(key)!);
-  if (metadata.pagination === "offset") next.set("page", "1");
-  return `/${metadata.view}?${next}`;
+  if (pagination && metadata.pagination === "offset") next.set("page", "1");
+  return `${path}?${next}`;
 }

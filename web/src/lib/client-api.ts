@@ -5,6 +5,7 @@ export class ReadError extends Error {
       : status === 403 ? "Your current permissions do not allow this view. Assigned appointments may still be available."
       : status === 400 ? "These filters or page settings are invalid. Clear the filters and try again."
       : status === 404 ? "This record was not found or is outside your assigned records."
+      : code === "GRID_RESULTS_CHANGED" ? "Records moved between pages while you were browsing. Try again to reload the current records, or refresh the view."
       : code === "AUTHENTICATION_UNAVAILABLE" ? "Identity provider settings are unavailable. Ask the administrator to configure authentication."
       : code === "GUI_METADATA_UNAVAILABLE" ? "Screen configuration is unavailable. Ask the administrator to finish GUI setup."
       : "The service is unavailable. Try again, or ask the administrator to check the connection and configuration.");

@@ -38,6 +38,21 @@ describe("bounded viewport page loading",()=>{
     cache.ensure(0,1);await settle();total=99;cache.ensure(10,11);await settle();expect(cache.pages.has(0)).toBe(false);expect(cache.total).toBe(99);
     cache.dispose();cache.activate();cache.ensure(0,1);await settle();expect(cache.record(0)).toEqual({id:0});cache.dispose();
   });
+  it("clears overlapping cached records after a same-count reorder and reloads on retry",async()=>{
+    let moved=true;
+    const load=vi.fn(async(number:number,size:number)=>{
+      const result=page(number,size,100);
+      if(number===2&&moved)result.records[0]={id:0};
+      return result;
+    });
+    const cache=new GridWindow(10,load,vi.fn(),vi.fn(),record=>record.id);
+    cache.ensure(0,1);await settle();cache.ensure(8,12);await settle();
+    expect(cache.error?.code).toBe("GRID_RESULTS_CHANGED");
+    expect(cache.error?.message).toContain("Records moved between pages");
+    expect(cache.pages.size).toBe(0);expect(cache.total).toBeUndefined();
+    moved=false;cache.retry();cache.ensure(8,12);await settle();
+    expect(cache.error).toBeUndefined();expect(cache.record(9)).toEqual({id:9});expect(cache.record(10)).toEqual({id:10});cache.dispose();
+  });
 });
 describe("bounded cursor viewport loading",()=>{
   it("preserves EventID cursors, has no fabricated total and only loads the next cursor at the viewport edge",async()=>{

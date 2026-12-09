@@ -9,7 +9,9 @@ import { useProtectedRead } from "./read-state";
 
 /** One renderer for server-described search controls. Categories never fall back
  * to hardcoded demonstration options or unrestricted free-text entry. */
-export function FilterForm({ metadata, params }: { metadata: FilterMetadata; params: URLSearchParams }) {
+export function FilterForm({ metadata, params, path = `/${metadata.view}`, pagination = true }: {
+  metadata: FilterMetadata; params: URLSearchParams; path?: string; pagination?: boolean;
+}) {
   const router = useRouter(); const [initial] = useState(() => initialFilterValues(metadata, params));
   const [values, setValues] = useState(initial.values); const [error, setError] = useState<string>();
   const [recordError, setRecordError] = useState(initial.error);
@@ -30,10 +32,10 @@ export function FilterForm({ metadata, params }: { metadata: FilterMetadata; par
     try {
       if (recordError) return;
       for (const field of metadata.fields) if (field.kind === "actor" && actorModes[field.key] === "id" && !values[field.key]) throw new Error("Enter a user ID, or choose All users.");
-      router.push(filterDestination(metadata, params, values));
+      router.push(filterDestination(metadata, params, values, { path, pagination }));
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Check your filters."); }
   }
-  return <form onSubmit={submit} aria-label={`${metadata.view} filters`} className="mb-6 flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-5">
+  return <form onSubmit={submit} aria-label={`${path.slice(1)} filters`} className="mb-6 flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-5">
     {metadata.fields.map(field => {
       const value = values[field.key] ?? "";
       if (field.kind === "choice") {
@@ -63,7 +65,7 @@ export function FilterForm({ metadata, params }: { metadata: FilterMetadata; par
       return <label className="text-sm font-semibold" key={field.key}>{field.label}<input className="field mt-1 block" name={field.key} value={value} onChange={event => change(field.key, event.target.value)}
         {...(field.kind === "integer" ? { type: "number", inputMode: "numeric" as const, min: field.min, max: field.max, step: 1 } : { type: "date", min: field.min, max: field.max })} /></label>;
     })}
-    <button className="button-primary" type="submit">{metadata.submitLabel}</button><Link className="button-secondary" href={`/${metadata.view}`}>Clear filters</Link>
+    <button className="button-primary" type="submit">{metadata.submitLabel}</button><Link className="button-secondary" href={path}>Clear filters</Link>
     {(recordError || error) && <p className="w-full text-sm text-red-800" role="alert">{recordError ?? error}</p>}
     <p className="w-full text-sm text-slate-500">{metadata.help}</p>
   </form>;

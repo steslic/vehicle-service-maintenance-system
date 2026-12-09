@@ -256,15 +256,20 @@ npm run build
 npx playwright install chromium
 npm run test:browser
 npm run test:audit
+npm run test:dashboard
 npm run typecheck
 ```
 
-`npm test` excludes `*.integration.test.ts`. The three integration scripts each
+`npm test` excludes `*.integration.test.ts`. The four integration scripts each
 select their intended suite and manage private services; invoking Vitest over
 all integration files bypasses that lifecycle. Build before browser/audit tests
 and TypeScript checks so the production app and generated route types exist.
 CI uses `npx playwright install --with-deps chromium`; an installed Chrome can be
-selected for the real audit with `VSM_BROWSER_CHANNEL=chrome npm run test:audit`.
+selected for browser suites with `VSM_BROWSER_CHANNEL=chrome`.
+The [dashboard suite](../web/tests/dashboard-browser.integration.test.ts) uses
+the fresh GUI setup, real OIDC/Redis/HTTPS APIs and ODS queries. It verifies date
+selection, metric navigation, separate page/sort requests, SQL LIMITs, details,
+zero results, and employee denials. See the [dashboard report](dashboard-drilldowns.md).
 Unit tests are isolated; integration commands perform writes and fault injections
 only on their private servers/files. Builds/tests may create local ignored caches,
 build output, logs, and browser artifacts.

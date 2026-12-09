@@ -17,6 +17,7 @@ export function ViewportGrid<T>({ resource, path, params, navigationParams = par
   rowKey: (record: T) => string | number; onExpire: () => void;
 }) {
   const parent = useRef<HTMLDivElement>(null); const [height, setHeight] = useState(0); const [, render] = useState(0);
+  const identity = useRef(rowKey); identity.current = rowKey;
   const encoded = params.toString();
   const anchor = useMemo(() => { try { return { offset: cursor ? 0 : bookmarkedGridOffset(new URLSearchParams(encoded)) }; } catch (error) { return {offset: 0, error: error as ReadError}; } }, [encoded, cursor]);
   const position = useRef({index: anchor.offset, cursor: params.get("beforeEventId")});
@@ -32,7 +33,7 @@ export function ViewportGrid<T>({ resource, path, params, navigationParams = par
     return new GridWindow<T>(batch, async (page,pageSize,signal) => {
       const query=new URLSearchParams(encoded);query.set("page",String(page));query.set("pageSize",String(pageSize));
       return fetchRead<Page<T>>(`${endpoint ?? `/api/${resource}`}?${query}`,signal);
-    },changed,onExpire);
+    },changed,onExpire,record => identity.current(record));
   }, [batch, encoded, resource, onExpire, cursor, endpoint]);
   useEffect(() => { cache.activate(); return () => cache.dispose(); }, [cache]);
   useEffect(() => {
