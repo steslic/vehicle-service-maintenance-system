@@ -29,8 +29,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--gui-setup', action='store_true', help='Use the production fresh GUI setup and its exact reviewed procedure/delegation policy')
     parser.add_argument('--browser-audit', action='store_true', help='Run real-browser workflows against a fresh GUI setup (requires a production web build)')
+    parser.add_argument('--dashboard-browser', action='store_true', help='Run the dashboard-to-record browser demonstration on a fresh GUI setup (requires a production web build)')
     args = parser.parse_args()
-    if args.browser_audit:
+    if args.browser_audit or args.dashboard_browser:
         args.gui_setup = True
     fixture = WebFixture
     try:
@@ -150,7 +151,7 @@ def main():
             "OIDC_SESSION_SECRET": uuid.uuid4().hex + uuid.uuid4().hex,
             "VSM_FIXTURE_GUI_SETUP": '1' if args.gui_setup else '0',
         })
-        if args.browser_audit:
+        if args.browser_audit or args.dashboard_browser:
             # Observe exact prepared CALLs only on this private server. The log
             # is deleted with the server and is never included in the report.
             sql_log = fixture.server_dir / 'browser-sql.log'
@@ -164,10 +165,11 @@ def main():
         node = os.environ.get("VSM_TEST_NODE") or shutil.which("node")
         if not node:
             raise RuntimeError("Node.js is required")
-        suite = ('tests/workflow-browser.integration.test.ts' if args.browser_audit else
+        suite = ('tests/dashboard-browser.integration.test.ts' if args.dashboard_browser else
+                 'tests/workflow-browser.integration.test.ts' if args.browser_audit else
                  'tests/gui-setup.integration.test.ts' if args.gui_setup else 'tests/api.integration.test.ts')
         return subprocess.run([node, "node_modules/vitest/vitest.mjs", "run", suite],
-                              cwd=ROOT / "web", env=env, timeout=900 if args.browser_audit else 180).returncode
+                              cwd=ROOT / "web", env=env, timeout=900 if args.browser_audit or args.dashboard_browser else 180).returncode
     except Exception as error:
         # Driver/setup exceptions can carry SQL containing generated credentials.
         # Report only the class, never its raw message, SQL, or environment.

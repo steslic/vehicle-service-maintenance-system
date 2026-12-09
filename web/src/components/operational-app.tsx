@@ -18,6 +18,7 @@ import { AppointmentCreateLink } from "./appointment-create";
 import { MaintenanceApp } from "./maintenance-app";
 import { ResourceViews } from "./resource-views";
 import { isWorkspaceResource, recordFieldsHref } from "@/lib/resource-navigation";
+import { FilterForm } from "./filter-form";
 
 export function OperationalApp({ view }: { view: View }) {
   const params = useSearchParams();
@@ -33,7 +34,9 @@ function OperationalWorkView({ view }: { view: View }) {
   const session = useAccessSession();
   const params = useSearchParams();
   const [revision, refresh] = useState(0);
-  const dashboard = useProtectedRead<Dashboard>("/api/dashboard", session.authenticated && view === "dashboard", session.generation, revision, session.expire);
+  const dates = new URLSearchParams();
+  for (const date of params.getAll("date")) dates.append("date", date);
+  const dashboard = useProtectedRead<Dashboard>(`/api/dashboard${dates.size ? `?${dates}` : ""}`, session.authenticated && view === "dashboard", session.generation, revision, session.expire);
   const screen = useProtectedRead<ScreenMetadata>(`/api/metadata/screens?resource=${view}`, session.authenticated && view !== "dashboard", session.generation, revision, session.expire);
   const result = view === "dashboard" ? dashboard : screen;
   return (
@@ -75,7 +78,11 @@ function OperationalWorkView({ view }: { view: View }) {
             retry={() => refresh((value) => value + 1)}
           />
         ) : view === "dashboard" ? (
-          <DashboardSummary data={dashboard!.data!} />
+          <>
+            <FilterForm key={`${session.generation}:${dashboard!.data!.date}:${revision}`} metadata={dashboard!.data!.filters}
+              params={new URLSearchParams({ date: dashboard!.data!.date })} path="/dashboard" pagination={false} />
+            <DashboardSummary data={dashboard!.data!} />
+          </>
         ) : (
           <OperationalList
             view={view}

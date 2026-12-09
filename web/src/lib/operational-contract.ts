@@ -1,8 +1,11 @@
 /** Public API projections only. This module is safe to import in the browser. */
-export type StatusCount = { status: string; count: number };
+import type { FilterMetadata } from "./filter-contract";
+
+export type StatusCount = { status: string; label?: string; count: number };
 export type Dashboard = {
   date: string;
   timeZone: "UTC";
+  filters: FilterMetadata;
   daily: {
     appointmentsScheduled: number;
     appointmentsByStatus: StatusCount[];

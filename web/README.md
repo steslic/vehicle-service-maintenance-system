@@ -9,7 +9,7 @@ encrypted server-side Redis sessions; users do not paste tokens into the GUI.
 
 | Screen | Route | Behavior |
 | --- | --- | --- |
-| Dashboard | `/dashboard` | Daily appointments, repairs/completions, finalized invoice value, low inventory and status breakdowns; metrics open filtered lists. |
+| Dashboard | `/dashboard?date=YYYY-MM-DD` | Select a UTC report day; daily appointments, repairs/completions, finalized invoice value, low inventory and catalog status breakdowns (including zeros) open filtered lists. |
 | Operational lists | `/appointments`, `/repairs`, `/parts`, `/invoices` | Authorized filters, sorting, paged virtual grids and record-detail links. |
 | Record details | `/<resource>/<recordId>` | Metadata-driven fields and eligible status actions; parts are read-only. |
 | New appointment | `/appointments/new` | Paged customer/vehicle/technician dropdowns, user-entered details, validation and confirmation. |
@@ -117,6 +117,7 @@ On a clean checkout, build before checking TypeScript to generate Next route typ
 | `npm run test:integration` | Real disposable MySQL/Redis/HTTPS OIDC tests of the wider existing API. |
 | `npm run test:gui-setup` | The production fresh-setup command followed by GUI readiness and authorized/unauthorized API operations with the exact reviewed procedure/delegation policy. |
 | `npm run build`, then `npm run test:audit` | Real browser INSERT/UPDATE/state-transition audit of Amy, Ben and Mike against a fresh disposable GUI database, private Redis/OIDC and the production HTTPS app. No application APIs are mocked. |
+| `npm run build`, then `npm run test:dashboard` | Real browser dashboard → selected-day metric → separate bounded grid requests → ODS record, plus empty and unauthorized states on a fresh GUI setup. Inspects actual SQL LIMITs; no application APIs are mocked. |
 | `npm run build` | Production Webpack build; no live database/provider credentials required. |
 | `npm run typecheck` | TypeScript, including generated routes. |
 | `npx playwright install chromium`, then `npm run test:browser` | Real browser rendering/scrolling tests with mocked UI transport and deployment settings blanked. |
@@ -126,8 +127,9 @@ The integration runners accept executable overrides `MYSQL_BIN`, `MYSQLD_BIN`,
 `REDIS_SERVER_BIN` and `VSM_TEST_NODE`, not an installed socket/database or production
 credentials. They create and clean up private services and ephemeral credentials.
 Tests verify local protocol behavior, not an external provider or deployed proxy.
-For the real-browser audit, `VSM_BROWSER_CHANNEL=chrome npm run test:audit` can use
-installed Chrome instead of Playwright Chromium. The detailed matrix is written to
+Browser suites support `VSM_BROWSER_CHANNEL=chrome` to use installed Chrome instead
+of Playwright Chromium. See the [daily dashboard report](../docs/dashboard-drilldowns.md)
+for metric rules and verification. The workflow audit's detailed matrix is written to
 `test-results/workflow-audit.json` and `.csv`. The private MySQL CALL log is deleted
 with its server. See the [audit report](../docs/workflow-audit.md) for scope and limits.
 See [database tests and CI](../README.md#tests-and-ci), the

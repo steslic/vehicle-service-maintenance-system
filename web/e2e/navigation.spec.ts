@@ -63,7 +63,12 @@ for(const role of ["Manager","Service Advisor","Technician"]){
     }
     if(url.searchParams.has("key"))return route.fulfill({json:{resource:"repairs",title:"Repairs",key:url.searchParams.get("key")==="new"?null:"9",record:{repairId:9,repairDescription:description},keyFields:["repairId"],fields:[{key:"repairId",label:"Repair ID",kind:"integer"},{key:"repairDescription",label:"Description",kind:"text"}],actions:manager||(!technician&&url.searchParams.get("key")==="new")?[edit]:[]}});
     reads.push(url.search);expect(url.searchParams.has("view")).toBe(false);expect(url.searchParams.has("key")).toBe(false);
-    return route.fulfill({json:{records:[{repairId:9,repairDescription:description}],total:100,page:Number(url.searchParams.get("page")),pageSize:Number(url.searchParams.get("pageSize"))}});
+    const number=Number(url.searchParams.get("page")),size=Number(url.searchParams.get("pageSize")),offset=(number-1)*size;
+    const records=Array.from({length:Math.max(0,Math.min(size,100-offset))},(_,index)=>{
+     const repairId=url.searchParams.get("direction")==="desc"?100-offset-index:offset+index+1;
+     return {repairId,repairDescription:repairId===9?description:`Fixture repair ${repairId}`};
+    });
+    return route.fulfill({json:{records,total:100,page:number,pageSize:size}});
    }
    if(path==="/api/records/repairs/9")return route.fulfill({json:{resource:"repairs",recordId:9,title:"Repair",entityType:"Repair",record:{repairId:9,status,repairDescription:description},fields:[{key:"status",label:"Status",kind:"text"}],canEdit:manager,workflow:{availability:"ready",actions:technician||manager ? status==="Open"?[start]:status==="In Progress"?[complete]:[]:[]}}});
    if(path==="/api/workflow/actions"){
