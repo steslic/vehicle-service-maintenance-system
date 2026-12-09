@@ -6,6 +6,10 @@ account/database creation, matching GUI/ODS configuration and startup order. Thi
 guide owns provider, session-store and authentication settings; existing-database
 maintenance is described in [service provisioning](build-accounts.md#separate-service-provisioning).
 
+For a first local login, follow the [Redis/Auth0 walkthrough](installation.md#4-configure-and-start-the-gui-against-the-same-ods)
+and its verification checklist. It maps one external provider user to seeded
+employee Amy; this guide remains the detailed configuration and security reference.
+
 ## Required authentication variables
 
 Use the server environment or private `web/.env.local`; the complete template is

@@ -5,6 +5,30 @@ installation. Run the numbered steps in order from the repository root. The
 existing MySQL operational database is the ODS; the GUI and warehouse reader must
 select that same database.
 
+## GUI login prerequisite
+
+> **Plan for external OIDC and Redis before installing the GUI.** Browser login
+> requires an external identity provider, an application registered with that
+> provider, a provider user mapped to an employee, and a running Redis 6.2+
+> session store. Neither service is bundled. Seeded MySQL employees are **not
+> automatically browser login accounts**; `GUI SETUP SUCCESS` completes database
+> setup, not browser authentication.
+
+[Step 4](#4-configure-and-start-the-gui-against-the-same-ods) walks through one
+complete local setup using macOS/Homebrew, Auth0 and the seeded employee Amy.
+It uses local HTTPS and requires access to create an Auth0 development tenant,
+API, application and user. Allow time for that setup before a demonstration.
+Other compatible OIDC providers can use the [detailed authentication guide](web-authentication.md).
+
+These accounts serve different purposes, even when their names look alike:
+
+| Account | Purpose and credentials |
+| --- | --- |
+| OIDC provider account | The external user's email/login and password authenticate in the provider's browser page. Its issuer and signed subject identify the user to this application. |
+| MySQL `UserAccount` employee record | A row such as `sa_amy`, with an employee `UserID` and `RoleType`. It holds no browser password. A reviewed subject mapping connects the provider user to this row. |
+| Native MySQL account | A server login such as `vsm_developer@localhost`, used by MySQL tools. Optional native demo-person logins belong to the separate SQL demo; fresh GUI setup does not create them. Their SQL passwords cannot sign into the browser. |
+| `shop_service` | The GUI backend's restricted native MySQL service account, created in step 3. Its password belongs in server-side database configuration, never in the browser login form. It does not identify the employee. |
+
 Already installed? Skip the fresh setup and use
 [Demonstrating Reporting with an Existing Installation](#demonstrating-reporting-with-an-existing-installation).
 
@@ -225,25 +249,241 @@ MYSQL_POOL_SIZE=5
 Keep exactly the socket transport; a socket cannot be combined with TCP settings.
 Setup does not read, write or repoint this environment file for you.
 
-Complete the [authentication configuration](web-authentication.md#required-authentication-variables)
-using your real OIDC provider, dedicated Redis 6.2+ session store, session key and
-reviewed provider-subject-to-employee mappings. Use the IDs printed by GUI setup
-or an authorized lookup in **this ODS**; do not assume fixture IDs. The
-[Auth0 instructions](web-authentication.md#auth0-setup) own provider configuration,
-callback/logout URLs and Redis/HTTPS details. SQL setup alone does not enable
-browser login.
+### 4a. Install and start a dedicated local Redis
+
+The following local example uses macOS with [Homebrew](https://brew.sh/).
+In a **second Terminal**, install Redis and check that it is version 6.2 or newer:
+
+```bash
+brew install redis
+redis-server --version
+```
+
+For another OS, follow the [official Redis installation instructions](https://redis.io/docs/latest/install/install-redis/)
+first, then continue with the private configuration below. Keep the original
+Terminal open: it holds `DEV_SOCKET`, `MYSQL_BIN` and `ODS_DATABASE` for later
+commands. Do not repoint an existing Redis service used by another application.
+
+In the second Terminal, create a private, loopback-only Redis on port **16379**.
+This generates a new Redis password and session encryption key directly into
+owner-only files; it prints paths, not secret values. The server runs in the
+foreground so you can see startup errors:
+
+```bash
+umask 077
+FIRST_LOGIN_REDIS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/vsm-redis.XXXXXX")
+export FIRST_LOGIN_REDIS_DIR
+python3 -B - <<'PY'
+import os
+import secrets
+from pathlib import Path
+
+directory = Path(os.environ["FIRST_LOGIN_REDIS_DIR"])
+password = secrets.token_hex(32)
+(directory / "redis.conf").write_text(
+    "bind 127.0.0.1\nport 16379\nprotected-mode yes\n"
+    f"requirepass {password}\n"
+    'save ""\nappendonly no\ndaemonize no\n'
+)
+(directory / "browser-session.env").write_text(
+    "OIDC_APP_URL=https://localhost:3000\n"
+    f"OIDC_REDIS_URL=redis://default:{password}@127.0.0.1:16379/0\n"
+    f"OIDC_SESSION_SECRET={secrets.token_hex(32)}\n"
+)
+for name in ("redis.conf", "browser-session.env"):
+    (directory / name).chmod(0o600)
+print(f"Redis config: {directory / 'redis.conf'}")
+print(f"Private browser settings: {directory / 'browser-session.env'}")
+PY
+redis-server "$FIRST_LOGIN_REDIS_DIR/redis.conf"
+```
+
+Wait for Redis to report that it is ready. In another Terminal, check it:
+
+```bash
+redis-cli -h 127.0.0.1 -p 16379 --askpass PING
+```
+
+Open the printed `redis.conf` path privately in your editor and enter its
+`requirepass` value at the masked prompt; expect `PONG`. Do not put passwords in
+command arguments or paste the private files into chat. See the official
+[Redis CLI password guidance](https://redis.io/docs/latest/develop/tools/cli/).
+Keep Redis running while using the GUI. This local instance disables persistence;
+stopping it clears sessions and requires signing in again. To restart it, reuse
+the same config with `redis-server`; do not regenerate keys while Next.js runs.
+Use Ctrl-C in its Terminal when finished. For deployed Redis, TLS and restricted
+ACLs, follow [Redis and HTTPS](web-authentication.md#redis-and-https).
+
+### 4b. Configure Auth0 and register the local application
+
+Sign up for an Auth0 administrator account, then create a development tenant
+with a unique name and a region using the [tenant setup instructions](https://auth0.com/docs/get-started/auth0-overview/create-tenants).
+If you already administer a development tenant, select it in the dashboard.
+Record its assigned domain; use the **Domain** shown in the application's
+settings below rather than constructing a domain from the tenant name.
+The administrator manages the tenant; you will create a separate application
+user for Amy. This is an external service, not a provider bundled in the project.
+
+1. In **Applications → APIs**, create an API named `CS437 VSM` with Identifier
+   `https://vsm.example/api` and signing algorithm **RS256**. The Identifier is
+   a logical audience; you do not need to host that URL. Under the API settings,
+   set **Maximum Access Token Lifetime (Seconds)** to **900**. Under **Access
+   Token Settings → JSON Web Token (JWT) Profile**, select **RFC 9068**, then
+   save. The application requires `at+jwt` access tokens; the default Auth0
+   profile is insufficient. See [API settings](https://auth0.com/docs/get-started/apis/api-settings)
+   and [access-token profiles](https://auth0.com/docs/get-started/apis/configure-access-token-profile).
+2. In **Applications → Applications**, create `CS437 VSM Local` as a **Regular
+   Web Application**, not a Single Page Application. Save its **Client ID** and
+   **Client Secret** privately. Enable the **Authorization Code** grant, use
+   **RS256** ID-token signing and **Client Secret (Basic)** token endpoint
+   authentication. See [application settings](https://auth0.com/docs/get-started/applications/application-settings)
+   and [credentials](https://auth0.com/docs/get-started/applications/credentials).
+3. In that application's settings, save these exact URLs:
+
+   | Setting | Value |
+   | --- | --- |
+   | Allowed Callback URLs | `https://localhost:3000/api/auth/callback` |
+   | Allowed Logout URLs | `https://localhost:3000/signed-out` |
+   | Local `OIDC_APP_URL` | `https://localhost:3000` (origin only) |
+
+4. Enable a database user connection, such as `Username-Password-Authentication`,
+   for this application in its **Connections** settings. Under **User Management
+   → Users → Create User**, select that connection and create a development user
+   with an email address you control and a new private password. This user will
+   represent Amy; its email need not equal `sa_amy`. Do not reuse a MySQL password.
+   See [creating Auth0 users](https://auth0.com/docs/manage-users/user-accounts/create-users).
+5. Open `https://YOUR_TENANT_DOMAIN/.well-known/openid-configuration` in a browser,
+   replacing the domain with the application's Auth0 tenant domain. Copy the
+   exact public **`issuer`** and **`jwks_uri`** values into your private settings.
+   Preserve the issuer's trailing slash. Use this same tenant throughout; neither
+   the local application URL nor the API Identifier is the issuer.
+6. Open the new user's details and **Raw JSON** tab. For this Auth0 database user,
+   copy the complete **`user_id`**, such as `auth0|...`; this is its token **`sub`**.
+   Do not remove the prefix or substitute an email, Client ID or employee name.
+   See [user details](https://auth0.com/docs/manage-users/user-accounts/view-user-details)
+   and [Auth0 user identifiers](https://auth0.com/docs/manage-users/user-accounts/identify-users).
+
+The [authentication reference](web-authentication.md#auth0-setup) covers the
+complete provider contract, supported token profiles and deployment settings.
+
+### 4c. Find Amy's employee ID and configure the mapping
+
+In the **original Terminal**, run this read-only lookup against the ODS created
+in step 3. Enter the developer's MySQL password at the prompt:
+
+```bash
+"$MYSQL_BIN" --no-defaults --no-login-paths --protocol=SOCKET \
+  --socket="$DEV_SOCKET" --user=vsm_developer --password \
+  --database="$ODS_DATABASE" \
+  --execute="SELECT UserID, Username, RoleType FROM UserAccount WHERE Username='sa_amy';"
+```
+
+Expect one `sa_amy` row with `RoleType` equal to `Service Advisor`. Record its actual `UserID`;
+do not assume a fixture ID. If the row is absent or different, check the selected
+database and step 3's output before continuing. No employee insert or update is
+needed. Fresh GUI setup already provisions Amy's reviewed access and delegations.
+
+Edit the nine authentication settings in **`web/.env.local`**, preserving the
+MySQL settings above. Replace existing entries rather than appending duplicate
+keys. This is a **placeholder example**, not working credentials:
+
+```dotenv
+WORKFLOW_AUTH_ISSUER=https://YOUR_TENANT_DOMAIN/
+WORKFLOW_AUTH_AUDIENCE=https://vsm.example/api
+WORKFLOW_AUTH_JWKS_URL=https://YOUR_TENANT_DOMAIN/.well-known/jwks.json
+WORKFLOW_AUTH_SUBJECTS_JSON='{"auth0|EXAMPLE_ONLY":903}'
+OIDC_CLIENT_ID="REPLACE_WITH_REGULAR_WEB_APP_CLIENT_ID"
+OIDC_CLIENT_SECRET="REPLACE_WITH_REGULAR_WEB_APP_CLIENT_SECRET"
+OIDC_APP_URL=https://localhost:3000
+OIDC_REDIS_URL="redis://default:REPLACE_WITH_GENERATED_PASSWORD@127.0.0.1:16379/0"
+OIDC_SESSION_SECRET="REPLACE_WITH_GENERATED_64_HEX_KEY"
+```
+
+- Use the exact discovered issuer and `jwks_uri`, even if they differ from the
+  example paths, and the API Identifier from step 4b as the audience.
+- Replace `auth0|EXAMPLE_ONLY` with the complete provider subject and `903` with
+  the integer returned by the lookup. `903` is illustrative, not Amy's assumed ID.
+  JSON keys use double quotes; employee IDs are numbers, not quoted strings.
+  The single quotes around the whole JSON value are dotenv quoting. Mapping
+  only this one subject is enough for the first Amy login.
+- Copy the three values from the private `browser-session.env` file into the
+  corresponding settings. The generated session key is exactly 64 hex characters;
+  the Redis URL contains the generated Redis password, not a MySQL password.
+- The client secret belongs to the Regular Web Application; it is not the
+  provider user's password. Keep all secrets server-side, outside `NEXT_PUBLIC_*`.
+  Keep `.env.local` owner-only and ignored by Git. Do not publish it or screenshots
+  of it; do not `source` it as a shell script.
+
+The [required-variable reference](web-authentication.md#required-authentication-variables)
+explains all nine settings. Provider roles and email addresses do not grant shop
+permissions: the mapped employee's current database role and delegations do.
+
+### 4d. Start Next.js and sign in as Amy
+
+In the **original Terminal**, from the repository root:
 
 ```bash
 (cd web && MYSQL_SOCKET_PATH="$DEV_SOCKET" npm run auth:check)
+```
+
+Before starting Next.js, expect all nine checker entries to be `ok` and a
+nonempty subject map. `auth:check` checks syntax only; it does not contact the
+provider, Redis or MySQL, or validate the employee mapping and grants.
+
+Once the check passes, start the application:
+
+```bash
 (cd web && MYSQL_SOCKET_PATH="$DEV_SOCKET" npm run dev -- --experimental-https)
 ```
 
-Open `https://localhost:3000/dashboard`, trust the development certificate and
-sign in. `auth:check` validates configuration syntax, not connectivity or grants.
+Open `https://localhost:3000/dashboard` and trust the local development certificate
+if prompted. Keep the exact `localhost` hostname and HTTPS scheme. Select **Sign
+In** and enter the **provider user's email and password from step 4b** on Auth0's
+page. The callback returns you to the dashboard as the mapped Amy employee.
+Do not enter `sa_amy` or the `shop_service` password into that form.
 Restart Next.js after environment changes. For other transports and operational
 settings, use the [web configuration reference](../web/README.md#configuration).
 If starting through an IDE or another launcher, supply the same printed
 `DEV_SOCKET` as its `MYSQL_SOCKET_PATH`; never substitute `/tmp/mysql.sock`.
+
+### First-login verification
+
+- [ ] Redis returned `PONG` on port 16379 and is still running.
+- [ ] The selected ODS contains Amy's `Service Advisor` row, and the map uses its
+  actual integer ID and the new provider user's complete subject.
+- [ ] `auth:check` reports all nine settings as `ok`; Next.js started over HTTPS.
+- [ ] Sign in redirects to the intended tenant and returns to the registered
+  callback on `https://localhost:3000` without an authentication error.
+- [ ] In the same signed-in browser, opening
+  `https://localhost:3000/api/auth/session` returns `authenticated: true`.
+  This endpoint confirms a session; it does not return the employee's name/role.
+- [ ] The dashboard and appointments page load their protected data successfully
+  (check the browser Network panel for successful API responses). A session alone
+  does not prove database access. Amy's Service Advisor role does not grant the
+  manager-only audit/history readers; a denial there is expected.
+- [ ] **Sign Out** clears the local session; revisiting a protected page requires
+  authentication. The provider may retain its own login session and offer SSO.
+
+These checks require no business-data changes. Continue with reporting in step 5
+after first login works.
+
+### First-login troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Redis cannot bind port 16379 | An existing process may own it. Do not stop someone else's service. Select another unused port in your new private `redis.conf` and matching `OIDC_REDIS_URL`, then restart your Redis and Next.js. |
+| Redis connection refused, authentication failed or unsupported command | Confirm your Redis is running, version is 6.2+, port matches and `--askpass PING` returns `PONG` with its generated password. Recopy its private URL if needed. |
+| Authentication unavailable / checker has missing or invalid entries | Complete all nine settings in `web/.env.local`, use exactly 64 hex characters for the session key, and restart Next.js. A syntax pass alone does not prove connectivity. |
+| Auth0 callback or logout URL mismatch | Save the exact HTTPS URLs in step 4b. Use `localhost`, port 3000 and the same origin in the browser and `OIDC_APP_URL`; do not substitute HTTP or `127.0.0.1`. |
+| Next.js starts on port 3001 instead | Port 3000 is occupied. Stop this newly started Next.js instance, make port 3000 available without interrupting another person's service, and restart. A different port requires updating the canonical origin and both provider URLs together. |
+| Provider rejects the user or no connection is available | Enable the user's database connection for this Regular Web Application. Use the provider user's credentials, not SQL demo credentials. |
+| Callback fails after provider login | Recheck the API Identifier/audience, RFC 9068 access-token profile, 900-second lifetime, RS256 ID tokens and Client Secret (Basic). Issuer and JWKS must match discovery from the same tenant; the audience is not the Client ID. |
+| Login succeeds but employee access is denied | Verify the full subject prefix and numeric `UserID` against this ODS. An empty map authorizes nobody. Check setup's role/delegation results; provider email or groups do not provision employee permissions. |
+| Session exists but dashboard data fails | Check `shop_service`'s step-3 password, the selected ODS and the original `DEV_SOCKET`. Redis/provider passwords do not authenticate MySQL. A valid browser session does not establish database authorization. |
+| Redirect loop or missing session cookie | Trust the development HTTPS certificate, use the canonical origin, keep Redis running and restart Next.js after configuration changes. Secure cookies require HTTPS. |
+
+For diagnostics that withhold secret values and the full session/security
+contract, use the [authentication troubleshooting reference](web-authentication.md#check-configuration-and-troubleshoot-login).
 
 ## 5. Install the separate reporting database
 
