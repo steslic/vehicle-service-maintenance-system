@@ -363,3 +363,5 @@ requires a currently completed appointment.
 provides `sp_OverrideRepairCompletion` with a mandatory recorded reason. Generic
 repair status changes cannot complete repairs; the dedicated override leaves
 stock and parts usage unchanged.
+
+Fresh-build regional financial support is documented in [regional reporting](docs/regional-financial-reporting.md). Existing ODS/reporting schemas and warehouse files do not receive automatic updates.

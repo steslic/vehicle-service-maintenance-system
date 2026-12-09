@@ -138,7 +138,8 @@ def apply_sweep(warehouse,snapshot,*,full=False):
 
 def financial_rows(warehouse):
     return warehouse.execute('SELECT q.QuarterKey,q.RegionKey,r.RegionCode,r.RegionName,q.InvoiceCount,'
-        'q.InvoiceRevenue,q.UsageCount,q.CapturedPartsCost,q.CapturedPartsSalesValue '
+        'q.InvoiceRevenue,q.UsageCount,q.CapturedPartsCost,q.CapturedPartsSalesValue,'
+        'q.ActualLaborCost,q.CompletedRepairCount,q.MissingLaborCostCount,q.CapturedPartsSpread,q.ActivityContribution '
         'FROM analytics.QuarterlyActivity q JOIN analytics.DimRegion r USING (RegionKey) '
         'ORDER BY q.QuarterKey,q.RegionKey').fetchall()
 
@@ -161,10 +162,10 @@ def publish_financials(reporting,warehouse,snapshot,checkpoint):
         reporting.run('DELETE FROM QuarterlyFinancials;')
         if rows:
             values=[]
-            for quarter,region,code,name,invoices,revenue,usage,cost,sales in rows:
+            for quarter,region,code,name,invoices,revenue,usage,cost,sales,labor,repairs,missing,spread,contribution in rows:
                 year=quarter//10 if quarter else None
                 q=quarter%10 if quarter else None
-                items=[quarter,region,year,q,code,name,invoices,revenue,usage,cost,sales,None,checkpoint['revision'],stamp]
+                items=[quarter,region,year,q,code,name,invoices,revenue,usage,cost,sales,labor,repairs,missing,spread,contribution,checkpoint['revision'],stamp]
                 values.append('('+','.join('NULL' if value is None else literal(value) for value in items)+')')
             reporting.run('INSERT INTO QuarterlyFinancials VALUES '+','.join(values)+';')
         reporting.run('DELETE FROM FinancialPublication;')

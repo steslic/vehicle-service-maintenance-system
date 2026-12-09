@@ -20,8 +20,8 @@ from service_provisioning import ProvisioningError
 class GuiSetupPolicyTests(unittest.TestCase):
     def test_reviewed_policy_contains_no_numeric_ids_or_extra_procedures(self):
         policy,tables,procedures=setup_gui.load_gui_policy(ROOT,load_contract(ROOT/'sql'))
-        self.assertEqual(len(procedures),33)
-        self.assertEqual(sum(len(person['procedures']) for person in policy['employees'].values()),57)
+        self.assertEqual(len(procedures),35)
+        self.assertEqual(sum(len(person['procedures']) for person in policy['employees'].values()),59)
         self.assertEqual(set(policy['employees']['tech_ben']['procedures']),{'sp_SetRepairStatus','sp_CompleteRepair'})
         self.assertNotIn('sp_ListAuditTrail',procedures)
         self.assertTrue({'Email','Phone','VIN'} <= set().union(*tables.values()))

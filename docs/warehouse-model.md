@@ -4,8 +4,9 @@ The DuckDB `analytics` schema stores the dimensional model in the selected
 warehouse file. The [intraday sweep/publication workflow](warehouse-sweeps.md)
 uses this model, transactional checkpoints and separate financial MySQL tables.
 It preserves the GUI, ODS, appointment tables in DuckDB and
-`vsm_dev_reporting_dec6.AppointmentCounts`. The selected ODS remains
-`vsm_dev_operational`, matching the GUI and appointment refresh.
+the selected reporting database's `AppointmentCounts`. Select a fresh ODS matching the GUI and appointment refresh; see the
+[regional model and fresh-install commands](regional-financial-reporting.md).
+The installed ODS/reporting databases and warehouse are not upgraded.
 
 Use the authoritative [initial and recurring sweep command](installation.md#intraday-sweeps-and-financial-publication)
 and [DuckDB query command](installation.md#dimensional-warehouse-queries).
@@ -31,7 +32,7 @@ not a new accounting recognition policy.
 | Captured parts sales value | Same usage eligibility; `QuantityUsed * UnitSellingPriceAtTimeOfUse` | Repair completion date |
 | Captured parts spread | Captured parts sales value minus captured parts cost | Repair completion date; a parts valuation spread, never total profit |
 | Recorded labor hours | Sum non-NULL `Repair.LaborHours` for completed repairs; report missing-hour count alongside it | Repair completion date |
-| Actual labor cost | Unavailable; all `FactRepair.ActualLaborCost` values are SQL `NULL` | No labor expense can currently be calculated |
+| Actual labor cost | Manager-approved `Repair.ActualLaborCost`; completed repairs only; preserve NULL and genuine zero | Repair completion date |
 
 The invoice definition matches the existing GUI dashboard. Finalization is
 immutable and requires header total = sum of invoice line totals. The quarter
@@ -77,7 +78,7 @@ value is **not** an additional component to add to invoice revenue.
 | `DimAppointment` | One source appointment, including non-completed statuses | `AppointmentKey=AppointmentID`; source vehicle/customer IDs and booking timestamp/status |
 | `DimPart` | One current source part label, plus the Unknown member | `PartKey=PartID`; `SourcePartID`, number, name; Unknown key 0 |
 | `DimDate` | One calendar day from the minimum to maximum extracted event date, plus Unknown | Deterministic `YYYYMMDD` key, full date, year/quarter/month/day and `QuarterKey=year*10+quarter`; Unknown 0 |
-| `DimRegion` | One approved region definition; currently only Unknown | Key 0, code `UNKNOWN`, explicit missing-source assignment basis |
+| `DimRegion` | One immutable ODS Region definition; Unknown key 0 plus approved service regions | `RegionKey=RegionID`, unique code, name; appointment service-geography basis |
 | `LoadState` | The current analytical generation and applied snapshot's metadata | UUID referenced by all facts; schema version/hash, source UUID/database, UTC clocks, source counts and reconciled totals |
 
 One appointment can have multiple repairs, each with multiple usage rows and
@@ -92,57 +93,57 @@ All fact/dimension keys have PK/UNIQUE constraints. The
 [current model](warehouse-sweeps.md#current-model-and-transaction-boundaries)
 checks cross-table relationships inside each transaction. A fact joined to its date,
 region, part or appointment dimensions cannot multiply rows.
-`QuarterlyInvoiceRevenue` and `QuarterlyPartsActivity` aggregate their own facts
+`QuarterlyInvoiceRevenue`, `QuarterlyPartsActivity` and `QuarterlyLaborActivity` aggregate their own facts
 before `QuarterlyActivity` combines them by quarter and region. This preserves
 totals, but the different date/eligibility bases still make it contextual activity,
 not a matched income/profit statement. Never sum invoice measures after drilling
-to individual usage rows. The query examples deliberately expose no total-profit
-or profit-margin calculation.
+to individual usage rows. `ActivityContribution` is invoice value less captured parts and recorded labor
+expenses on these distinct event-date bases. Missing labor cost in any completed
+repair suppresses both aggregate labor cost and contribution for that group.
+`CompletedRepairCount` and `MissingLaborCostCount` expose coverage; zero repairs
+means zero labor expense. This contextual measure excludes overhead and other
+uncaptured expenses; it is neither net profit nor a matched income statement.
 
 Monetary inputs are selected from MySQL as decimal **strings**, bound into typed
 DuckDB staging columns and never converted through binary floating point.
 Invoice/unit amounts use `DECIMAL(18,2)`, extended parts amounts
-`DECIMAL(28,2)`, aggregate monetary outputs `DECIMAL(38,2)`, and labor hours
+`DECIMAL(28,2)`, aggregate monetary outputs `DECIMAL(38,2)`, labor expense in the fact `DECIMAL(28,2)`, and labor hours
 `DECIMAL(7,2)`. Integer quantities are cast to decimal before multiplication.
 JSON reconciliation amounts are strings too.
 
-## Missing source data and smallest justified next steps
+## Service attribution and approved labor expense
 
-There is no shop/site/location entity or geographic address/region on Customer,
-Vehicle, Technician or ServiceAppointment. Customer/vehicle relationships support
-traceability only, not geographic classification. Phone area codes, email,
-technician names and the university's location are not geographic assignments.
-Every current fact therefore joins to the explicit Unknown region. Missing
-optional finalization dates use date key 0; a missing part label uses part key 0
-while retaining `SourcePartID`. Missing vehicle lookup retains the appointment
-and a NULL customer reference. Required business dates/keys and eligible repair
-completion timestamps fail validation instead of silently losing facts.
+The ODS now supplies immutable `Region` definitions and an appointment `RegionID`
+foreign key, default 0 (Unknown). Only Unknown is seeded. An authorized schema
+owner supplies the approved reference list; no geography is inferred from names,
+phone numbers, customer residence or technician residence. Managers use the
+metadata-driven appointment editor to record or correct the service geography,
+including closed appointments. Every related fact follows that assignment;
+reassignment deliberately restates prior regional groups on the next sweep.
+The assignment and its reason enter appointment temporal history and audit.
 
-No labor pay rate or actual labor expense is present in Repair, Technician or
-their histories. Hours and labor line-item selling prices cannot supply it.
-The smallest source addition would be an approved nullable actual labor-cost
-amount captured at repair completion, mirrored in repair history and protected
-through the completion/override procedures, audit and tests. A historical cost
-rate plus the actual hours it applies to is another option; a current wage lookup
-would not preserve history. The cost basis (payroll, burdened, contractor, etc.)
-must be agreed first.
+`Repair.ActualLaborCost DECIMAL(10,2)` is a nullable approved total direct labor
+expense, not a customer labor charge and not a live wage-rate calculation.
+The recorded amount is its historical snapshot: later technician/catalog changes
+cannot reprice it. A Manager uses the existing shared repair editor to record or
+correct it with a reason. Cost-only corrections preserve all other repair fields,
+including original labor hours and completion provenance. Cancelled repairs
+cannot receive corrections. Repair history and audit retain before/after amounts
+and correction reasons; normal advisor/technician reads omit internal expense.
 
-For region, first choose whether the business means service-shop geography or
-customer geography. The smallest initial solution is an approved external
-appointment-to-region mapping, fixed for the service event, plus a reviewed
-region reference list; this need not change the ODS. If maintained operationally,
-an effective-dated location/region reference and assignment captured by authorized
-procedures/history would require a separately approved source change. No such
-mapping, cost fields or ODS/grant changes are implemented by this milestone.
-Even after adding labor expense, missing overhead/other expenses would still
-prevent a claim of total profit.
+A completed repair with missing cost remains a fact with NULL cost. Deliberate
+zero is stored as 0.00. Completion still permits missing cost. No fictional
+expense is added to ordinary fresh-build sample rows. A partial known-cost sum
+is available in reconciliation, alongside the missing-cost count; quarterly
+reportable expense/contribution remains NULL until all repairs in that group
+have approved amounts. See the full [business rules](regional-financial-reporting.md).
 
 ## Snapshot, transactions and existing files
 
 `load_warehouse.py` holds the DuckDB writer lock from before extraction through
 loading; competing CLI writers fail rather than publish an older overlapping
 snapshot later. It opens one MySQL session and one `WITH CONSISTENT SNAPSHOT,
-READ ONLY` transaction for all seven InnoDB sources: ServiceAppointment, Vehicle,
+READ ONLY` transaction for all eight InnoDB sources: Region, ServiceAppointment, Vehicle,
 Invoice, InvoiceLineItem, Repair, PartsUsage and Part. Independent source totals
 are queried in the **same read view**. No histories are joined into live facts,
 which would repeat versions. Source DDL must not change during extraction.
@@ -154,16 +155,9 @@ state. Empty sources are valid and retain Unknown members. Reruns replace the
 current full dimensional snapshot and capture updates/deletes without adding
 duplicate facts; load IDs/clocks change while unchanged source metrics do not.
 
-The installed `warehouse/appointments.duckdb` was inspected before simplification:
-it used model version 1 and contained 17 appointment rows plus 3 invoice, 7 repair
-and 9 usage facts. After a complete rehearsal on a private copy and explicit user
-approval, it was transitioned to the current model (internal version 2). All
-stored business rows, source binding, original LoadID, snapshot metadata and
-quarterly view results were preserved; only schema version/definition/catalog
-metadata changed alongside relationship enforcement. The original file and a
-comparison manifest are retained under ignored `warehouse/backups/`. No MySQL
-data or grants changed. This was one-time local maintenance, not a runtime
-compatibility path.
+This change is fresh-build only. No installed MySQL database, account/grant,
+warehouse file or migration/history artifact was modified. Existing version 2
+warehouse files are incompatible and refused; create a new file for version 3.
 
 The loader reuses the source-identity format, manages only `analytics`, and
 preserves existing main tables and unrelated schemas. Appointment refresh/publication continues independently;
@@ -181,7 +175,7 @@ dependencies cause refusal and rollback. There is no force/reset/CASCADE path
 or automatic migration. A separately reviewed transition is required instead
 of deleting the file.
 
-Only the current model is supported; its internal schema version is 2. Fresh
+Only the current model is supported; its internal schema version is 3. Fresh
 offline full loads and first sweeps both create this same model directly.
 The managed schema can be replaced only when its
 stored SQL definition hash and live catalog signature match. LoadState records
@@ -201,7 +195,7 @@ From the repository root, with the dependency installed through
 .venv-warehouse/bin/python -B -m unittest discover -s tests -p 'test_warehouse*.py' -v
 ```
 
-All 23 warehouse tests passed (8 dimensional tests, 6 appointment prototype tests
+Historical baseline verification (December 5, before regional support): all 23 warehouse tests passed (8 dimensional tests, 6 appointment prototype tests
 and 9 sweep/publication tests) on December 5, 2026 with DuckDB 2.0.1, MySQL 26.7.0
 and Python 3.14.2. The additional 5 reporting setup tests also passed. See the
 [intraday verification results](warehouse-sweeps.md#disposable-verification).

@@ -84,9 +84,9 @@ def main():
         if args.gui_setup:
             if 'GUI SETUP SUCCESS:' not in build.stdout:
                 raise RuntimeError('GUI setup did not verify complete readiness')
-            print('Fresh GUI setup: production command verified all metadata, 33 EXECUTEs and 57 exact delegations.', flush=True)
+            print('Fresh GUI setup: production command verified all metadata, 35 EXECUTEs and 59 exact delegations.', flush=True)
         else:
-            print("Private MySQL schema: built from unchanged production SQL; 52 assertions and schema contract passed.", flush=True)
+            print("Private MySQL schema: built from current fresh-build SQL; 54 assertions and schema contract passed.", flush=True)
 
         advisor_password = uuid.uuid4().hex
         manager_password = uuid.uuid4().hex

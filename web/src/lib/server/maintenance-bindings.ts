@@ -1,6 +1,7 @@
 import "server-only";
 // Reviewed identifiers and typed parameter order. Catalog data cannot expand these.
 export const maintenanceSchemas = {
+  regions: {table:"Region", id:"RegionID", columns:{regionId:"RegionID",regionCode:"RegionCode",regionName:"RegionName"}},
   "customers": {
     "table": "Customer",
     "id": "CustomerID",
@@ -53,6 +54,7 @@ export const maintenanceSchemas = {
     "id": "AppointmentID",
     "columns": {
       "appointmentId": "AppointmentID",
+      "regionId": "RegionID",
       "technicianId": "TechnicianID",
       "appointmentDateTime": "AppointmentDateTime",
       "serviceRequestDescription": "ServiceRequestDescription",
@@ -454,13 +456,15 @@ export const maintenanceOperations = {
       "invoiceLineItemId"
     ],
     "result": "InvoiceLineItemID"
-  }
+  },
+  sp_SetAppointmentRegion: {resource:"appointments", mode:"edit", fields:["regionId","reason"], keys:["appointmentId"],result:"AppointmentID"},
+  sp_RecordRepairLaborCost: {resource:"repairs", mode:"edit", fields:["actualLaborCost","reason"], keys:["repairId"],result:"RepairID"},
 } as const;
 export type MaintenanceResource = keyof typeof maintenanceSchemas;
 export type MaintenanceOperation = keyof typeof maintenanceOperations;
 
 /** Additional read-only projections share the metadata-authored grid. */
-export const readOnlyResources: readonly MaintenanceResource[] = ["parts-usage", "service-history", "workload", "accounts"];
+export const readOnlyResources: readonly MaintenanceResource[] = ["parts-usage", "service-history", "workload", "accounts", "regions"];
 export function maintenanceKeyFields(resource: MaintenanceResource): string[] {
   if (resource === "estimate-lines") return ["estimateId", "lineNumber"];
   if (resource === "service-history") return ["vehicleId", "repairId", "partId"];

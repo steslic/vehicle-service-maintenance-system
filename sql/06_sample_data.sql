@@ -3,6 +3,7 @@
 -- Historical audit evidence retains unknown sessions/diagnostics. No operational identity bypass.
 
 USE vehicle_service_maintenance;
+INSERT INTO Region (RegionID,RegionCode,RegionName) VALUES (0,'UNKNOWN','Unknown');
 
 SET @fixture_clock = UTC_TIMESTAMP();
 
@@ -438,6 +439,18 @@ INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VA
 ('gui_detail_repairs','vehicleId','{"label":"Vehicle ID","kind":"integer","grid":false}',15),
 ('gui_detail_repairs','technicianId','{"label":"Technician ID","kind":"integer","grid":false}',16),
 ('gui_detail_parts','availability','{"label":"Availability","kind":"text","grid":true}',5);
+INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VALUES
+('gui_action','sp_SetAppointmentRegion','{"label":"Record service region","form":"gui_form_service_region"}',1),
+('gui_action','sp_RecordRepairLaborCost','{"label":"Record internal labor expense","form":"gui_form_labor_cost"}',2),
+('gui_form_service_region','regionId','{"label":"Service region","kind":"record","required":true,"min":0,"max":2147483647,"reference":"regions"}',1),
+('gui_form_service_region','reason','{"label":"Assignment or correction reason","kind":"text","required":true,"maxLength":500}',2),
+('gui_form_labor_cost','actualLaborCost','{"label":"Approved total internal labor cost (blank means unknown)","kind":"decimal","required":false,"min":0,"max":99999999.99}',1),
+('gui_form_labor_cost','reason','{"label":"Expense basis or correction reason","kind":"text","required":true,"maxLength":500}',2),
+('gui_manage','regions','{"title":"Approved service regions"}',1),
+('gui_manage_regions','regionId','{"label":"Region ID","kind":"integer"}',1),
+('gui_manage_regions','regionCode','{"label":"Region code","kind":"text"}',2),
+('gui_manage_regions','regionName','{"label":"Region name","kind":"text"}',3),
+('gui_manage_appointments','regionId','{"label":"Service region ID","kind":"integer"}',20);
 -- END GUI METADATA
 
 INSERT INTO `UserRolePolicy` (`RoleType`, `RequiresTechnician`) VALUES
@@ -826,6 +839,12 @@ JOIN RoleProcedurePermission p ON p.ProcedureName=t.ProcedureName;
 
 SET timestamp = 0;
 
+INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VALUES
+('procedure_name','sp_RecordRepairLaborCost','Record approved internal repair labor expense',34),
+('procedure_name','sp_SetAppointmentRegion','Record geographic service attribution',35);
+INSERT INTO RoleProcedurePermission (RoleType,ProcedureName) VALUES
+('Manager','sp_RecordRepairLaborCost'),('Manager','sp_SetAppointmentRegion');
+
 SET @history_snapshot_at = UTC_TIMESTAMP(6);
 
 INSERT INTO `CustomerHistory` (`CustomerID`, `Name`, `Phone`, `Email`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
@@ -843,11 +862,11 @@ SELECT `PartID`, `PartNumber`, `PartName`, `QuantityOnHand`, `UnitCost`, `UnitSe
 INSERT INTO `UserAccountHistory` (`UserID`, `Username`, `Name`, `RoleType`, `TechnicianID`, `RoleIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
 SELECT `UserID`, `Username`, `Name`, `RoleType`, `TechnicianID`, `RoleIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `UserAccount`;
 
-INSERT INTO `ServiceAppointmentHistory` (`AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `StatusIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
-SELECT `AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `StatusIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `ServiceAppointment`;
+INSERT INTO `ServiceAppointmentHistory` (`AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `RegionID`, `StatusIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
+SELECT `AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `RegionID`, `StatusIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `ServiceAppointment`;
 
-INSERT INTO `RepairHistory` (`RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
-SELECT `RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `Repair`;
+INSERT INTO `RepairHistory` (`RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `ActualLaborCost`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
+SELECT `RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `ActualLaborCost`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `Repair`;
 
 INSERT INTO `RepairEstimateHistory` (`EstimateID`, `AppointmentID`, `CreatedByUserID`, `ApprovedByUserID`, `EstimateDate`, `Status`, `TotalAmount`, `ApprovalDateTime`, `StatusIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
 SELECT `EstimateID`, `AppointmentID`, `CreatedByUserID`, `ApprovedByUserID`, `EstimateDate`, `Status`, `TotalAmount`, `ApprovalDateTime`, `StatusIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `RepairEstimate`;

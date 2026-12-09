@@ -3,7 +3,7 @@ import policy from "./read-policy.json";
 import { ApiError } from "./api-errors";
 
 export type ReadResource = "maintenance" | "catalog-maintenance" | "appointments" | "appointment-options" | "dashboard" | "repairs" | "parts" | "invoices" | "metadata" | "audit" | "history"
-  | "customers" | "vehicles" | "technicians" | "estimates" | "estimate-lines" | "invoice-lines" | "parts-usage" | "service-history" | "workload" | "accounts";
+  | "regions" | "customers" | "vehicles" | "technicians" | "estimates" | "estimate-lines" | "invoice-lines" | "parts-usage" | "service-history" | "workload" | "accounts";
 export type ReadScope = "shop" | "assigned" | "workflow";
 export type ReadAccess<R extends ReadResource = ReadResource> = Readonly<{ userId: number; resource: R }>;
 
@@ -11,7 +11,7 @@ export type ReadAccess<R extends ReadResource = ReadResource> = Readonly<{ userI
 const supported: Record<ReadResource, readonly ReadScope[]> = {
   maintenance: ["shop"], "catalog-maintenance": ["shop"], appointments: ["shop", "assigned"], "appointment-options": ["shop"], dashboard: ["shop"], metadata: ["workflow"], audit: ["shop"], history: ["shop"],
   repairs: ["shop", "assigned"], parts: ["shop"], invoices: ["shop"],
-  customers: ["shop"], vehicles: ["shop"], technicians: ["shop"], estimates: ["shop"],
+  regions: ["shop"], customers: ["shop"], vehicles: ["shop"], technicians: ["shop"], estimates: ["shop"],
   "estimate-lines": ["shop"], "invoice-lines": ["shop"], "parts-usage": ["shop"],
   "service-history": ["shop"], workload: ["shop"], accounts: ["shop"],
 };

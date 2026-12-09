@@ -1,8 +1,8 @@
 -- Power BI-style pulls read only the separate MySQL reporting database.
 SELECT CalendarYear,CalendarQuarter,RegionCode,RegionName,InvoiceCount,
        FinalizedInvoiceValue,PartsUsageCount,CapturedPartsCost,CapturedPartsSalesValue,
-       CapturedPartsSalesValue-CapturedPartsCost AS CapturedPartsSpread,
-       ActualLaborCost,WarehouseRevision,PublishedUTC
+       CapturedPartsSpread,
+       ActualLaborCost,CompletedRepairCount,MissingLaborCostCount,ActivityContribution,WarehouseRevision,PublishedUTC
 FROM vsm_dev_reporting_dec6.QuarterlyFinancials
 ORDER BY QuarterKey,RegionKey;
 

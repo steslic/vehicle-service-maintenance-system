@@ -80,7 +80,7 @@ export class GuiCatalog {
         result.min = data.min; result.max = data.max;
       }
       if (result.kind === "record") {
-        if (!["customers", "vehicles", "technicians", "appointments", "estimates", "invoices", "parts"].includes(String(data.reference))) invalidGui();
+        if (!["customers", "vehicles", "technicians", "appointments", "estimates", "invoices", "parts", "regions"].includes(String(data.reference))) invalidGui();
         result.reference = data.reference as InputField["reference"];
         if (result.reference === "parts") result.optionsPath = "/api/maintenance/options";
       }

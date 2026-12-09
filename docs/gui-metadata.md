@@ -297,3 +297,25 @@ configuration blanked. They never access the configured development database.
 Native identity, role, SQL and action execution are covered by the real disposable
 MySQL/Redis/OIDC integration tests. CI runs both layers, installing the pinned
 Playwright Chromium build and its system dependencies.
+
+## Service geography and approved labor expense
+
+Fresh builds register `sp_SetAppointmentRegion` and `sp_RecordRepairLaborCost`
+as ordinary metadata-driven maintenance actions. Existing edit actions retain
+their order. The shared `MetadataForm` renders a paginated approved-region lookup,
+a nullable decimal total expense and required correction/basis reasons. Region 0
+is a valid Unknown choice; blank expense is unknown and 0.00 is deliberate zero.
+SQL validates region existence and exact expense precision independently.
+
+Only Managers receive the two procedure entitlements/delegations. Narrow
+correction actions remain available for closed appointments and completed repairs;
+other terminal-state edits remain sealed. Cancelled repairs reject cost changes.
+The approved Region reference list is read-only in the GUI; definitions are
+configured by the schema owner and cannot be relabeled/deleted.
+
+Expense is absent from advisor/technician record projections. Native advisors
+receive explicit nonexpense Repair column reads and technicians retain their
+existing restricted view. Manager-only history/audit projections include
+`ActualLaborCost` and `RegionID`; database history records the correction reason.
+New read profiles grant only these reviewed columns, without generic business DML.
+OIDC, Redis sessions and authentication implementation are unchanged.

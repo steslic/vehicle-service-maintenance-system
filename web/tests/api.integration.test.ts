@@ -34,6 +34,11 @@ import { getDatabasePool, closeDatabasePool } from "../src/lib/server/db";
 import { historySources } from "../src/lib/server/history-sources";
 import { administrator, apiRequest, book, issuer, manager, native, scalar, startFixture, stopFixture, technician, token } from "./support/api-fixture";
 
+
+import {GET as maintenanceRead,POST as maintenanceWrite} from "../src/app/api/maintenance/[resource]/route";
+import {GET as regionOptions} from "../src/app/api/maintenance/options/route";
+import type {MaintenanceScreen} from "../src/lib/maintenance-contract";
+
 const servicePolicy = JSON.parse(readFileSync(new URL("../../scripts/service-access-policy.json", import.meta.url), "utf8")) as {
   common: Record<string, string[]>; profiles: Record<string, Record<string, string[]>>;
 };
@@ -1560,5 +1565,48 @@ describe("metadata-driven operational details and forms", () => {
     expect(action.label).toBe("Finalize invoice"); expect(action.confirmation).toBe(true);
     expect((await presented(detail, action)).status).toBe(200);
     expect((await detailData("invoices", invoice, "advisor")).workflow.actions).toEqual([]);
+  });
+});
+
+
+describe("regional metadata and internal labor expense through authenticated APIs",()=>{
+  const context=(resource:string)=>({params:Promise.resolve({resource})});
+  async function screen(resource:string,key:number,subject="manager"):Promise<MaintenanceScreen> {
+    const response=await maintenanceRead(await apiRequest(`maintenance/${resource}?key=${key}`,subject),context(resource));
+    expect(response.status).toBe(200);return response.json();
+  }
+  it("offers Manager-only expense correction on completed work, validates exact money and audits the snapshot",async()=>{
+    const {appointment,repair}=await openRepair();
+    await applied("sp_CompleteRepair","Repair",repair,{technicianId:1,parts:[]},"technician");
+    const managerScreen=await screen("repairs",repair);
+    const expense=managerScreen.actions.find(action=>action.fields.some(field=>field.key==="actualLaborCost"))!;
+    expect(expense).toBeTruthy();expect((await screen("repairs",repair,"advisor")).actions).toEqual([]);
+    const request=(parameters:Record<string,unknown>,subject="manager")=>apiRequest("maintenance/repairs",subject,{key:String(repair),actionId:expense.id,parameters});
+    expect((await maintenanceWrite(await request({actualLaborCost:"1.001",reason:"Bad precision"}),context("repairs"))).status).toBe(400);
+    expect((await maintenanceWrite(await request({actualLaborCost:"12.37",reason:"Approved direct expense"},"advisor"),context("repairs"))).status).toBe(403);
+    expect((await maintenanceWrite(await request({actualLaborCost:"12.37",reason:"Approved direct expense"}),context("repairs"))).status).toBe(200);
+    expect(await scalar("SELECT ActualLaborCost FROM Repair WHERE RepairID=?",[repair])).toBe("12.37");
+    const response=await history(await apiRequest(`history?entityType=Repair&recordId=${repair}`,"manager"));
+    expect(response.status).toBe(200);const versions=await response.json();
+    expect(versions.records.some((row:{newValue:Record<string,unknown>})=>Number(row.newValue.ActualLaborCost)===12.37)).toBe(true);
+    expect((await history(await apiRequest(`history?entityType=Repair&recordId=${repair}`,"advisor"))).status).toBe(403);
+    const advisorScreen=await screen("repairs",repair,"advisor");expect(advisorScreen.record).not.toHaveProperty("actualLaborCost");
+    const tech=await recordDetail(await apiRequest(`records/repairs/${repair}`,"technician"),{params:Promise.resolve({resource:"repairs",recordId:String(repair)})});
+    expect(JSON.stringify(await tech.json())).not.toContain("ActualLaborCost");
+    expect(await scalar("SELECT Status FROM ServiceAppointment WHERE AppointmentID=?",[appointment])).toBe("In Progress");
+  });
+  it("uses approved region lookups and can correct closed service geography without reopening work",async()=>{
+    const appointment=await book();
+    await applied("sp_SetServiceAppointmentStatus","ServiceAppointment",appointment,{status:"Cancelled",cancellationReason:"Private regional fixture"});
+    const current=await screen("appointments",appointment);
+    const action=current.actions.find(action=>action.fields.some(field=>field.key==="regionId"))!;
+    expect(action).toBeTruthy();expect((await screen("appointments",appointment,"advisor")).actions).toEqual([]);
+    const choices=await regionOptions(await apiRequest("maintenance/options?resource=regions","manager"));
+    expect(choices.status).toBe(200);expect((await choices.json()).records).toContainEqual(expect.objectContaining({value:0}));
+    expect((await regionOptions(await apiRequest("maintenance/options?resource=regions","technician"))).status).toBe(403);
+    const response=await maintenanceWrite(await apiRequest("maintenance/appointments","manager",{key:String(appointment),actionId:action.id,parameters:{regionId:0,reason:"No location evidence"}}),context("appointments"));
+    expect(response.status).toBe(200);expect(await scalar("SELECT Status FROM ServiceAppointment WHERE AppointmentID=?",[appointment])).toBe("Cancelled");
+    const invalid=await maintenanceWrite(await apiRequest("maintenance/appointments","manager",{key:String(appointment),actionId:action.id,parameters:{regionId:999,reason:"Invalid reference"}}),context("appointments"));
+    expect(invalid.status).toBe(400);
   });
 });

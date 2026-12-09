@@ -27,10 +27,10 @@ export type HistoryVersion = {
   previousValue: ChangeValues | null; newValue: ChangeValues;
   closure: { operation: string | null; timestamp: string; actor: { userId: number } | null } | null;
 };
-// Defense in depth: never display arbitrary JSON, errors, contacts, or financial payloads.
+// Manager-only audit: display only reviewed fields; exclude arbitrary JSON, errors, contacts and customer prices.
 export const displayedChangeKeys = ["Status", "AppointmentDateTime", "EstimatedDuration", "CompletionDateTime", "QuantityOnHand", "QuantityUsed", "CompletionMode",
   "CustomerID", "VehicleID", "Make", "Model", "Year", "TechnicianID", "ActiveStatus", "PartID", "MinimumInventoryLevel", "AppointmentID", "CancellationDate",
-  "RepairID", "RepairDateTime", "RepairType", "LaborHours", "EstimateID", "EstimateDate", "ApprovalDateTime", "LineNumber", "Quantity", "InvoiceID", "InvoiceDate", "FinalizationDateTime", "InvoiceLineItemID", "PartsUsageID", "RecordedDateTime"] as const;
+  "RepairID", "RepairDateTime", "RepairType", "LaborHours", "ActualLaborCost", "RegionID", "EstimateID", "EstimateDate", "ApprovalDateTime", "LineNumber", "Quantity", "InvoiceID", "InvoiceDate", "FinalizationDateTime", "InvoiceLineItemID", "PartsUsageID", "RecordedDateTime"] as const;
 
 export function recordHref(entity: string, id: number | Record<string, number> | null) {
   const resources: Record<string, { resource: string; key: string }> = {

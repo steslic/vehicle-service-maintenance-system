@@ -2,11 +2,11 @@
 
 This diagram describes the one supported logical `analytics` model.
 The [DDL](../sql/warehouse/schema.sql) is authoritative. Its internal schema
-version is 2. PK/UNIQUE/CHECK constraints are physical; cross-table relationships
+version is 3. PK/UNIQUE/CHECK constraints are physical; cross-table relationships
 are validated transactionally for every managed load or sweep. FK labels in
 the diagram denote those logical relationships. The
 [metric/grain definitions](warehouse-model.md) specify eligibility and date roles.
-It is separate from the unchanged [ODS ERD](erd.md).
+It is separate from the [ODS ERD](erd.md), with the [regional extensions](regional-financial-reporting.md).
 
 ```mermaid
 erDiagram

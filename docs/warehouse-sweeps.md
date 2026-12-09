@@ -18,8 +18,8 @@ become visible after a higher value has already been swept. A fixed timestamp
 overlap cannot guarantee correctness for arbitrarily long transactions. Creation
 timestamps also miss later invoice finalization and repair completion entirely.
 
-For the current small project, no ODS change is necessary: each sweep reads all
-seven supported source projections and independent reconciliation totals in one
+For change detection in this small project, no separate ODS change log is necessary: each sweep reads all
+eight supported source projections and independent reconciliation totals in one
 InnoDB REPEATABLE READ, consistent, read-only snapshot. It compares every current
 primary key and payload with the last committed baseline. New/changed payloads
 and missing keys define the delta, including deletions. No ID or clock is treated
@@ -46,7 +46,7 @@ event ledger, not `MAX(EventID)`. Neither source change is made here.
 
 There is one supported model, defined in [schema.sql](../sql/warehouse/schema.sql).
 Fresh full loads and first sweeps create it directly; ordinary and `--full`
-sweeps use the same model. The internal version remains 2 to detect incompatible
+sweeps use the same model. The internal version is 3 to detect incompatible
 files, not to offer a choice of models. Natural keys, unique constraints, decimal
 types, CHECKs and quarterly views remain enforced. DuckDB 2.0.1 cannot
 delete certain parent/child FK rows atomically even after the child is deleted in
@@ -80,7 +80,10 @@ dimension/fact row inserts, updates and removals. Only those differing rows are
 written to the real file. Consequently repair status/date changes propagate to
 usage eligibility/date roles, invoice finalization creates its header fact,
 vehicle ownership changes update appointment context, and part-label resolution
-updates related dimension keys. Captured usage prices never come from today's
+updates related dimension keys. Region resolution/reassignment restates all
+appointment-related facts; expense corrections update the existing repair fact
+and completion-quarter aggregate. Reference definitions are included in the
+source baseline. Captured usage prices never come from today's
 catalog prices. All facts are reconciled to the same source snapshot before
 commit. This also handles administrative eligibility corrections and deletions,
 although finalized source invoices are normally immutable through business APIs.
@@ -117,12 +120,16 @@ reviewed permissions change. BI readers need SELECT only.
 
 `QuarterlyFinancials` has one row per `(QuarterKey, RegionKey)` and exact
 `DECIMAL(38,2)` monetary columns. It reads the existing DuckDB `QuarterlyActivity`
-view, which aggregates invoice and usage facts independently before joining.
-Invoice quarters use `InvoiceDate`; parts quarters use repair completion date.
-No invoice amount is multiplied by repair/usage joins. All regions remain
-Unknown and `ActualLaborCost` remains SQL NULL. Captured parts spread in the
-SELECT is not total profit, and different activity date/eligibility bases do not
-constitute a matched income statement. Tax/discount and currency metadata gaps
+view, which aggregates invoice, repair and usage facts independently before joining.
+Invoice quarters use `InvoiceDate`; parts and labor use repair completion date.
+No invoice amount is multiplied by repair/usage joins. All facts inherit the
+approved appointment service region; missing geography maps to Unknown.
+`ActualLaborCost` uses recorded internal repair expenses. `CompletedRepairCount`
+and `MissingLaborCostCount` expose coverage; any missing repair cost suppresses
+aggregate labor cost and `ActivityContribution`. Otherwise that contribution is
+invoice value minus parts cost minus labor expense, with no additional parts
+sales revenue. It is mixed-event-date activity, not net profit or a matched
+income statement. Tax/discount and currency metadata gaps
 documented in the [metric contract](warehouse-model.md) still apply.
 
 Publication is a separate MySQL InnoDB transaction: lock/check publication

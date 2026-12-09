@@ -9,7 +9,8 @@ type HistorySource = {
 
 // Schema identifiers and privacy projections, never workflow/role permissions.
 // Only these fixed identifiers may appear in generated history SQL. Contacts,
-// VINs, financial amounts, free prose, and identity/security policy are omitted.
+// VINs, customer prices, free prose, and identity/security policy are omitted.
+// Manager-only history also exposes recorded internal expense and service geography.
 export const historySources = {
   Customer: { table: "CustomerHistory", keys: historyKeys.Customer, fields: ["CustomerID"] },
   Vehicle: { table: "VehicleHistory", keys: historyKeys.Vehicle, fields: ["VehicleID", "Make", "Model", "Year"] },
@@ -17,11 +18,11 @@ export const historySources = {
   Part: { table: "PartHistory", keys: historyKeys.Part, fields: ["PartID", "QuantityOnHand", "MinimumInventoryLevel", "ActiveStatus"] },
   ServiceAppointment: {
     table: "ServiceAppointmentHistory", keys: historyKeys.ServiceAppointment,
-    fields: ["AppointmentID", "VehicleID", "TechnicianID", "AppointmentDateTime", "Status", "EstimatedDuration", "CancellationDate"],
+    fields: ["AppointmentID", "VehicleID", "TechnicianID", "AppointmentDateTime", "Status", "EstimatedDuration", "CancellationDate", "RegionID"],
   },
   Repair: {
     table: "RepairHistory", keys: historyKeys.Repair,
-    fields: ["RepairID", "AppointmentID", "RepairDateTime", "RepairType", "LaborHours", "Status", "CompletionDateTime"],
+    fields: ["RepairID", "AppointmentID", "RepairDateTime", "RepairType", "LaborHours", "ActualLaborCost", "Status", "CompletionDateTime"],
   },
   RepairEstimate: {
     table: "RepairEstimateHistory", keys: historyKeys.RepairEstimate,

@@ -30,7 +30,7 @@ class DemonstrationTests(CurrentBuildTestCase):
         self.addCleanup(lambda: shutil.rmtree(clone))
         build = self.build('--with-demo-accounts', root=clone, cwd=self.server_dir)
         self.assert_success(build)
-        self.assertIn('PASS\t52', build.stdout)
+        self.assertIn('PASS\t54', build.stdout)
         self.assertIn('WORKTREE DIRTY: false', build.stdout)
         stocks = {part: int(self.value(f'SELECT QuantityOnHand FROM Part WHERE PartID={part};')) for part in (1,2,4)}
         grants = self.native_grants()
@@ -52,7 +52,7 @@ class DemonstrationTests(CurrentBuildTestCase):
         before = self.application_snapshot()
         validation = self.build('--validate-only', '--admin-user', 'unavailable_admin', root=clone)
         self.assertEqual(validation.returncode, 0, validation.stdout + validation.stderr)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (282 objects)', validation.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (287 objects)', validation.stdout)
         self.assertNotIn('ADMINISTRATIVE ACCOUNT:', validation.stdout)
         self.assertEqual(self.application_snapshot(), before)
         repeated = self.demo(root=clone)

@@ -219,7 +219,7 @@ class ServiceProvisioningTests(CurrentBuildTestCase):
         validate_schema(self.schema_session(), self.database, prior)
         refused = self.provision('--plan')
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn('PROCEDURE=43/44', refused.stdout)
+        self.assertIn('PROCEDURE=45/46', refused.stdout)
         before = self.application_snapshot()
         source = (self.fixture / 'sql/04_procedures.sql').read_text()
         ddl = source[source.index('CREATE PROCEDURE sp_ListAuditTrailForActor('):].split('\nEND //', 1)[0] + '\nEND //\n'
@@ -270,7 +270,7 @@ class ServiceProvisioningTests(CurrentBuildTestCase):
         result = self.provision('--plan')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('schema contract validation (' + self.database + ')', result.stdout)
-        self.assertIn('PROCEDURE=43/44', result.stdout)
+        self.assertIn('PROCEDURE=45/46', result.stdout)
         self.assertIn('separately reviewed upgrade', result.stdout)
         self.assertEqual(self.application_snapshot(), before)
         self.absent()

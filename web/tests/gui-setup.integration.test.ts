@@ -36,14 +36,14 @@ async function execute(record:RecordDetail,action:RecordAction,parameters:Record
 }
 
 describe("GUI readiness immediately after the one-command fresh setup",()=>{
-  it("has exactly 33 service EXECUTEs and 57 username-resolved delegation pairs",async()=>{
-    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(349);
-    expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost'")).toBe(57);
+  it("has exactly 35 service EXECUTEs and 59 username-resolved delegation pairs",async()=>{
+    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(360);
+    expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost'")).toBe(59);
     expect(await scalar("SELECT COUNT(*) FROM mysql.user WHERE User IN ('sa_amy','mgr_mike','tech_ben')")).toBe(0);
     const [rows]=await getDatabasePool().query<RowDataPacket[]>("SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%'");
     const grants=rows.flatMap(row=>Object.values(row)) as string[];
     const executes=grants.filter(grant=>grant.startsWith("GRANT EXECUTE ON PROCEDURE "));
-    expect(executes).toHaveLength(33);expect(executes.some(grant=>grant.includes("sp_listaudittrailforactor"))).toBe(true);
+    expect(executes).toHaveLength(35);expect(executes.some(grant=>grant.includes("sp_listaudittrailforactor"))).toBe(true);
     expect(executes.some(grant=>/`sp_listaudittrail`|sp_resolveactor|sp_validat/i.test(grant))).toBe(false);
     expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation d JOIN UserAccount u ON u.UserID=d.UserID WHERE u.Username='tech_ben'")).toBe(2);
     await expect(getDatabasePool().query("CALL sp_ListAuditTrail('Repair',NULL,NULL,NULL,NULL,NULL,1)")).rejects.toMatchObject({code:"ER_PROCACCESS_DENIED_ERROR"});
@@ -245,7 +245,7 @@ describe("operational INSERT and UPDATE using fresh setup permissions",()=>{
  });
 });
 
-const allResources=["customers","vehicles","technicians","parts","appointments","repairs","estimates","invoices","estimate-lines","invoice-lines","parts-usage","service-history","workload","accounts"];
+const allResources=["regions","customers","vehicles","technicians","parts","appointments","repairs","estimates","invoices","estimate-lines","invoice-lines","parts-usage","service-history","workload","accounts"];
 const technicianResources=["vehicles","parts","appointments","repairs","parts-usage","service-history"];
 describe("current TDD role permissions on the freshly provisioned service",()=>{
  it.each(["manager","advisor","technician"])("enforces every resource and its metadata for %s",async subject=>{

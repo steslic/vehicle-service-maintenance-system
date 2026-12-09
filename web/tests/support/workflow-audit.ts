@@ -94,7 +94,10 @@ export async function arrange(test:AuditCase):Promise<Arrangement>{
    const parent=await appointment();values={...parent.parameters,appointmentDateTime:new Date(Date.parse(String(parent.parameters.appointmentDateTime).replace(" ","T")+"Z")+86400000).toISOString().slice(0,16)};booking=true;
   }else{
    const parent=await appointment(from??"Scheduled");key=parent.key??String(parent.recordId);
-   if(procedure==="sp_SetServiceAppointmentStatus"){workflow=true;if(target==="Cancelled")values={cancellationReason:"Customer requested audit cancellation"};}
+   if(procedure==="sp_SetAppointmentRegion"){
+    await administrator.query("INSERT IGNORE INTO Region (RegionID,RegionCode,RegionName) VALUES (10,'NORTHEAST','Northeast test service area')");
+    values={regionId:10,reason:"Confirmed fictional service geography"};
+   }else if(procedure==="sp_SetServiceAppointmentStatus"){workflow=true;if(target==="Cancelled")values={cancellationReason:"Customer requested audit cancellation"};}
    else values={technicianId:1,appointmentDateTime:new Date(Date.parse(String(parent.parameters.appointmentDateTime).replace(" ","T")+"Z")+3600000).toISOString().slice(0,16),serviceRequestDescription:"Rescheduled by browser audit",estimatedDuration:90};
   }
  }else if(resource==="repairs"){
@@ -102,7 +105,8 @@ export async function arrange(test:AuditCase):Promise<Arrangement>{
    const parent=await appointment("In Progress");values={appointmentId:parent.recordId,repairDateTime:new Date().toISOString().slice(0,16),repairType:"Diagnostic",repairDescription:"Browser created repair",laborHours:"1.25"};
   }else{
    const parent=await repair(procedure==="sp_CompleteRepair"||procedure==="sp_OverrideRepairCompletion"?"In Progress":from??"Open");key=parent.key;
-   if(procedure==="sp_UpdateRepair")values={repairDateTime:new Date().toISOString().slice(0,16),repairType:"Diagnostic",repairDescription:"Browser updated repair",laborHours:"1.50"};
+   if(procedure==="sp_RecordRepairLaborCost")values={actualLaborCost:"12.37",reason:"Approved fictional direct labor expense"};
+   else if(procedure==="sp_UpdateRepair")values={repairDateTime:new Date().toISOString().slice(0,16),repairType:"Diagnostic",repairDescription:"Browser updated repair",laborHours:"1.50"};
    else{workflow=true;if(procedure==="sp_CompleteRepair")values={parts:[{partId:1,qty:1}]};if(procedure==="sp_OverrideRepairCompletion")values={reason:"Manager inspected work; no parts consumed"};}
   }
  }else if(resource==="estimates"){
@@ -210,6 +214,10 @@ export async function browserOperation(page:Page,test:AuditCase,fixture:Arrangem
    expect(Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"))).toBe(stockBefore-1);
    expect(Number(await scalar("SELECT QuantityUsed FROM PartsUsage WHERE RepairID=? AND PartID=1 AND RecordedByUserID=?",[Number(key),actor]))).toBe(1);
    expect(rows[0].CompletedByTechnicianID).toBe(1);expect(rows[0].CompletionDateTime).toBeTruthy();
+  }
+  if(test.procedure==="sp_RecordRepairLaborCost"){
+   expect(rows[0].ActualLaborCost).toBe("12.37");
+   expect(await scalar("SELECT Reason FROM TemporalEvent WHERE EventID>? AND EntityType='Repair' ORDER BY EventID DESC LIMIT 1",[maxEvent])).toBe(values.reason);
   }
   if(test.procedure==="sp_OverrideRepairCompletion"){
    expect(Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"))).toBe(stockBefore);

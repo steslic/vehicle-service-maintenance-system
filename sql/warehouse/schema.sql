@@ -1,4 +1,4 @@
--- DuckDB schema v2. PK/UNIQUE/CHECK constraints remain. Cross-table relationships
+-- DuckDB schema v3. PK/UNIQUE/CHECK constraints remain. Cross-table relationships
 -- are checked by validate_relationships before commit so transactional deltas can
 -- delete/update related rows despite DuckDB FK delete limitations.
 CREATE SCHEMA analytics;
@@ -79,7 +79,7 @@ CREATE TABLE analytics.FactRepair (
     RepairType VARCHAR NOT NULL,
     CompletedAt TIMESTAMP NOT NULL,
     LaborHours DECIMAL(7,2) CHECK (LaborHours >= 0),
-    ActualLaborCost DECIMAL(28,2) CHECK (ActualLaborCost IS NULL),
+    ActualLaborCost DECIMAL(28,2) CHECK (ActualLaborCost >= 0),
     LoadID UUID NOT NULL
 );
 
@@ -116,15 +116,35 @@ SELECT d.QuarterKey, f.RegionKey, COUNT(*) AS UsageCount,
 FROM analytics.FactPartsUsage f JOIN analytics.DimDate d ON d.DateKey=f.CompletionDateKey
 GROUP BY d.QuarterKey, f.RegionKey;
 
+CREATE VIEW analytics.QuarterlyLaborActivity AS
+SELECT d.QuarterKey, f.RegionKey, COUNT(*) AS CompletedRepairCount,
+       COUNT(*)-COUNT(f.ActualLaborCost) AS MissingLaborCostCount,
+       CASE WHEN COUNT(*)=COUNT(f.ActualLaborCost) THEN SUM(f.ActualLaborCost) END AS ActualLaborCost
+FROM analytics.FactRepair f JOIN analytics.DimDate d ON d.DateKey=f.CompletionDateKey
+GROUP BY d.QuarterKey, f.RegionKey;
+
 -- Aggregate each fact independently before combining different grains/date bases.
 -- These are contextual activity measures, NOT a matched revenue/profit statement.
 CREATE VIEW analytics.QuarterlyActivity AS
-SELECT COALESCE(i.QuarterKey,p.QuarterKey) AS QuarterKey,
-       COALESCE(i.RegionKey,p.RegionKey) AS RegionKey,
+WITH groups AS (
+    SELECT QuarterKey,RegionKey FROM analytics.QuarterlyInvoiceRevenue
+    UNION SELECT QuarterKey,RegionKey FROM analytics.QuarterlyPartsActivity
+    UNION SELECT QuarterKey,RegionKey FROM analytics.QuarterlyLaborActivity
+), activity AS (
+    SELECT g.QuarterKey,g.RegionKey,
        COALESCE(i.InvoiceCount,0) AS InvoiceCount,
        COALESCE(i.InvoiceRevenue,0::DECIMAL(38,2)) AS InvoiceRevenue,
        COALESCE(p.UsageCount,0) AS UsageCount,
        COALESCE(p.CapturedPartsCost,0::DECIMAL(38,2)) AS CapturedPartsCost,
-       COALESCE(p.CapturedPartsSalesValue,0::DECIMAL(38,2)) AS CapturedPartsSalesValue
-FROM analytics.QuarterlyInvoiceRevenue i
-FULL OUTER JOIN analytics.QuarterlyPartsActivity p USING (QuarterKey,RegionKey);
+       COALESCE(p.CapturedPartsSalesValue,0::DECIMAL(38,2)) AS CapturedPartsSalesValue,
+       COALESCE(l.CompletedRepairCount,0) AS CompletedRepairCount,
+       COALESCE(l.MissingLaborCostCount,0) AS MissingLaborCostCount,
+       CASE WHEN l.CompletedRepairCount IS NULL THEN 0::DECIMAL(38,2) ELSE l.ActualLaborCost END AS ActualLaborCost
+    FROM groups g
+    LEFT JOIN analytics.QuarterlyInvoiceRevenue i USING (QuarterKey,RegionKey)
+    LEFT JOIN analytics.QuarterlyPartsActivity p USING (QuarterKey,RegionKey)
+    LEFT JOIN analytics.QuarterlyLaborActivity l USING (QuarterKey,RegionKey)
+)
+SELECT *, CapturedPartsSalesValue-CapturedPartsCost AS CapturedPartsSpread,
+       InvoiceRevenue-CapturedPartsCost-ActualLaborCost AS ActivityContribution
+FROM activity;

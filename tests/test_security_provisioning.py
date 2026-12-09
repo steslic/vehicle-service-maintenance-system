@@ -75,7 +75,7 @@ class ApplicationSecurityTests(CurrentBuildTestCase):
         self.assertIn('Application security provisioning succeeded:', result.stdout)
         self.assertIn('ADMIN OPERATION: 08_application_security.sql', result.stdout)
         self.assertNotIn('ADMIN OPERATION: 08_demo_accounts.sql', result.stdout)
-        self.assertNotIn('PASS\t52', result.stdout)
+        self.assertNotIn('PASS\t54', result.stdout)
         self.assertEqual(self.application_snapshot(), before)
         self.assertEqual(len(self.native_principals().splitlines()), 3)
         self.validate_current_schema()

@@ -43,12 +43,20 @@ def load_contract(sql_dir):
     roles = contract['native_roles']
     if not isinstance(roles, dict) or set(roles) != {'role_manager', 'role_service_advisor', 'role_technician'}:
         raise ValueError("Invalid current native role inventory")
+    def read_grant(privilege):
+        if privilege == 'Select':
+            return True
+        return (isinstance(privilege, list) and bool(privilege)
+                and all(isinstance(column, str) and re.fullmatch(r'[a-z][a-z0-9_]*', column)
+                        for column in privilege)
+                and privilege == sorted(set(privilege)))
+
     for role, grants in roles.items():
         if not isinstance(grants, dict) or set(grants) != {'tables', 'procedures'}:
             raise ValueError("Invalid current native role grants: " + role)
         tables, procedures = grants['tables'], grants['procedures']
         if not isinstance(tables, dict) or any(
-                privilege != 'Select' or not any(kind + ':' + name in objects for kind in ('TABLE', 'VIEW'))
+                not read_grant(privilege) or not any(kind + ':' + name in objects for kind in ('TABLE', 'VIEW'))
                 for name, privilege in tables.items()):
             raise ValueError("Invalid current native read grants: " + role)
         if not isinstance(procedures, list) or not all(

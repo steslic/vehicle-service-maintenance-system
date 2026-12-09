@@ -1,6 +1,8 @@
 /** Reviewed display names for recorded business procedures, not an execution or
  * authorization allowlist. Never derive operation names from request parameters. */
 export const auditedOperations = {
+  sp_SetAppointmentRegion: ["ServiceAppointment", "Record service region"],
+  sp_RecordRepairLaborCost: ["Repair", "Record internal labor expense"],
   sp_CreateCustomer: ["Customer", "Create customer"], sp_UpdateCustomer: ["Customer", "Update customer"],
   sp_CreateVehicle: ["Vehicle", "Create vehicle"], sp_UpdateVehicle: ["Vehicle", "Update vehicle"],
   sp_CreateTechnician: ["Technician", "Create technician"], sp_UpdateTechnician: ["Technician", "Update technician"],

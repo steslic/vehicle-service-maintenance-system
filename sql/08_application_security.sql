@@ -8,7 +8,7 @@ CREATE ROLE 'role_service_advisor', 'role_technician', 'role_manager';
 GRANT SELECT ON vehicle_service_maintenance.Customer TO 'role_service_advisor';
 GRANT SELECT ON vehicle_service_maintenance.Vehicle TO 'role_service_advisor';
 GRANT SELECT ON vehicle_service_maintenance.ServiceAppointment TO 'role_service_advisor';
-GRANT SELECT ON vehicle_service_maintenance.Repair TO 'role_service_advisor';
+GRANT SELECT (`RepairID`,`AppointmentID`,`CompletedByTechnicianID`,`RepairDateTime`,`RepairType`,`RepairDescription`,`LaborHours`,`Status`,`CompletionDateTime`,`StatusIndicator`,`TypeIndicator`) ON vehicle_service_maintenance.Repair TO 'role_service_advisor';
 GRANT SELECT ON vehicle_service_maintenance.RepairEstimate TO 'role_service_advisor';
 GRANT SELECT ON vehicle_service_maintenance.EstimateLineItem TO 'role_service_advisor';
 GRANT SELECT ON vehicle_service_maintenance.Invoice TO 'role_service_advisor';
@@ -100,3 +100,8 @@ GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_UpdateInvoiceLineItem 
 GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_UpdateInvoiceLineItem TO 'role_manager';
 GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_DeleteInvoiceLineItem TO 'role_service_advisor';
 GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_DeleteInvoiceLineItem TO 'role_manager';
+
+GRANT SELECT ON vehicle_service_maintenance.Region TO 'role_manager';
+GRANT SELECT ON vehicle_service_maintenance.Region TO 'role_service_advisor';
+GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_RecordRepairLaborCost TO 'role_manager';
+GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_SetAppointmentRegion TO 'role_manager';

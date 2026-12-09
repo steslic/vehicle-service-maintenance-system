@@ -16,7 +16,7 @@ BEGIN
                     'EstimatedDuration',         NEW.EstimatedDuration,
                     'CreationTimestamp',         NEW.CreationTimestamp,
                     'CancellationDate',          NEW.CancellationDate,
-                    'CancellationReason',        NEW.CancellationReason));
+                    'CancellationReason',        NEW.CancellationReason, 'RegionID', NEW.RegionID));
 END //
 
 CREATE TRIGGER `trg_ServiceAppointment_History_ai` AFTER INSERT ON `ServiceAppointment` FOR EACH ROW
@@ -31,7 +31,7 @@ BEGIN
     DECLARE v_PreviousTime DATETIME(6) DEFAULT NULL;
     DECLARE v_KeyTime DATETIME(6) DEFAULT NULL;
     DECLARE v_Changed JSON;
-    SET v_Changed = JSON_ARRAY('AppointmentID', 'VehicleID', 'TechnicianID', 'CreatedByUserID', 'AppointmentDateTime', 'Status', 'ServiceRequestDescription', 'EstimatedDuration', 'CreationTimestamp', 'CancellationDate', 'CancellationReason');
+    SET v_Changed = JSON_ARRAY('AppointmentID', 'VehicleID', 'TechnicianID', 'CreatedByUserID', 'AppointmentDateTime', 'Status', 'ServiceRequestDescription', 'EstimatedDuration', 'CreationTimestamp', 'CancellationDate', 'CancellationReason', 'RegionID');
     SET v_Version = 0;
     SELECT HistoryVersion, COALESCE(HistoryValidTo, HistoryValidFrom, HistoryRecordedAt)
     INTO v_Version, v_KeyTime FROM `ServiceAppointmentHistory` WHERE `AppointmentID` = NEW.`AppointmentID`
@@ -40,9 +40,9 @@ BEGIN
         SET v_PreviousTime = GREATEST(COALESCE(v_PreviousTime, v_KeyTime), v_KeyTime);
     END IF;
     CALL sp_BeginTemporalEvent('ServiceAppointment', JSON_OBJECT('AppointmentID', NEW.`AppointmentID`), 'Insert', v_Changed, v_PreviousTime, NULL, v_Event, v_Time, v_User, v_Context);
-    INSERT INTO `ServiceAppointmentHistory` (`AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `StatusIndicator`, HistoryVersion, HistoryValidFrom, HistoryRecordedAt,
+    INSERT INTO `ServiceAppointmentHistory` (`AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `RegionID`, `StatusIndicator`, HistoryVersion, HistoryValidFrom, HistoryRecordedAt,
         HistoryOrigin, HistoryUserID, HistorySessionAccount, HistoryContextID, HistoryReason, HistoryStartEventID)
-    VALUES (NEW.`AppointmentID`, NEW.`VehicleID`, NEW.`TechnicianID`, NEW.`CreatedByUserID`, NEW.`AppointmentDateTime`, NEW.`Status`, NEW.`ServiceRequestDescription`, NEW.`EstimatedDuration`, NEW.`CreationTimestamp`, NEW.`CancellationDate`, NEW.`CancellationReason`, NEW.`StatusIndicator`, v_Version + 1, v_Time, v_Time,
+    VALUES (NEW.`AppointmentID`, NEW.`VehicleID`, NEW.`TechnicianID`, NEW.`CreatedByUserID`, NEW.`AppointmentDateTime`, NEW.`Status`, NEW.`ServiceRequestDescription`, NEW.`EstimatedDuration`, NEW.`CreationTimestamp`, NEW.`CancellationDate`, NEW.`CancellationReason`, NEW.`RegionID`, NEW.`StatusIndicator`, v_Version + 1, v_Time, v_Time,
         'Insert', v_User, USER(), v_Context, NULL, v_Event);
     DELETE FROM TemporalWriteContext WHERE ConnectionID = CONNECTION_ID() AND EntityType = 'ServiceAppointment';
 END //
@@ -64,7 +64,7 @@ BEGIN
                             'ServiceRequestDescription', OLD.ServiceRequestDescription,
                             'CreationTimestamp',         OLD.CreationTimestamp,
                             'CancellationDate',          OLD.CancellationDate,
-                            'CancellationReason',        OLD.CancellationReason);
+                            'CancellationReason',        OLD.CancellationReason, 'RegionID', OLD.RegionID);
     SET v_New = JSON_OBJECT('VehicleID',                 NEW.VehicleID,
                             'TechnicianID',              NEW.TechnicianID,
                             'CreatedByUserID',           NEW.CreatedByUserID,
@@ -74,7 +74,7 @@ BEGIN
                             'ServiceRequestDescription', NEW.ServiceRequestDescription,
                             'CreationTimestamp',         NEW.CreationTimestamp,
                             'CancellationDate',          NEW.CancellationDate,
-                            'CancellationReason',        NEW.CancellationReason);
+                            'CancellationReason',        NEW.CancellationReason, 'RegionID', NEW.RegionID);
 
     IF v_Old <> v_New THEN
         SET v_Action = CASE
@@ -86,6 +86,9 @@ BEGIN
             ELSE 'Update'
         END;
 
+        IF EXISTS (SELECT 1 FROM OperationContext WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER() AND ProcedureName='sp_SetAppointmentRegion') THEN
+            SET v_New=JSON_SET(v_New,'$.Reason',(SELECT Reason FROM OperationContext WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER()));
+        END IF;
         CALL sp_WriteAuditLog(v_Action, 'ServiceAppointment', NEW.AppointmentID, v_Old, v_New);
     END IF;
 END //
@@ -93,6 +96,7 @@ END //
 CREATE TRIGGER `trg_ServiceAppointment_History_au` AFTER UPDATE ON `ServiceAppointment` FOR EACH ROW
 FOLLOWS trg_ServiceAppointment_Audit_au
 BEGIN
+    DECLARE v_Reason VARCHAR(500) DEFAULT NULL;
     DECLARE v_Event BIGINT UNSIGNED;
     DECLARE v_Time DATETIME(6);
     DECLARE v_User INT;
@@ -102,7 +106,7 @@ BEGIN
     DECLARE v_PreviousTime DATETIME(6) DEFAULT NULL;
     DECLARE v_KeyTime DATETIME(6) DEFAULT NULL;
     DECLARE v_Changed JSON;
-    IF NOT (CAST(JSON_OBJECT('AppointmentID', OLD.`AppointmentID`, 'VehicleID', OLD.`VehicleID`, 'TechnicianID', OLD.`TechnicianID`, 'CreatedByUserID', OLD.`CreatedByUserID`, 'AppointmentDateTime', OLD.`AppointmentDateTime`, 'Status', OLD.`Status`, 'ServiceRequestDescription', OLD.`ServiceRequestDescription`, 'EstimatedDuration', OLD.`EstimatedDuration`, 'CreationTimestamp', OLD.`CreationTimestamp`, 'CancellationDate', OLD.`CancellationDate`, 'CancellationReason', OLD.`CancellationReason`) AS BINARY) <=> CAST(JSON_OBJECT('AppointmentID', NEW.`AppointmentID`, 'VehicleID', NEW.`VehicleID`, 'TechnicianID', NEW.`TechnicianID`, 'CreatedByUserID', NEW.`CreatedByUserID`, 'AppointmentDateTime', NEW.`AppointmentDateTime`, 'Status', NEW.`Status`, 'ServiceRequestDescription', NEW.`ServiceRequestDescription`, 'EstimatedDuration', NEW.`EstimatedDuration`, 'CreationTimestamp', NEW.`CreationTimestamp`, 'CancellationDate', NEW.`CancellationDate`, 'CancellationReason', NEW.`CancellationReason`) AS BINARY)) THEN
+    IF NOT (CAST(JSON_OBJECT('AppointmentID', OLD.`AppointmentID`, 'VehicleID', OLD.`VehicleID`, 'TechnicianID', OLD.`TechnicianID`, 'CreatedByUserID', OLD.`CreatedByUserID`, 'AppointmentDateTime', OLD.`AppointmentDateTime`, 'Status', OLD.`Status`, 'ServiceRequestDescription', OLD.`ServiceRequestDescription`, 'EstimatedDuration', OLD.`EstimatedDuration`, 'CreationTimestamp', OLD.`CreationTimestamp`, 'CancellationDate', OLD.`CancellationDate`, 'CancellationReason', OLD.`CancellationReason`, 'RegionID', OLD.`RegionID`) AS BINARY) <=> CAST(JSON_OBJECT('AppointmentID', NEW.`AppointmentID`, 'VehicleID', NEW.`VehicleID`, 'TechnicianID', NEW.`TechnicianID`, 'CreatedByUserID', NEW.`CreatedByUserID`, 'AppointmentDateTime', NEW.`AppointmentDateTime`, 'Status', NEW.`Status`, 'ServiceRequestDescription', NEW.`ServiceRequestDescription`, 'EstimatedDuration', NEW.`EstimatedDuration`, 'CreationTimestamp', NEW.`CreationTimestamp`, 'CancellationDate', NEW.`CancellationDate`, 'CancellationReason', NEW.`CancellationReason`, 'RegionID', NEW.`RegionID`) AS BINARY)) THEN
     SET v_Changed = JSON_ARRAY();
     IF NOT (CAST(OLD.`AppointmentID` AS BINARY) <=> CAST(NEW.`AppointmentID` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'AppointmentID'); END IF;
     IF NOT (CAST(OLD.`VehicleID` AS BINARY) <=> CAST(NEW.`VehicleID` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'VehicleID'); END IF;
@@ -115,6 +119,7 @@ BEGIN
     IF NOT (CAST(OLD.`CreationTimestamp` AS BINARY) <=> CAST(NEW.`CreationTimestamp` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'CreationTimestamp'); END IF;
     IF NOT (CAST(OLD.`CancellationDate` AS BINARY) <=> CAST(NEW.`CancellationDate` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'CancellationDate'); END IF;
     IF NOT (CAST(OLD.`CancellationReason` AS BINARY) <=> CAST(NEW.`CancellationReason` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'CancellationReason'); END IF;
+    IF NOT (CAST(OLD.`RegionID` AS BINARY) <=> CAST(NEW.`RegionID` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'RegionID'); END IF;
     SELECT HistoryID, HistoryVersion, COALESCE(HistoryValidFrom, HistoryRecordedAt)
     INTO v_Current, v_Version, v_PreviousTime FROM `ServiceAppointmentHistory`
     WHERE `AppointmentID` = OLD.`AppointmentID` AND HistoryIsCurrent = 1 FOR UPDATE;
@@ -128,15 +133,18 @@ BEGIN
     IF v_KeyTime IS NOT NULL THEN
         SET v_PreviousTime = GREATEST(COALESCE(v_PreviousTime, v_KeyTime), v_KeyTime);
     END IF;
-    CALL sp_BeginTemporalEvent('ServiceAppointment', JSON_OBJECT('AppointmentID', NEW.`AppointmentID`), 'Update', v_Changed, v_PreviousTime, NULL, v_Event, v_Time, v_User, v_Context);
+    IF EXISTS (SELECT 1 FROM OperationContext WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER() AND ProcedureName='sp_SetAppointmentRegion') THEN
+        SELECT Reason INTO v_Reason FROM OperationContext WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER();
+    END IF;
+    CALL sp_BeginTemporalEvent('ServiceAppointment', JSON_OBJECT('AppointmentID', NEW.`AppointmentID`), 'Update', v_Changed, v_PreviousTime, v_Reason, v_Event, v_Time, v_User, v_Context);
     UPDATE `ServiceAppointmentHistory` SET HistoryValidTo = v_Time, HistoryEndEventID = v_Event,
         HistoryClosedByUserID = v_User, HistoryClosedBySession = USER(),
-        HistoryClosedContextID = v_Context, HistoryCloseReason = NULL, HistoryCloseOperation = 'Update'
+        HistoryClosedContextID = v_Context, HistoryCloseReason = v_Reason, HistoryCloseOperation = 'Update'
     WHERE HistoryID = v_Current;
-    INSERT INTO `ServiceAppointmentHistory` (`AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `StatusIndicator`, HistoryVersion, HistoryValidFrom, HistoryRecordedAt,
+    INSERT INTO `ServiceAppointmentHistory` (`AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `RegionID`, `StatusIndicator`, HistoryVersion, HistoryValidFrom, HistoryRecordedAt,
         HistoryOrigin, HistoryUserID, HistorySessionAccount, HistoryContextID, HistoryReason, HistoryStartEventID)
-    VALUES (NEW.`AppointmentID`, NEW.`VehicleID`, NEW.`TechnicianID`, NEW.`CreatedByUserID`, NEW.`AppointmentDateTime`, NEW.`Status`, NEW.`ServiceRequestDescription`, NEW.`EstimatedDuration`, NEW.`CreationTimestamp`, NEW.`CancellationDate`, NEW.`CancellationReason`, NEW.`StatusIndicator`, v_Version + 1, v_Time, v_Time,
-        'Update', v_User, USER(), v_Context, NULL, v_Event);
+    VALUES (NEW.`AppointmentID`, NEW.`VehicleID`, NEW.`TechnicianID`, NEW.`CreatedByUserID`, NEW.`AppointmentDateTime`, NEW.`Status`, NEW.`ServiceRequestDescription`, NEW.`EstimatedDuration`, NEW.`CreationTimestamp`, NEW.`CancellationDate`, NEW.`CancellationReason`, NEW.`RegionID`, NEW.`StatusIndicator`, v_Version + 1, v_Time, v_Time,
+        'Update', v_User, USER(), v_Context, v_Reason, v_Event);
     DELETE FROM TemporalWriteContext WHERE ConnectionID = CONNECTION_ID() AND EntityType = 'ServiceAppointment';
     END IF;
 END //
@@ -155,7 +163,7 @@ BEGIN
                     'EstimatedDuration',         OLD.EstimatedDuration,
                     'CreationTimestamp',         OLD.CreationTimestamp,
                     'CancellationDate',          OLD.CancellationDate,
-                    'CancellationReason',        OLD.CancellationReason),
+                    'CancellationReason',        OLD.CancellationReason, 'RegionID', OLD.RegionID),
         NULL);
 END //
 
@@ -171,7 +179,7 @@ BEGIN
     DECLARE v_PreviousTime DATETIME(6) DEFAULT NULL;
     DECLARE v_KeyTime DATETIME(6) DEFAULT NULL;
     DECLARE v_Changed JSON;
-    SET v_Changed = JSON_ARRAY('AppointmentID', 'VehicleID', 'TechnicianID', 'CreatedByUserID', 'AppointmentDateTime', 'Status', 'ServiceRequestDescription', 'EstimatedDuration', 'CreationTimestamp', 'CancellationDate', 'CancellationReason');
+    SET v_Changed = JSON_ARRAY('AppointmentID', 'VehicleID', 'TechnicianID', 'CreatedByUserID', 'AppointmentDateTime', 'Status', 'ServiceRequestDescription', 'EstimatedDuration', 'CreationTimestamp', 'CancellationDate', 'CancellationReason', 'RegionID');
     SELECT HistoryID, HistoryVersion, COALESCE(HistoryValidFrom, HistoryRecordedAt)
     INTO v_Current, v_Version, v_PreviousTime FROM `ServiceAppointmentHistory`
     WHERE `AppointmentID` = OLD.`AppointmentID` AND HistoryIsCurrent = 1 FOR UPDATE;
@@ -196,7 +204,7 @@ BEGIN
                     'RepairDateTime',        NEW.RepairDateTime,
                     'RepairType',        NEW.RepairType,
                     'RepairDescription', NEW.RepairDescription,
-                    'LaborHours',        NEW.LaborHours,
+                    'LaborHours',        NEW.LaborHours, 'ActualLaborCost', NEW.ActualLaborCost,
                     'Status',            NEW.Status,
                     'CompletionDateTime', NEW.CompletionDateTime));
 END //
@@ -213,7 +221,7 @@ BEGIN
     DECLARE v_PreviousTime DATETIME(6) DEFAULT NULL;
     DECLARE v_KeyTime DATETIME(6) DEFAULT NULL;
     DECLARE v_Changed JSON;
-    SET v_Changed = JSON_ARRAY('RepairID', 'AppointmentID', 'CompletedByTechnicianID', 'RepairDateTime', 'RepairType', 'RepairDescription', 'LaborHours', 'Status', 'CompletionDateTime');
+    SET v_Changed = JSON_ARRAY('RepairID', 'AppointmentID', 'CompletedByTechnicianID', 'RepairDateTime', 'RepairType', 'RepairDescription', 'LaborHours', 'ActualLaborCost', 'Status', 'CompletionDateTime');
     SET v_Version = 0;
     SELECT HistoryVersion, COALESCE(HistoryValidTo, HistoryValidFrom, HistoryRecordedAt)
     INTO v_Version, v_KeyTime FROM `RepairHistory` WHERE `RepairID` = NEW.`RepairID`
@@ -222,9 +230,9 @@ BEGIN
         SET v_PreviousTime = GREATEST(COALESCE(v_PreviousTime, v_KeyTime), v_KeyTime);
     END IF;
     CALL sp_BeginTemporalEvent('Repair', JSON_OBJECT('RepairID', NEW.`RepairID`), 'Insert', v_Changed, v_PreviousTime, NULL, v_Event, v_Time, v_User, v_Context);
-    INSERT INTO `RepairHistory` (`RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, HistoryVersion, HistoryValidFrom, HistoryRecordedAt,
+    INSERT INTO `RepairHistory` (`RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `ActualLaborCost`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, HistoryVersion, HistoryValidFrom, HistoryRecordedAt,
         HistoryOrigin, HistoryUserID, HistorySessionAccount, HistoryContextID, HistoryReason, HistoryStartEventID)
-    VALUES (NEW.`RepairID`, NEW.`AppointmentID`, NEW.`CompletedByTechnicianID`, NEW.`RepairDateTime`, NEW.`RepairType`, NEW.`RepairDescription`, NEW.`LaborHours`, NEW.`Status`, NEW.`CompletionDateTime`, NEW.`StatusIndicator`, NEW.`TypeIndicator`, v_Version + 1, v_Time, v_Time,
+    VALUES (NEW.`RepairID`, NEW.`AppointmentID`, NEW.`CompletedByTechnicianID`, NEW.`RepairDateTime`, NEW.`RepairType`, NEW.`RepairDescription`, NEW.`LaborHours`, NEW.`ActualLaborCost`, NEW.`Status`, NEW.`CompletionDateTime`, NEW.`StatusIndicator`, NEW.`TypeIndicator`, v_Version + 1, v_Time, v_Time,
         'Insert', v_User, USER(), v_Context, NULL, v_Event);
     DELETE FROM TemporalWriteContext WHERE ConnectionID = CONNECTION_ID() AND EntityType = 'Repair';
 END //
@@ -242,7 +250,7 @@ BEGIN
                             'RepairDateTime',          OLD.RepairDateTime,
                             'RepairType',              OLD.RepairType,
                             'RepairDescription',       OLD.RepairDescription,
-                            'LaborHours',              OLD.LaborHours,
+                            'LaborHours',              OLD.LaborHours, 'ActualLaborCost', OLD.ActualLaborCost,
                             'Status',                  OLD.Status,
                             'CompletedByTechnicianID', OLD.CompletedByTechnicianID,
                             'CompletionDateTime',      OLD.CompletionDateTime);
@@ -250,7 +258,7 @@ BEGIN
                             'RepairDateTime',          NEW.RepairDateTime,
                             'RepairType',              NEW.RepairType,
                             'RepairDescription',       NEW.RepairDescription,
-                            'LaborHours',              NEW.LaborHours,
+                            'LaborHours',              NEW.LaborHours, 'ActualLaborCost', NEW.ActualLaborCost,
                             'Status',                  NEW.Status,
                             'CompletedByTechnicianID', NEW.CompletedByTechnicianID,
                             'CompletionDateTime',      NEW.CompletionDateTime);
@@ -272,6 +280,9 @@ BEGIN
                                    '$.CompletionMode','Manager Override');
             END IF;
         END IF;
+        IF EXISTS (SELECT 1 FROM OperationContext WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER() AND ProcedureName='sp_RecordRepairLaborCost') THEN
+            SET v_New=JSON_SET(v_New,'$.Reason',(SELECT Reason FROM OperationContext WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER()));
+        END IF;
         CALL sp_WriteAuditLog(v_Action, 'Repair', NEW.RepairID, v_Old, v_New);
     END IF;
 END //
@@ -289,7 +300,7 @@ BEGIN
     DECLARE v_PreviousTime DATETIME(6) DEFAULT NULL;
     DECLARE v_KeyTime DATETIME(6) DEFAULT NULL;
     DECLARE v_Changed JSON;
-    IF NOT (CAST(JSON_OBJECT('RepairID', OLD.`RepairID`, 'AppointmentID', OLD.`AppointmentID`, 'CompletedByTechnicianID', OLD.`CompletedByTechnicianID`, 'RepairDateTime', OLD.`RepairDateTime`, 'RepairType', OLD.`RepairType`, 'RepairDescription', OLD.`RepairDescription`, 'LaborHours', OLD.`LaborHours`, 'Status', OLD.`Status`, 'CompletionDateTime', OLD.`CompletionDateTime`) AS BINARY) <=> CAST(JSON_OBJECT('RepairID', NEW.`RepairID`, 'AppointmentID', NEW.`AppointmentID`, 'CompletedByTechnicianID', NEW.`CompletedByTechnicianID`, 'RepairDateTime', NEW.`RepairDateTime`, 'RepairType', NEW.`RepairType`, 'RepairDescription', NEW.`RepairDescription`, 'LaborHours', NEW.`LaborHours`, 'Status', NEW.`Status`, 'CompletionDateTime', NEW.`CompletionDateTime`) AS BINARY)) THEN
+    IF NOT (CAST(JSON_OBJECT('RepairID', OLD.`RepairID`, 'AppointmentID', OLD.`AppointmentID`, 'CompletedByTechnicianID', OLD.`CompletedByTechnicianID`, 'RepairDateTime', OLD.`RepairDateTime`, 'RepairType', OLD.`RepairType`, 'RepairDescription', OLD.`RepairDescription`, 'LaborHours', OLD.`LaborHours`, 'ActualLaborCost', OLD.`ActualLaborCost`, 'Status', OLD.`Status`, 'CompletionDateTime', OLD.`CompletionDateTime`) AS BINARY) <=> CAST(JSON_OBJECT('RepairID', NEW.`RepairID`, 'AppointmentID', NEW.`AppointmentID`, 'CompletedByTechnicianID', NEW.`CompletedByTechnicianID`, 'RepairDateTime', NEW.`RepairDateTime`, 'RepairType', NEW.`RepairType`, 'RepairDescription', NEW.`RepairDescription`, 'LaborHours', NEW.`LaborHours`, 'ActualLaborCost', NEW.`ActualLaborCost`, 'Status', NEW.`Status`, 'CompletionDateTime', NEW.`CompletionDateTime`) AS BINARY)) THEN
     SET v_Changed = JSON_ARRAY();
     IF NOT (CAST(OLD.`RepairID` AS BINARY) <=> CAST(NEW.`RepairID` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'RepairID'); END IF;
     IF NOT (CAST(OLD.`AppointmentID` AS BINARY) <=> CAST(NEW.`AppointmentID` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'AppointmentID'); END IF;
@@ -298,6 +309,7 @@ BEGIN
     IF NOT (CAST(OLD.`RepairType` AS BINARY) <=> CAST(NEW.`RepairType` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'RepairType'); END IF;
     IF NOT (CAST(OLD.`RepairDescription` AS BINARY) <=> CAST(NEW.`RepairDescription` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'RepairDescription'); END IF;
     IF NOT (CAST(OLD.`LaborHours` AS BINARY) <=> CAST(NEW.`LaborHours` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'LaborHours'); END IF;
+    IF NOT (CAST(OLD.`ActualLaborCost` AS BINARY) <=> CAST(NEW.`ActualLaborCost` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'ActualLaborCost'); END IF;
     IF NOT (CAST(OLD.`Status` AS BINARY) <=> CAST(NEW.`Status` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'Status'); END IF;
     IF NOT (CAST(OLD.`CompletionDateTime` AS BINARY) <=> CAST(NEW.`CompletionDateTime` AS BINARY)) THEN SET v_Changed = JSON_ARRAY_APPEND(v_Changed, '$', 'CompletionDateTime'); END IF;
     SELECT HistoryID, HistoryVersion, COALESCE(HistoryValidFrom, HistoryRecordedAt)
@@ -318,14 +330,17 @@ BEGIN
         WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER()
           AND ProcedureName='sp_OverrideRepairCompletion';
     END IF;
+    IF EXISTS (SELECT 1 FROM OperationContext WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER() AND ProcedureName='sp_RecordRepairLaborCost') THEN
+        SELECT Reason INTO v_Reason FROM OperationContext WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER();
+    END IF;
     CALL sp_BeginTemporalEvent('Repair', JSON_OBJECT('RepairID', NEW.`RepairID`), 'Update', v_Changed, v_PreviousTime, v_Reason, v_Event, v_Time, v_User, v_Context);
     UPDATE `RepairHistory` SET HistoryValidTo = v_Time, HistoryEndEventID = v_Event,
         HistoryClosedByUserID = v_User, HistoryClosedBySession = USER(),
         HistoryClosedContextID = v_Context, HistoryCloseReason = v_Reason, HistoryCloseOperation = 'Update'
     WHERE HistoryID = v_Current;
-    INSERT INTO `RepairHistory` (`RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, HistoryVersion, HistoryValidFrom, HistoryRecordedAt,
+    INSERT INTO `RepairHistory` (`RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `ActualLaborCost`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, HistoryVersion, HistoryValidFrom, HistoryRecordedAt,
         HistoryOrigin, HistoryUserID, HistorySessionAccount, HistoryContextID, HistoryReason, HistoryStartEventID)
-    VALUES (NEW.`RepairID`, NEW.`AppointmentID`, NEW.`CompletedByTechnicianID`, NEW.`RepairDateTime`, NEW.`RepairType`, NEW.`RepairDescription`, NEW.`LaborHours`, NEW.`Status`, NEW.`CompletionDateTime`, NEW.`StatusIndicator`, NEW.`TypeIndicator`, v_Version + 1, v_Time, v_Time,
+    VALUES (NEW.`RepairID`, NEW.`AppointmentID`, NEW.`CompletedByTechnicianID`, NEW.`RepairDateTime`, NEW.`RepairType`, NEW.`RepairDescription`, NEW.`LaborHours`, NEW.`ActualLaborCost`, NEW.`Status`, NEW.`CompletionDateTime`, NEW.`StatusIndicator`, NEW.`TypeIndicator`, v_Version + 1, v_Time, v_Time,
         'Update', v_User, USER(), v_Context, v_Reason, v_Event);
     DELETE FROM TemporalWriteContext WHERE ConnectionID = CONNECTION_ID() AND EntityType = 'Repair';
     END IF;
@@ -341,7 +356,7 @@ BEGIN
                     'RepairDateTime',          OLD.RepairDateTime,
                     'RepairType',              OLD.RepairType,
                     'RepairDescription',       OLD.RepairDescription,
-                    'LaborHours',              OLD.LaborHours,
+                    'LaborHours',              OLD.LaborHours, 'ActualLaborCost', OLD.ActualLaborCost,
                     'Status',                  OLD.Status,
                     'CompletionDateTime',      OLD.CompletionDateTime),
         NULL);
@@ -359,7 +374,7 @@ BEGIN
     DECLARE v_PreviousTime DATETIME(6) DEFAULT NULL;
     DECLARE v_KeyTime DATETIME(6) DEFAULT NULL;
     DECLARE v_Changed JSON;
-    SET v_Changed = JSON_ARRAY('RepairID', 'AppointmentID', 'CompletedByTechnicianID', 'RepairDateTime', 'RepairType', 'RepairDescription', 'LaborHours', 'Status', 'CompletionDateTime');
+    SET v_Changed = JSON_ARRAY('RepairID', 'AppointmentID', 'CompletedByTechnicianID', 'RepairDateTime', 'RepairType', 'RepairDescription', 'LaborHours', 'ActualLaborCost', 'Status', 'CompletionDateTime');
     SELECT HistoryID, HistoryVersion, COALESCE(HistoryValidFrom, HistoryRecordedAt)
     INTO v_Current, v_Version, v_PreviousTime FROM `RepairHistory`
     WHERE `RepairID` = OLD.`RepairID` AND HistoryIsCurrent = 1 FOR UPDATE;
@@ -1251,6 +1266,12 @@ BEGIN
     ELSEIF NOT (OLD.CancellationDate <=> NEW.CancellationDate) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'Cancellation date can only be set by cancellation';
     END IF;
+    IF NOT (OLD.RegionID <=> NEW.RegionID) AND NOT (EXISTS (SELECT 1 FROM OperationContext o JOIN UserAccount u ON u.UserID=o.UserID
+        WHERE o.ConnectionID=CONNECTION_ID() AND o.SessionAccount=USER()
+          AND o.ProcedureName='sp_SetAppointmentRegion' AND u.RoleType='Manager'
+          AND o.Reason IS NOT NULL AND TRIM(o.Reason)<>'' ) AND (OLD.`AppointmentID` <=> NEW.`AppointmentID`) AND (OLD.`VehicleID` <=> NEW.`VehicleID`) AND (OLD.`TechnicianID` <=> NEW.`TechnicianID`) AND (OLD.`CreatedByUserID` <=> NEW.`CreatedByUserID`) AND (OLD.`AppointmentDateTime` <=> NEW.`AppointmentDateTime`) AND (OLD.`Status` <=> NEW.`Status`) AND (OLD.`ServiceRequestDescription` <=> NEW.`ServiceRequestDescription`) AND (OLD.`EstimatedDuration` <=> NEW.`EstimatedDuration`) AND (OLD.`CreationTimestamp` <=> NEW.`CreationTimestamp`) AND (OLD.`CancellationDate` <=> NEW.`CancellationDate`) AND (OLD.`CancellationReason` <=> NEW.`CancellationReason`)) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52006, MESSAGE_TEXT='Financial attribution requires its Manager procedure';
+    END IF;
 END //
 
 CREATE TRIGGER trg_ServiceAppointment_Indicator_bu
@@ -1276,7 +1297,10 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'The creating user cannot be changed';
     END IF;
 
-    IF OLD.Status IN ('Completed', 'Cancelled', 'No Show') THEN
+    IF OLD.Status IN ('Completed', 'Cancelled', 'No Show') AND NOT (EXISTS (SELECT 1 FROM OperationContext o JOIN UserAccount u ON u.UserID=o.UserID
+        WHERE o.ConnectionID=CONNECTION_ID() AND o.SessionAccount=USER()
+          AND o.ProcedureName='sp_SetAppointmentRegion' AND u.RoleType='Manager'
+          AND o.Reason IS NOT NULL AND TRIM(o.Reason)<>'' ) AND (OLD.`AppointmentID` <=> NEW.`AppointmentID`) AND (OLD.`VehicleID` <=> NEW.`VehicleID`) AND (OLD.`TechnicianID` <=> NEW.`TechnicianID`) AND (OLD.`CreatedByUserID` <=> NEW.`CreatedByUserID`) AND (OLD.`AppointmentDateTime` <=> NEW.`AppointmentDateTime`) AND (OLD.`Status` <=> NEW.`Status`) AND (OLD.`ServiceRequestDescription` <=> NEW.`ServiceRequestDescription`) AND (OLD.`EstimatedDuration` <=> NEW.`EstimatedDuration`) AND (OLD.`CreationTimestamp` <=> NEW.`CreationTimestamp`) AND (OLD.`CancellationDate` <=> NEW.`CancellationDate`) AND (OLD.`CancellationReason` <=> NEW.`CancellationReason`)) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Completed, cancelled, or no-show appointments cannot be modified';
     END IF;
 
@@ -1357,6 +1381,9 @@ BEGIN
     DECLARE v_AssignedTech INT;
     CALL sp_ActorForWrite(v_UserID);
     IF TRIM(NEW.`RepairDescription`) = '' THEN SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Repair.RepairDescription cannot be blank'; END IF;
+    IF NEW.ActualLaborCost IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52006, MESSAGE_TEXT='Record internal labor expense through its Manager procedure';
+    END IF;
     IF NEW.CompletedByTechnicianID IS NOT NULL OR NEW.CompletionDateTime IS NOT NULL THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51008, MESSAGE_TEXT = 'New repairs cannot contain completion metadata';
     END IF;
@@ -1424,6 +1451,12 @@ BEGIN
         OR NOT (OLD.CompletionDateTime <=> NEW.CompletionDateTime) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'Completion fields can only be set by completion';
     END IF;
+    IF NOT (OLD.ActualLaborCost <=> NEW.ActualLaborCost) AND NOT (EXISTS (SELECT 1 FROM OperationContext o JOIN UserAccount u ON u.UserID=o.UserID
+        WHERE o.ConnectionID=CONNECTION_ID() AND o.SessionAccount=USER()
+          AND o.ProcedureName='sp_RecordRepairLaborCost' AND u.RoleType='Manager'
+          AND o.Reason IS NOT NULL AND TRIM(o.Reason)<>'' ) AND (OLD.`RepairID` <=> NEW.`RepairID`) AND (OLD.`AppointmentID` <=> NEW.`AppointmentID`) AND (OLD.`CompletedByTechnicianID` <=> NEW.`CompletedByTechnicianID`) AND (OLD.`RepairDateTime` <=> NEW.`RepairDateTime`) AND (OLD.`RepairType` <=> NEW.`RepairType`) AND (OLD.`RepairDescription` <=> NEW.`RepairDescription`) AND (OLD.`LaborHours` <=> NEW.`LaborHours`) AND (OLD.`Status` <=> NEW.`Status`) AND (OLD.`CompletionDateTime` <=> NEW.`CompletionDateTime`)) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52006, MESSAGE_TEXT='Financial attribution requires its Manager procedure';
+    END IF;
 END //
 
 CREATE TRIGGER trg_Repair_Indicator_bu
@@ -1449,7 +1482,10 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52007, MESSAGE_TEXT = 'Record IDs cannot be changed';
     END IF;
 
-    IF OLD.Status IN ('Completed', 'Cancelled') THEN
+    IF OLD.Status IN ('Completed', 'Cancelled') AND NOT (OLD.Status='Completed' AND (EXISTS (SELECT 1 FROM OperationContext o JOIN UserAccount u ON u.UserID=o.UserID
+        WHERE o.ConnectionID=CONNECTION_ID() AND o.SessionAccount=USER()
+          AND o.ProcedureName='sp_RecordRepairLaborCost' AND u.RoleType='Manager'
+          AND o.Reason IS NOT NULL AND TRIM(o.Reason)<>'' ) AND (OLD.`RepairID` <=> NEW.`RepairID`) AND (OLD.`AppointmentID` <=> NEW.`AppointmentID`) AND (OLD.`CompletedByTechnicianID` <=> NEW.`CompletedByTechnicianID`) AND (OLD.`RepairDateTime` <=> NEW.`RepairDateTime`) AND (OLD.`RepairType` <=> NEW.`RepairType`) AND (OLD.`RepairDescription` <=> NEW.`RepairDescription`) AND (OLD.`LaborHours` <=> NEW.`LaborHours`) AND (OLD.`Status` <=> NEW.`Status`) AND (OLD.`CompletionDateTime` <=> NEW.`CompletionDateTime`))) THEN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Completed or cancelled repairs cannot be modified';
     END IF;
 
@@ -2013,6 +2049,9 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Booking requires the controlled appointment creation procedure';
     END IF;
     SET NEW.CreationTimestamp = UTC_TIMESTAMP();
+    IF NEW.RegionID <> 0 THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52006, MESSAGE_TEXT='New appointments start with Unknown geography; record service region through its Manager procedure';
+    END IF;
 END //
 
 CREATE TRIGGER trg_ServiceAppointment_Indicator_bi
@@ -3485,5 +3524,16 @@ BEGIN
         HistoryClosedContextID = v_Context, HistoryCloseReason = NULL, HistoryCloseOperation = 'Delete'
     WHERE HistoryID = v_Current;
     DELETE FROM TemporalWriteContext WHERE ConnectionID = CONNECTION_ID() AND EntityType = 'PrincipalDelegation';
+END //
+DELIMITER ;
+
+DELIMITER //
+CREATE TRIGGER trg_Region_Immutable_bu BEFORE UPDATE ON Region FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52007, MESSAGE_TEXT='Region definitions are immutable; use a new approved identifier';
+END //
+CREATE TRIGGER trg_Region_Immutable_bd BEFORE DELETE ON Region FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO=52007, MESSAGE_TEXT='Region definitions cannot be deleted';
 END //
 DELIMITER ;

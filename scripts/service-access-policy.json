@@ -264,7 +264,8 @@
         "HistoryStartEventID",
         "HistoryEndEventID",
         "HistoryClosedByUserID",
-        "HistoryCloseOperation"
+        "HistoryCloseOperation",
+        "RegionID"
       ],
       "RepairHistory": [
         "RepairID",
@@ -285,7 +286,8 @@
         "HistoryStartEventID",
         "HistoryEndEventID",
         "HistoryClosedByUserID",
-        "HistoryCloseOperation"
+        "HistoryCloseOperation",
+        "ActualLaborCost"
       ],
       "RepairEstimateHistory": [
         "EstimateID",
@@ -417,7 +419,8 @@
         "AppointmentDateTime",
         "ServiceRequestDescription",
         "EstimatedDuration",
-        "Status"
+        "Status",
+        "RegionID"
       ],
       "Repair": [
         "RepairID",
@@ -496,6 +499,11 @@
         "AppointmentID",
         "AppointmentDateTime",
         "AppointmentStatusDescription"
+      ],
+      "Region": [
+        "RegionID",
+        "RegionCode",
+        "RegionName"
       ]
     }
   },
@@ -532,6 +540,8 @@
     "sp_UpdateServiceAppointment",
     "sp_AdjustPartInventory",
     "sp_DeleteEstimateLineItem",
-    "sp_DeleteInvoiceLineItem"
+    "sp_DeleteInvoiceLineItem",
+    "sp_RecordRepairLaborCost",
+    "sp_SetAppointmentRegion"
   ]
 }

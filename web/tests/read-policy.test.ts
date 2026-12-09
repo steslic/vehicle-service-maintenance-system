@@ -36,7 +36,13 @@ describe("reviewable server read policy", () => {
           : resource === "dashboard" ? ["ServiceAppointment", "Repair", "Part", "Invoice"]
           : resource === "repairs" ? [scope === "assigned" ? "vw_MyRepairs" : "Repair"] : resource === "parts" ? ["Part"] : resource === "invoices" ? ["Invoice"]
           : resource === "audit" ? ["AuditLog"] : resource === "history" ? ["vw_AuditTrail"] : [];
-        for (const table of tables) expect(sql).toContain(`GRANT SELECT ON vehicle_service_maintenance.${table} TO '${nativeRole}';`);
+        for (const table of tables) {
+          if (table === "Repair" && role === "Service Advisor") {
+            const grant = sql.split("\n").find(line => line.startsWith("GRANT SELECT (") && line.includes(".Repair TO 'role_service_advisor'"));
+            expect(grant).toContain("`LaborHours`"); expect(grant).toContain("`Status`");
+            expect(grant).not.toContain("`ActualLaborCost`");
+          } else expect(sql).toContain(`GRANT SELECT ON vehicle_service_maintenance.${table} TO '${nativeRole}';`);
+        }
         if (resource === "metadata") expect(sql).toContain(`GRANT EXECUTE ON PROCEDURE vehicle_service_maintenance.sp_ListIndicatorValues TO '${nativeRole}';`);
       }
     }
