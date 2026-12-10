@@ -160,16 +160,22 @@ Low inventory means strictly below minimum and includes inactive parts, as in RQ
 
 `GET /api/dashboard` is shop-scoped for Advisors/Managers. Technicians receive
 403 rather than partial metrics that could reveal shop-wide totals. One captured
-MySQL `UTC_DATE()` supplies `date`, `timeZone: "UTC"` and all daily bounds.
+MySQL `UTC_DATE()` supplies the default `date` and `timeZone: "UTC"`.
+Optional `?date=YYYY-MM-DD` selects another report day for all daily bounds.
+Malformed, repeated or out-of-catalog-range dates return `400 INVALID_FILTER`.
+The response includes `filters`: the existing validated appointment filter
+descriptor projected to its date field for the shared dashboard filter form.
+Dashboard access also requires the existing GUI catalog read profile; missing
+catalog columns/definitions return `503 GUI_METADATA_UNAVAILABLE`.
 
 | Field | Definition |
 | --- | --- |
 | `daily.appointmentsScheduled` | AppointmentDateTime in the report day, including every status; not booking-creation date. |
-| `daily.appointmentsByStatus` | Those appointments grouped by stored status, ordered by status. |
+| `daily.appointmentsByStatus` | Those appointments grouped by current stored status; `{status,label,count}` follows `appointment_status` catalog order and includes zero-count choices. |
 | `daily.repairsDated` | RepairDateTime in the report day; the schema has no repair creation timestamp. |
 | `daily.repairsCompleted` | CompletionDateTime in the report day. |
 | `daily.revenue` | Exact DECIMAL string summing finalized Invoice.TotalAmount by InvoiceDate; zero is `"0.00"`. |
-| `repairsByStatus` | All-time repair counts grouped and ordered by stored status. |
+| `repairsByStatus` | All-time repair counts by current stored status; `{status,label,count}` follows `repair_status` catalog order and includes zero-count choices. |
 | `lowInventoryParts` | QuantityOnHand strictly below MinimumInventoryLevel, including inactive parts. |
 
 **Daily revenue means finalized invoice value, not cash received or a new
@@ -183,7 +189,10 @@ refund or revenue-recognition policy absent from the [FRD](FRD.md).
 All metrics use one snapshot and half-open day ranges. Stored scheduling values
 are compared to UTC calendar bounds, not reinterpreted as a local timezone;
 confirm the deployment's scheduling convention. Empty data gives real zero counts
-and empty breakdowns. Cards/statuses link to corresponding filtered lists.
+and clickable zero-count status rows. Completed/Cancelled appointment groups
+use the scheduled date and current status, not the date of the status transition.
+Cards/statuses link to corresponding filtered lists. See the
+[counting rules, drill-down mappings and verification report](dashboard-drilldowns.md).
 
 ## Metadata, record details and booking
 

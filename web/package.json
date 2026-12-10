@@ -14,6 +14,7 @@
     "test:integration": "python3 -B tests/support/run_mysql_integration.py",
     "test:gui-setup": "python3 -B tests/support/run_mysql_integration.py --gui-setup",
     "test:audit": "python3 -B tests/support/run_mysql_integration.py --browser-audit",
+    "test:dashboard": "python3 -B tests/support/run_mysql_integration.py --dashboard-browser",
     "test:browser": "playwright test"
   },
   "engines": {

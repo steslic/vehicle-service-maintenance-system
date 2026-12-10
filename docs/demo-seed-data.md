@@ -95,6 +95,7 @@ reconciliation, authorized corrections and a no-change sweep. The demo browser
 suite uses a production Next app, private MySQL/Redis, local HTTPS test OIDC and
 temporary Chrome profiles. It checks generated dashboard metrics, actual metric
 links, filters, server pagination, Manager metadata corrections and access denial.
-It does not verify the external Auth0 development tenant. The separate dashboard
-drill-down feature is not integrated into this branch; its additional behavior
-requires an independently approved integration and is not silently imported here.
+It does not verify the external Auth0 development tenant. Dashboard drill-downs
+from `main` are integrated into this branch; see [dashboard behavior and browser
+verification](dashboard-drilldowns.md). Both the `--demo-data` and
+`--dashboard-browser` integration suites remain available after the merge.

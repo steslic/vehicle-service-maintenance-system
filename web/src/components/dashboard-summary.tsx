@@ -16,10 +16,11 @@ function StatusBreakdown({ title, detail, statuses, href }: { title: string; det
   return <section className="panel">
     <h2 className="text-lg font-semibold">{title}</h2>
     <p className="mt-1 text-sm text-slate-500">{detail}</p>
-    {statuses.length === 0 ? <p className="py-8 text-slate-600">No records in this period.</p> : <ul className="mt-5 space-y-2">
-      {statuses.map(({ status, count }) => <li key={status}>
+    {!statuses.some(item => item.count > 0) && <p className="py-4 text-slate-600">No records in this period.</p>}
+    {statuses.length > 0 && <ul className="mt-5 space-y-2">
+      {statuses.map(({ status, label, count }) => <li key={status}>
         <Link className="block rounded-lg px-2 py-3 hover:bg-slate-50" href={href(status)}>
-          <div className="flex justify-between gap-3 text-sm"><span className="font-medium">{status}</span><span className="tabular-nums">{count.toLocaleString("en-US")}</span></div>
+          <div className="flex justify-between gap-3 text-sm"><span className="font-medium">{label ?? status}</span><span className="tabular-nums">{count.toLocaleString("en-US")}</span></div>
           <div aria-hidden="true" className="mt-2 h-1.5 rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-600" style={{ width: `${count / maximum * 100}%` }} /></div>
         </Link>
       </li>)}
@@ -49,7 +50,8 @@ export function DashboardSummary({ data }: { data: Dashboard }) {
     </div>
     <section className="mt-6 rounded-xl border border-slate-200 bg-slate-100 p-5 text-sm leading-6 text-slate-600" aria-label="Metric definitions">
       <p><strong className="text-slate-800">Revenue definition.</strong> Sum of Invoice.TotalAmount for Finalized invoices whose InvoiceDate is {data.date}. Draft invoices are excluded. Finalization time does not select the day. This is invoiced value; the schema has no payment or currency fields.</p>
-      <p className="mt-2">Daily activity compares stored dates and times with UTC calendar bounds. Scheduled times are shown as stored. Drill-downs fetch current records and may change as work progresses.</p>
+      <p className="mt-2">Appointment statuses describe the current state of appointments scheduled for {data.date}; Completed and Cancelled do not mean the transition happened that day. Repair workload shows current states across all dates. Daily activity compares stored dates and times with UTC calendar bounds. Scheduled times are shown as stored.</p>
+      <p className="mt-2">Metrics share one read snapshot. Each drill-down page fetches current records in a separate snapshot, so counts and row positions may change as work progresses. Refresh to reconcile changed results.</p>
     </section>
   </>;
 }

@@ -625,7 +625,8 @@ describe("live database-authored GUI screens and validation", () => {
       const response=await screenMetadata(await apiRequest("metadata/screens?resource=parts"));expect(response.status).toBe(503);expect((await response.json()).error.code).toBe("GUI_METADATA_UNAVAILABLE");
       const filters=await filterMetadata(await apiRequest("metadata/filters?view=parts"));expect(filters.status).toBe(503);expect((await filters.json()).error.code).toBe("GUI_METADATA_UNAVAILABLE");
       const denied=await screenMetadata(await apiRequest("metadata/screens?resource=audit","advisor"));expect(denied.status).toBe(403);expect((await denied.json()).error.code).toBe("FORBIDDEN");
-      expect((await dashboard(await apiRequest("dashboard","manager"))).status).toBe(200);
+      const summary=await dashboard(await apiRequest("dashboard","manager"));
+      expect(summary.status).toBe(503);expect((await summary.json()).error.code).toBe("GUI_METADATA_UNAVAILABLE");
     }
     finally{await administrator.query(`GRANT SELECT (Description) ON ${schema}.IndicatorValue TO 'shop_service_calls'@'%'`);await closeDatabasePool();}
   });
@@ -1056,6 +1057,57 @@ describe("Day 4 operational metrics and drill-downs against real MySQL", () => {
     expect(response.status).toBe(200);
     return response.json();
   }
+  it("uses the selected day for status counts and paged records with assignment restrictions", async () => {
+    const date=String(await scalar("SELECT DATE_FORMAT(UTC_DATE()+INTERVAL 3000 DAY,'%Y-%m-%d')"));
+    const ids:number[]=[];
+    for(const [tech,hour] of [[1,"00"],[1,"09"],[2,"23"]] as const) {
+      ids.push(await native("CALL sp_CreateServiceAppointment(1,5,?,NULL,?,'Selected dashboard day',60)",[tech,`${date} ${hour}:00:00`]));
+    }
+    const nextDate=String(await scalar("SELECT DATE_FORMAT(DATE_ADD(?,INTERVAL 1 DAY),'%Y-%m-%d')",[date]));
+    const outside=await native("CALL sp_CreateServiceAppointment(1,5,1,NULL,?,'Outside dashboard day',60)",[`${nextDate} 00:00:00`]);
+    await applied("sp_SetServiceAppointmentStatus","ServiceAppointment",ids[0],{status:"Checked In"});
+    await applied("sp_SetServiceAppointmentStatus","ServiceAppointment",ids[0],{status:"In Progress"});
+    await applied("sp_SetServiceAppointmentStatus","ServiceAppointment",ids[2],{status:"Cancelled",cancellationReason:"Private date fixture"});
+    const response=await dashboard(await apiRequest(`dashboard?date=${date}`,"advisor"));
+    expect(response.status).toBe(200);
+    const summary=await response.json();
+    expect(summary.date).toBe(date);expect(summary.daily.appointmentsScheduled).toBe(3);
+    expect(summary.daily.appointmentsByStatus).toEqual(expect.arrayContaining([
+      {status:"In Progress",label:"In Progress",count:1},
+      {status:"Cancelled",label:"Cancelled",count:1},
+      {status:"Completed",label:"Completed",count:0},
+    ]));
+    const readIds:number[]=[];
+    for(let page=1;page<=3;page++) {
+      const result=await appointments(await apiRequest(`appointments?date=${date}&page=${page}&pageSize=1&sort=appointmentDateTime&direction=desc`,"advisor"));
+      expect(result.status).toBe(200);const body=await result.json();
+      expect(body.total).toBe(summary.daily.appointmentsScheduled);expect(body.records).toHaveLength(1);
+      readIds.push(body.records[0].appointmentId);
+    }
+    expect(readIds).toEqual([...ids].reverse());expect(new Set(readIds).size).toBe(3);
+    expect(readIds).not.toContain(outside);
+    for(const group of summary.daily.appointmentsByStatus) {
+      const result=await appointments(await apiRequest(`appointments?date=${date}&status=${encodeURIComponent(group.status)}&pageSize=1`,"advisor"));
+      expect(result.status).toBe(200);expect((await result.json()).total).toBe(group.count);
+    }
+    const assigned=await (await appointments(await apiRequest(`appointments?date=${date}&technicianId=2&role=Manager`,"technician"))).json();
+    expect(assigned.total).toBe(2);expect(assigned.records.map((row:{appointmentId:number})=>row.appointmentId)).toEqual(ids.slice(0,2));
+    expect((await dashboard(await apiRequest(`dashboard?date=${date}&role=Manager`,"technician"))).status).toBe(403);
+    expect((await recordDetail(await apiRequest(`records/appointments/${ids[2]}`,"technician"),{params:Promise.resolve({resource:"appointments",recordId:String(ids[2])})})).status).toBe(404);
+  });
+
+  it("returns zero daily metrics and catalog status links for a day with no activity",async()=>{
+    const response=await dashboard(await apiRequest("dashboard?date=1000-01-01","manager"));
+    expect(response.status).toBe(200);const summary=await response.json();
+    expect(summary.daily).toMatchObject({appointmentsScheduled:0,repairsDated:0,repairsCompleted:0,revenue:"0.00"});
+    expect(summary.daily.appointmentsByStatus).toHaveLength(6);
+    expect(summary.daily.appointmentsByStatus.every((group:{count:number})=>group.count===0)).toBe(true);
+    expect((await (await appointments(await apiRequest("appointments?date=1000-01-01","manager"))).json()).records).toEqual([]);
+  });
+
+  it.each(["date=2026-02-29","date=2026-01-01&date=2026-01-02"])("rejects invalid selected dashboard dates against real authentication: %s",async query=>{
+    expect((await dashboard(await apiRequest(`dashboard?${query}`,"manager"))).status).toBe(400);
+  });
   async function invoiceFixture(invoiceDate: string, amount: string, finalize: boolean) {
     const { appointment, repair } = await openRepair();
     await applied("sp_OverrideRepairCompletion", "Repair", repair, { reason: "Private dashboard fixture" }, "manager");

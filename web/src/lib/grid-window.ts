@@ -26,7 +26,8 @@ export class GridWindow<T> {
   private alive = true;
   private needed = new Set<number>();
   constructor(readonly pageSize: number, private readonly load: (page: number, pageSize: number, signal: AbortSignal) => Promise<Page<T>>,
-    private readonly changed: () => void, private readonly expired: () => void) {}
+    private readonly changed: () => void, private readonly expired: () => void,
+    private readonly rowKey?: (record: T) => string | number) {}
   record(index: number): T | undefined { return this.pages.get(Math.floor(index / this.pageSize))?.records[index % this.pageSize]; }
   ensure(firstIndex: number, lastIndex: number) {
     if (!this.alive || this.error) return;
@@ -52,6 +53,15 @@ export class GridWindow<T> {
           || !Array.isArray(response.records) || response.records.length > this.pageSize) throw new ReadError(503, "INVALID_GRID_RESPONSE");
       // Changed totals imply a new live result set, so do not combine old pages.
       if (this.total !== undefined && response.total !== this.total) this.pages.clear();
+      // A concurrent edit can move rows across offsets without changing total.
+      // Stop and reload rather than display one record at two cached positions.
+      if (this.rowKey) {
+        const keys = new Set(response.records.map(this.rowKey));
+        if (keys.size !== response.records.length || [...this.pages].some(([page, cached]) =>
+          page !== index && cached.records.some(record => keys.has(this.rowKey!(record))))) {
+          throw new ReadError(409, "GRID_RESULTS_CHANGED");
+        }
+      }
       this.total = response.total;
       this.pages.delete(index); this.pages.set(index, response); this.trim();
     } catch (error) {

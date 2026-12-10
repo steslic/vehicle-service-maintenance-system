@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/lib/server/api-errors";
+import { fixtureGuiRows } from "./support/gui-fixtures";
 
 // Unit tests: only the token verifier and SQL transport are mocked. The identity
 // context, policy, transaction boundary and all five route handlers are real.
@@ -27,6 +28,7 @@ beforeEach(() => {
   ]));
   db.execute.mockImplementation((options) => {
     const sql = options.sql as string;
+    if (sql.includes("AS indicatorName")) return Promise.resolve([fixtureGuiRows(), []]);
     if (sql.includes("SELECT ValueCode")) return Promise.resolve([[{ ValueCode: "Repair" }], []]);
     if (sql.includes("DATE_FORMAT")) return Promise.resolve([[{ date: "2026-12-01" }], []]);
     if (sql.includes("AS appointmentsScheduled")) return Promise.resolve([[{

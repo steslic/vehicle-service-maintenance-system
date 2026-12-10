@@ -136,6 +136,10 @@ jobs:
         working-directory: web
         run: npm run test:audit
 
+      - name: Verify daily dashboard drill-downs against disposable ODS records
+        working-directory: web
+        run: npm run test:dashboard
+
       - name: Check TypeScript including generated routes
         working-directory: web
         run: npm run typecheck
