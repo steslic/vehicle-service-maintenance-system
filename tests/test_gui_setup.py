@@ -20,7 +20,7 @@ class GuiSetupTests(CurrentBuildTestCase):
         self.addCleanup(lambda: self.admin_sql("DROP USER IF EXISTS 'shop_service'@'localhost'; DROP ROLE IF EXISTS 'shop_service_calls'@'%';"))
 
     def setup_gui(self, *options, database=None, secret=None):
-        return subprocess.run([sys.executable, '-B', str(self.fixture / 'scripts/setup_gui.py'),
+        return subprocess.run([sys.executable, '-B', str(self.fixture / 'scripts/setup_gui.py'), '--seed-profile', 'fixtures',
             '--mysql', self.mysql, '--socket', self.socket, '--database', database or self.database, *options],
             env=dict(self.build_env(), VSM_SERVICE_PASSWORD=self.service_password if secret is None else secret),
             text=True, capture_output=True, timeout=120)

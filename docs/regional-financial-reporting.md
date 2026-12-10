@@ -15,7 +15,9 @@ Approved implementation assumptions:
   the appointment assignment. A Manager can correct even a closed appointment's
   region, with a reason, without changing operational dates/status/assignments.
 * Region is a normalized immutable reference: RegionID, RegionCode, RegionName.
-  Only Unknown is seeded. Approved positive IDs/codes/names are inserted by the
+  Original fixtures seed only Unknown. Default fresh builds additionally include
+  explicitly fictional Northeast/West demo definitions and assignments, described
+  in [the seed-data reference](demo-seed-data.md). Approved positive IDs/codes/names are inserted by the
   schema owner; ordinary employees cannot create, relabel or delete definitions.
   Definitions have no changing versions; appointment assignments have full temporal
   history and audit. No existing sample record receives a guessed region.

@@ -845,6 +845,9 @@ INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VA
 INSERT INTO RoleProcedurePermission (RoleType,ProcedureName) VALUES
 ('Manager','sp_RecordRepairLaborCost'),('Manager','sp_SetAppointmentRegion');
 
+-- BEGIN INITIAL HISTORY SNAPSHOTS
+-- build.py inserts scripts/demo_seed.py output here for the default demo profile.
+-- Existing fixtures above remain authoritative; all rows below get one snapshot.
 SET @history_snapshot_at = UTC_TIMESTAMP(6);
 
 INSERT INTO `CustomerHistory` (`CustomerID`, `Name`, `Phone`, `Email`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)

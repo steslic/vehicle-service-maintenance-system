@@ -206,12 +206,32 @@ The installation requests existing developer/admin passwords, then a new
 `shop_service` password and confirmation. Save that service password privately
 for step 4. Expect `GUI SETUP SUCCESS` and a result containing 360 GUI rows,
 35 EXECUTE grants, 59 delegation pairs and `postApplyPlan: noop`. The wrapper's
-build runs 54 SQL assertions and validates the 287-object ODS contract; it then
+build runs 69 SQL assertions and validates the 287-object ODS contract; it then
 provisions the exact GUI read profiles and resolves employee IDs by username.
 It creates application roles and the service login, **not native demo-person
 logins**. No manual metadata seed, delegation manifest or later activation is
 required. [GUI setup internals](gui-metadata.md#automated-fresh-database-setup)
 describe the verified policy.
+
+Fresh builds automatically include the larger fictional demonstration dataset:
+40 customers, 41 vehicles, 240 appointments, 138 repairs, 84 invoices and three
+regions including Unknown. No separate seed command is required. The existing
+reference data, employee accounts and test fixtures remain in
+`sql/06_sample_data.sql`. The builder inserts deterministic additional records
+from `scripts/demo_seed.py` at that file's `BEGIN INITIAL HISTORY SNAPSHOTS`
+boundary, before its existing snapshot initialization and before triggers and
+application security are installed. Initial rows in temporal tables retain the existing
+Snapshot/unknown-origin history semantics.
+
+The additional records use the current **UTC build day** as their date anchor,
+including nonzero activity that day and future appointments over the following
+eight days. For a repeatable presentation date, add `--seed-date 2026-12-09`
+(substitute the intended UTC date) to the step 3 setup command on a **new**
+installation. It affects only the generated records; original fixture dates and
+observation clocks remain unchanged. `--seed-profile fixtures` deliberately
+omits the additional data for regression tests and retains 54 assertions. These
+options never refresh an existing database. See [dataset details](demo-seed-data.md)
+for exact counts, fictional expense assumptions and regression commands.
 
 Do not rerun setup to refresh data. An existing database or occupied project
 principal causes refusal before the build. DDL/grants may survive a later failure;
@@ -579,8 +599,10 @@ Any incompatible file needs a separately reviewed data-preserving transition.
 Existing appointment tables and unrelated schemas are preserved. See the
 [implemented model and source gaps](warehouse-model.md) and
 [warehouse ER diagram](warehouse-erd.md). Region assignments use appointment service geography and internal labor expense
-uses approved repair snapshots. Only Unknown/NULL is seeded; Managers record
-evidence-backed values through metadata forms. `ActivityContribution` is a
+uses approved repair snapshots. Original fixtures retain Unknown/NULL; additional
+demonstration records have explicitly fictional Northeast/West assignments and
+approved opening labor expenses. Managers record later corrections through
+metadata forms. `ActivityContribution` is a
 mixed-event-date contribution excluding overhead and other uncaptured expenses.
 See [regional financial rules and examples](regional-financial-reporting.md).
 
@@ -948,7 +970,8 @@ and [isolated integration tests](existing-installation-reporting-reference.md#9-
 ## Demo checklist and verification
 
 1. Finish steps 1–7 and record the initial report total and chosen date/status
-   group. Untouched fixtures contain 16 appointments.
+   group. Default fresh builds contain 240 appointments; the explicit
+   fixture-only test profile contains 16.
 2. Book exactly one appointment through the existing GUI New appointment form
    as an authorized advisor/manager, using an available future UTC slot.
 3. Repeat step 6, then step 7: `extracted_rows=1`; the total and the selected

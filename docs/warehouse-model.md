@@ -114,7 +114,9 @@ JSON reconciliation amounts are strings too.
 ## Service attribution and approved labor expense
 
 The ODS now supplies immutable `Region` definitions and an appointment `RegionID`
-foreign key, default 0 (Unknown). Only Unknown is seeded. An authorized schema
+foreign key, default 0 (Unknown). Original fixtures retain Unknown; default fresh
+builds add explicitly fictional Northeast/West demonstration records through the
+[deterministic seed generator](demo-seed-data.md). An authorized schema
 owner supplies the approved reference list; no geography is inferred from names,
 phone numbers, customer residence or technician residence. Managers use the
 metadata-driven appointment editor to record or correct the service geography,

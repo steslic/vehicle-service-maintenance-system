@@ -69,7 +69,7 @@ class CurrentBuildCLITests(CurrentBuildTestCase):
                 self.assertEqual(self.value('SELECT ID FROM Sentinel;'), '42')
 
     def test_fresh_build_and_validation_use_only_the_current_runtime_files(self):
-        required_scripts = {'build.py', 'accounts.py', 'database.py', 'schema_validation.py'}
+        required_scripts = {'build.py', 'accounts.py', 'database.py', 'schema_validation.py', 'demo_seed.py'}
         required_sql = {'build.sql', 'schema_contract.json', '01_schema.sql', '02_indexes.sql',
                         '03_views_reports.sql', '04_procedures.sql', '05_triggers_roles.sql',
                         '06_sample_data.sql', '07_tests.sql', '08_application_security.sql', '08_demo_accounts.sql'}

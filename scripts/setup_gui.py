@@ -2,6 +2,7 @@
 """Fresh development GUI setup using the unchanged safe builder and provisioner."""
 
 import argparse
+from datetime import date
 from contextlib import ExitStack
 import json
 import os
@@ -148,6 +149,8 @@ def main(argv=None):
     secret.add_argument('--service-password', action='store_true', help='Private new service password and confirmation')
     secret.add_argument('--service-password-file', type=Path, help='Private 0600/0400 new service password file')
     parser.add_argument('--plan', action='store_true', help='Read-only fresh-target/authority preflight; do not build or provision')
+    parser.add_argument('--seed-profile', choices=('demo', 'fixtures'), default='demo', help='Fresh fictional demo dataset, or original regression fixtures only')
+    parser.add_argument('--seed-date', type=date.fromisoformat, help='Demo UTC anchor YYYY-MM-DD; default current UTC day')
     args = parser.parse_args(argv)
     stage, build_started = 'input validation', False
     log = ConsoleLog()
@@ -200,9 +203,15 @@ def main(argv=None):
                 log.write('GUI SETUP PLAN ONLY: preflight passed; no database, accounts, grants or records changed')
                 return 0
             common = ['--mysql', args.mysql, '--socket', args.socket, '--database', args.database, '--user', args.user]
-            stage, build_started = 'safe fresh build and 52 installation assertions', True
-            run_child([sys.executable, '-B', str(root / 'scripts/build.py'), *common, '--with-application-security', '--log-dir', str(private / 'build-logs')],
+            seed_options = ['--seed-profile', args.seed_profile]
+            if args.seed_date:
+                seed_options += ['--seed-date', args.seed_date.isoformat()]
+            stage, build_started = 'safe fresh build and installation assertions', True
+            build_output = run_child([sys.executable, '-B', str(root / 'scripts/build.py'), *common, *seed_options, '--with-application-security', '--log-dir', str(private / 'build-logs')],
                       child_environment(MYSQL_PWD=owner_secret, VSM_ADMIN_PASSWORD=admin_secret))
+            for line in build_output.splitlines():
+                if re.fullmatch(r'PASS\s+\d+', line) or line.startswith(('CURRENT SCHEMA: VERIFIED', 'DATABASE TEST SUITE: PASS', 'SEED PROFILE:')):
+                    log.write(line)
             log.write('GUI SETUP: fresh build passed')
             owner.run('USE ' + identifier(args.database) + '; SET SESSION TRANSACTION READ ONLY;')
             stage = 'schema, catalog and live employee resolution'
