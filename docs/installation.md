@@ -80,6 +80,8 @@ Run in a dedicated Terminal as your normal OS user, without `sudo`. Set the two
 executable paths for your installation. `mktemp` creates a new owner-only directory
 under `/tmp`; initialization never uses an installed server's data directory.
 Keep this Terminal and its variables through shutdown in step 8.
+Use a second Terminal for Redis in step 4a and a third for Next.js in step 4d;
+keep the original Terminal available for setup, reporting and ETL commands.
 
 ```bash
 MYSQL_BIN=/usr/local/mysql/bin/mysql
@@ -455,7 +457,23 @@ Before starting Next.js, expect all nine checker entries to be `ok` and a
 nonempty subject map. `auth:check` checks syntax only; it does not contact the
 provider, Redis or MySQL, or validate the employee mapping and grants.
 
-Once the check passes, start the application:
+Once the check passes, print the socket assignment in this original Terminal:
+
+```bash
+printf 'DEV_SOCKET=%s\n' "$DEV_SOCKET"
+```
+
+Open a **third Terminal**, change to the same repository root, and copy and run
+the printed `DEV_SOCKET=...` assignment there. Shell variables are not shared
+between Terminals. Confirm that the selected socket exists:
+
+```bash
+test -n "$DEV_SOCKET" && test -S "$DEV_SOCKET"
+```
+
+Continue only if this check succeeds (exit status 0); otherwise recopy the
+assignment from the original Terminal. Start the application in this third
+Terminal and leave it running there:
 
 ```bash
 (cd web && MYSQL_SOCKET_PATH="$DEV_SOCKET" npm run dev -- --experimental-https)
@@ -511,6 +529,10 @@ For diagnostics that withhold secret values and the full session/security
 contract, use the [authentication troubleshooting reference](web-authentication.md#check-configuration-and-troubleshoot-login).
 
 ## 5. Install the separate reporting database
+
+Return to the **original Terminal** for steps 5–7. It retains `MYSQL_BIN`,
+`DEV_SOCKET`, `ODS_DATABASE`, `REPORTING_DATABASE` and `WAREHOUSE_FILE` from
+step 1. Keep Redis and Next.js running in their separate Terminals.
 
 Step 2 already authorized both admin and developer for this scope. No extra
 grant, bootstrap, ODS rebuild or service reprovisioning belongs here:
