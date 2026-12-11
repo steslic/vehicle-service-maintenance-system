@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -27,6 +28,21 @@ class GuiSetupPolicyTests(unittest.TestCase):
         self.assertTrue({'Email','Phone','VIN'} <= set().union(*tables.values()))
         self.assertNotIn('CreatedByUserID', tables['Repair'])
         self.assertNotIn('userId',json.dumps(policy))
+
+    def test_fresh_catalog_requires_region_display_metadata(self):
+        source = (ROOT / 'sql/06_sample_data.sql').read_text()
+        block = source.split('-- BEGIN GUI METADATA\n', 1)[1].split('-- END GUI METADATA', 1)[0]
+        catalog = [[domain.replace("''", "'"), key.replace("''", "'"), description.replace("''", "'"), int(order)]
+                   for domain, key, description, order in re.findall(
+                       r"\(\s*'((?:''|[^'])*)'\s*,\s*'((?:''|[^'])*)'\s*,\s*'((?:''|[^'])*)'\s*,\s*(\d+)\s*\)", block)]
+        with patch.object(setup_gui, 'rows', return_value=catalog):
+            setup_gui.verify_catalog(None)
+        invalid = [list(row) for row in catalog]
+        region = next(row for row in invalid if row[:2] == ['gui_detail_appointments', 'regionName'])
+        region[2] = json.dumps(dict(label='Region', kind='text', grid=False))
+        with patch.object(setup_gui, 'rows', return_value=invalid):
+            with self.assertRaisesRegex(ProvisioningError, 'region display'):
+                setup_gui.verify_catalog(None)
 
     def test_bad_arguments_cannot_echo_secrets_or_enable_existing_build_reset_flags(self):
         for args in [['--password=secret-sentinel'],['--dev-reset'],['--with-demo-accounts'],['--database','vsm_dev_new','--host','localhost']]:

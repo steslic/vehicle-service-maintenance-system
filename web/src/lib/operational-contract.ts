@@ -19,7 +19,7 @@ export type Dashboard = {
 export type Appointment = {
   appointmentId: number; vehicleId: number; technicianId: number;
   appointmentDateTime: string; status: string; estimatedDuration: number;
-  vehicle: string; vin: string; serviceRequestDescription: string; assignedTechnician: string;
+  vehicle: string; vin: string; serviceRequestDescription: string; assignedTechnician: string; regionName: string;
 };
 export type Repair = {
   repairId: number; appointmentId: number; repairDateTime: string;

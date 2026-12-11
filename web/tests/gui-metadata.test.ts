@@ -9,12 +9,13 @@ function edit(domain:string,key:string,update:(value:Record<string,unknown>)=>Re
 }
 describe("database-authored GUI catalog",()=>{
   it("loads seeded layouts, all form constraints, collection items and live indicator choices",()=>{
-    const catalog=fixtureGuiCatalog();expect(catalog.rows).toHaveLength(461);
-    expect(catalog.rows.filter(row=>row.indicatorName.startsWith("gui_")).length).toBe(360);
-    expect(catalog.screen("appointments").gridFields.map(field=>field.key)).toEqual(["vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration"]);
+    const catalog=fixtureGuiCatalog();expect(catalog.rows).toHaveLength(462);
+    expect(catalog.rows.filter(row=>row.indicatorName.startsWith("gui_")).length).toBe(361);
+    expect(catalog.screen("appointments").gridFields.map(field=>field.key)).toEqual(["vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration","regionName"]);
     expect(catalog.screen("appointments").recordKey).toBe("appointmentId");
     expect(catalog.screen("appointments").recordLabelKey).toBe("vehicle");
     expect(catalog.screen("appointments").fields.map(field=>field.key)).toContain("vin");
+    expect(catalog.screen("appointments").fields).toContainEqual({key:"regionName",label:"Region",kind:"text"});
     expect(catalog.action("sp_CreateServiceAppointment",parameters).fields.find(field=>field.key==="vehicleId")).toMatchObject({kind:"record",reference:"vehicles",dependsOn:"customerId",required:true});
     expect(catalog.action("sp_CompleteRepair",["parts"]).fields[0].items?.map(field=>field.key)).toEqual(["partId","qty"]);
     expect(catalog.screen("appointments").fields.find(field=>field.key==="status")?.options?.[0]).toEqual({value:"Scheduled",label:"Scheduled"});
@@ -25,6 +26,11 @@ describe("database-authored GUI catalog",()=>{
     expect(form.fields[0]).toMatchObject({key:"estimatedDuration",label:"Slot minutes",max:90});
     expect(validateActionValues([form.fields[0]],{estimatedDuration:91}).errors.estimatedDuration).toContain("90");
     expect(validateActionValues([form.fields[0]],{estimatedDuration:90}).errors).toEqual({});
+  });
+  it("controls the appointment region label and grid visibility through the shared detail metadata",()=>{
+    const catalog=new GuiCatalog(edit("gui_detail_appointments","regionName",data=>({...data,label:"Service area",grid:false})));
+    expect(catalog.screen("appointments").fields).toContainEqual({key:"regionName",label:"Service area",kind:"text"});
+    expect(catalog.screen("appointments").gridFields.some(field=>field.key==="regionName")).toBe(false);
   });
   it("generates choice widgets and membership validation from an INDICATOR/VALUE domain",()=>{
     const catalog=new GuiCatalog(edit("gui_form_appointment_create","serviceRequestDescription",()=>({label:"Service category",kind:"choice",required:true,indicator:"repair_type"})));

@@ -21,6 +21,7 @@ import type {AppointmentCreation} from "../src/lib/appointment-creation";
 import {GET as permissions} from "../src/app/api/auth/permissions/route";
 import {GET as metadata} from "../src/app/api/metadata/route";
 import type {GuiPermissions} from "../src/lib/gui-permissions";
+import type {Appointment,Page} from "../src/lib/operational-contract";
 
 beforeAll(async()=>{
   if(process.env.VSM_FIXTURE_GUI_SETUP!=="1")throw new Error("Use npm run test:gui-setup; this suite requires the exact production setup policy");
@@ -37,7 +38,7 @@ async function execute(record:RecordDetail,action:RecordAction,parameters:Record
 
 describe("GUI readiness immediately after the one-command fresh setup",()=>{
   it("has exactly 35 service EXECUTEs and 59 username-resolved delegation pairs",async()=>{
-    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(360);
+    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(361);
     expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost'")).toBe(59);
     expect(await scalar("SELECT COUNT(*) FROM mysql.user WHERE User IN ('sa_amy','mgr_mike','tech_ben')")).toBe(0);
     const [rows]=await getDatabasePool().query<RowDataPacket[]>("SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%'");
@@ -128,6 +129,73 @@ describe("GUI readiness immediately after the one-command fresh setup",()=>{
     try{expect((await trail(await apiRequest("audit-trail?entityType=Repair","manager"))).status).toBe(403);}
     finally{await administrator.execute("INSERT INTO PrincipalDelegation(SessionAccount,UserID,ProcedureName) VALUES('shop_service@localhost',?,'sp_ListAuditTrailForActor')",[managerId]);}
   });
+});
+
+describe("appointment region display through fresh GUI metadata and scoped reads",()=>{
+ let ownIds:number[];
+ let technicianId:number;
+ beforeAll(async()=>{
+  // This suite's runner creates its own MySQL server and applies production
+  // fresh setup. These fixtures never touch an installed database or grants.
+  technicianId=Number(await scalar("SELECT TechnicianID FROM UserAccount WHERE Username='tech_ben'"));
+  const [rows]=await administrator.execute<RowDataPacket[]>("SELECT AppointmentID FROM ServiceAppointment WHERE TechnicianID=? ORDER BY AppointmentID LIMIT 3",[technicianId]);
+  ownIds=rows.map(row=>Number(row.AppointmentID));expect(ownIds).toHaveLength(3);
+  await administrator.execute("INSERT INTO Region(RegionID,RegionCode,RegionName) VALUES(10,'NORTHEAST','Northeast'),(20,'WEST','West')");
+  for(const [index,regionId] of [10,20,0].entries()){
+   await save("appointments",String(ownIds[index]),{regionId,reason:"Appointment region display regression"},"manager","Record service region");
+  }
+ });
+ it.each(["manager","advisor","technician"])("shows reference names in the grid and detail for authorized %s",async subject=>{
+  const response=await appointments(await apiRequest("appointments?pageSize=100&sort=regionName&direction=desc&technicianId=2147483647&role=Manager",subject));
+  expect(response.status).toBe(200);const page=await response.json() as Page<Appointment>;
+  const [expected]=await administrator.execute<RowDataPacket[]>(`SELECT a.AppointmentID AS appointmentId,r.RegionName AS regionName
+   FROM ServiceAppointment a JOIN Region r ON r.RegionID=a.RegionID
+   ${subject==="technician" ? "WHERE a.TechnicianID=?" : ""} ORDER BY r.RegionName DESC,a.AppointmentID DESC`,subject==="technician" ? [technicianId] : []);
+  expect(page.total).toBe(expected.length);
+  expect(page.records.map(row=>({appointmentId:row.appointmentId,regionName:row.regionName}))).toEqual(expected);
+  expect(page.records.map(row=>row.regionName)).toEqual(expect.arrayContaining(["Unknown","Northeast","West"]));
+  for(const row of page.records){expect(row).not.toHaveProperty("regionId");expect(row).not.toHaveProperty("ActualLaborCost");}
+  const screen=await(await screens(await apiRequest("metadata/screens?resource=appointments",subject))).json();
+  expect(screen.gridFields).toContainEqual({key:"regionName",label:"Region",kind:"text"});
+  for(const [index,regionName] of ["Northeast","West","Unknown"].entries()){
+   const current=await record("appointments",ownIds[index],subject);
+   expect(current.record.regionName).toBe(regionName);
+   expect(current.fields).toContainEqual({key:"regionName",label:"Region",kind:"text"});
+  }
+  const first=await(await appointments(await apiRequest("appointments?sort=regionName&direction=desc&pageSize=1&page=1",subject))).json() as Page<Appointment>;
+  const second=await(await appointments(await apiRequest("appointments?sort=regionName&direction=desc&pageSize=1&page=2",subject))).json() as Page<Appointment>;
+  expect([first.total,second.total]).toEqual([page.total,page.total]);
+  expect([first.records[0].appointmentId,second.records[0].appointmentId]).toEqual(page.records.slice(0,2).map(row=>row.appointmentId));
+ });
+ it("keeps region assignment and correction Manager-only",async()=>{
+  const key=String(ownIds[0]);const manager=await editor("appointments",key,"manager");
+  const action=manager.actions.find(action=>action.fields.some(field=>field.key==="regionId"))!;expect(action).toBeTruthy();
+  for(const subject of ["advisor","technician"]){
+   expect((await editor("appointments",key,subject)).actions.some(action=>action.fields.some(field=>field.key==="regionId"))).toBe(false);
+   const denied=await maintenancePost(await apiRequest("maintenance/appointments",subject,{key,actionId:action.id,parameters:{regionId:20,reason:"Unauthorized region correction"}}),{params:Promise.resolve({resource:"appointments"})});
+   // Advisors can edit appointment content, so an unavailable opaque action
+   // retains the existing conflict response; Technicians cannot edit it at all.
+   expect(denied.status).toBe(subject==="advisor" ? 409 : 403);
+  }
+  expect(await scalar("SELECT RegionID FROM ServiceAppointment WHERE AppointmentID=?",[ownIds[0]])).toBe(10);
+  await save("appointments",key,{regionId:20,reason:"Authorized region correction"},"manager","Record service region");
+  expect((await record("appointments",ownIds[0],"technician")).record.regionName).toBe("West");
+ });
+ it("retains assigned-only detail access and native column restrictions",async()=>{
+  const other=Number(await scalar("SELECT MIN(AppointmentID) FROM ServiceAppointment WHERE TechnicianID<>?",[technicianId]));
+  const response=await detail(await apiRequest(`records/appointments/${other}`,"technician"),{params:Promise.resolve({resource:"appointments",recordId:String(other)})});
+  expect(response.status).toBe(404);
+  await expect(technician.query("SELECT RegionName FROM Region")).rejects.toMatchObject({code:expect.stringMatching(/^ER_(?:TABLE|COLUMN)ACCESS_DENIED_ERROR$/)});
+ });
+ it("fails closed when the service lacks RegionName SELECT instead of bypassing database restrictions",async()=>{
+  const database=process.env.MYSQL_DATABASE!;
+  await administrator.query(`REVOKE SELECT(RegionName) ON \`${database}\`.Region FROM 'shop_service_calls'@'%'`);
+  try{
+   expect((await appointments(await apiRequest("appointments","manager"))).status).toBe(403);
+   const response=await detail(await apiRequest(`records/appointments/${ownIds[0]}`,"manager"),{params:Promise.resolve({resource:"appointments",recordId:String(ownIds[0])})});
+   expect(response.status).toBe(403);
+  }finally{await administrator.query(`GRANT SELECT(RegionName) ON \`${database}\`.Region TO 'shop_service_calls'@'%'`);}
+ });
 });
 
 // New workflows run entirely through the same authenticated API the browser uses.
@@ -360,7 +428,7 @@ describe("technician operational workspace",()=>{
   }
   const screen=await(await screens(await apiRequest("metadata/screens?resource=appointments",subject))).json();
   expect(screen.recordKey).toBe("appointmentId");expect(screen.recordLabelKey).toBe("vehicle");
-  expect(screen.gridFields.map((field:{key:string})=>field.key)).toEqual(["vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration"]);
+  expect(screen.gridFields.map((field:{key:string})=>field.key)).toEqual(["vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration","regionName"]);
  });
  it("hydrates assigned repair context and recorded parts without financial or customer fields",async()=>{
   const response=await repairs(await apiRequest("repairs?pageSize=100&sort=repairId","technician"));expect(response.status).toBe(200);

@@ -239,8 +239,8 @@
   ],
   "input_sha256": {
     "01_schema.sql": "79cd7cc77f338d4058f3d183483f2ee4c427483a9f3bb3f106bf4d2bbe435ea8",
-    "06_sample_data.sql": "69e0b537dc9dea25c9a2f3631ff488145b49e92e5269cb888266b409ab73dfb1",
-    "07_tests.sql": "5f07ace94236a3fdae0d964c7ea649398b6a94e1b7979600a91a3d5196537c39",
+    "06_sample_data.sql": "b8a397470ddc145228b8b852de0dd009951f7b39745a567b26c810f57dd03aac",
+    "07_tests.sql": "129f1094405040d01592b7ed17722d3e4c98b5329a81c0acabba26153e09774c",
     "08_application_security.sql": "3934010c8ec75b5ec82deb39fe2052f7f57b9c46f94a466f70998e8b0358ec3f",
     "08_demo_accounts.sql": "8bb19d58bbc291c573dab191aa75e55c7657d3cfd8866dc0143205a1a47e1192"
   },

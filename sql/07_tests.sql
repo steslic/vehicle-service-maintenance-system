@@ -6,7 +6,7 @@ INSERT INTO TestResult SELECT 'AuditLog', IF((SELECT COUNT(*) FROM `AuditLog` WH
 INSERT INTO TestResult SELECT 'Customer', IF((SELECT COUNT(*) FROM `Customer` WHERE `CustomerID` < 1000) = 5, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'DatabasePrincipal', IF((SELECT COUNT(*) FROM `DatabasePrincipal`) = 4, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'EstimateLineItem', IF((SELECT COUNT(*) FROM `EstimateLineItem`) = 9, 'PASS', 'FAIL');
-INSERT INTO TestResult SELECT 'IndicatorValue', IF((SELECT COUNT(*) FROM `IndicatorValue`) = 461, 'PASS', 'FAIL');
+INSERT INTO TestResult SELECT 'IndicatorValue', IF((SELECT COUNT(*) FROM `IndicatorValue`) = 462, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'Invoice', IF((SELECT COUNT(*) FROM `Invoice` WHERE `InvoiceID` < 1000) = 4, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'InvoiceLineItem', IF((SELECT COUNT(*) FROM `InvoiceLineItem` WHERE `InvoiceLineItemID` < 1000) = 9, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'Part', IF((SELECT COUNT(*) FROM `Part` WHERE `PartID` < 1000) = 6, 'PASS', 'FAIL');

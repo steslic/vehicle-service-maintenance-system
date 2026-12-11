@@ -6,6 +6,16 @@ configuration is data; fixed SQL projections, typed procedure adapters, authenti
 identity mapping, read policy and native authorization remain code/security boundaries.
 There is no generic SQL executor or metadata permission editor in the browser.
 
+Appointment grid and detail region names use the shared `regionName` projection,
+resolved from `ServiceAppointment.RegionID` through the existing `Region` table.
+The `gui_detail_appointments.regionName` text field enables both displays with
+`grid: true`; region 0 resolves to the existing "Unknown" reference row. Fresh
+GUI setup seeds this field and verifies all 361 GUI metadata rows. The operations
+read profile includes only the region ID needed for the join and the region name.
+Manager-only region assignment and correction actions retain their existing
+authorization. Existing installations require separately approved metadata and,
+where needed, read-profile updates; setup does not apply them to occupied targets.
+
 See [operational creation and editing](gui-operations.md) for the current screens,
 procedure mapping, API and limitations.
 
@@ -48,7 +58,7 @@ The setup performs these steps in order and stops at the first failure:
 1. Validate inputs and privileges and refuse existing databases/project principals.
    A setup lock serializes cooperating GUI setups. Existing build/security locks
    and overwrite protection remain in the child tools.
-2. Run `build.py --with-application-security`, including all current SQL, the 349
+2. Run `build.py --with-application-security`, including all current SQL, the 361
    GUI metadata rows, 52 installation assertions and all 282 object/definer checks.
    It creates the native application roles, **without native demo logins or sample
    passwords**. `UserAccount` demo identities still come from the ordinary seed.

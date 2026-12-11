@@ -37,7 +37,8 @@
         "AppointmentDateTime",
         "Status",
         "EstimatedDuration",
-        "ServiceRequestDescription"
+        "ServiceRequestDescription",
+        "RegionID"
       ],
       "Repair": [
         "RepairID",
@@ -85,6 +86,10 @@
         "IndicatorName",
         "ValueCode",
         "Description"
+      ],
+      "Region": [
+        "RegionID",
+        "RegionName"
       ]
     },
     "appointment-create": {

@@ -31,6 +31,14 @@ describe("reusable record fields and action forms", () => {
     const html = renderToStaticMarkup(<RecordFields detail={detail} />);
     expect(html).toContain("Catalog draft"); expect(html).toContain("9,007,199,254,740,993.01");
   });
+  it.each(["Unknown","Northeast","West"])("renders appointment region %s using catalog detail fields",regionName=>{
+    const value:RecordDetail={resource:"appointments",recordId:42,title:"Appointment",entityType:"ServiceAppointment",
+      record:{appointmentId:42,vehicle:"2024 Honda Civic",status:"Scheduled",regionName},
+      fields:fixtureGuiCatalog().screen("appointments").fields,workflow:{availability:"ready",actions:[]}};
+    const html=renderToStaticMarkup(<RecordFields detail={value}/>);
+    expect(html).toContain(">Region<");expect(html).toContain(regionName);
+    expect(html).not.toContain("Region ID");
+  });
   it("renders metadata-authored parts usage and empty states in record details",()=>{
     const metadata=fixtureGuiCatalog().repairPartsCollection();
     const value={...detail,collections:[{...metadata,records:[{partNumber:"FILTER-10",partName:"Oil filter",quantityUsed:2,recordedDateTime:"2026-12-06 12:00:00"}],truncated:false}]};

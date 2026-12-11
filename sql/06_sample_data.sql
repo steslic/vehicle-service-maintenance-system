@@ -425,6 +425,7 @@ INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VA
 ('gui_collection_repair_parts','recordedDateTime','{"label":"Recorded (UTC)","kind":"datetime"}',4),
 ('gui_detail_appointments','vehicle','{"label":"Vehicle","kind":"text","grid":true}',1),
 ('gui_detail_appointments','serviceRequestDescription','{"label":"Service request","kind":"text","grid":true}',4),
+('gui_detail_appointments','regionName','{"label":"Region","kind":"text","grid":true}',6),
 ('gui_detail_appointments','assignedTechnician','{"label":"Assigned technician","kind":"text","grid":false}',6),
 ('gui_detail_appointments','vin','{"label":"VIN","kind":"text","grid":false}',7),
 ('gui_detail_repairs','vehicle','{"label":"Vehicle","kind":"text","grid":true}',1),
