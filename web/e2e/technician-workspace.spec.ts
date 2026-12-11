@@ -9,8 +9,8 @@ const records:Record<string,Record<string,string|number|null>>={
 };
 const labels:Record<string,string>={appointments:"vehicle",repairs:"repairType",parts:"partName"};
 const ids:Record<string,string>={appointments:"appointmentId",repairs:"repairId",parts:"partId"};
-const gridKeys:Record<string,string[]>={appointments:["vehicle","appointmentDateTime","status","serviceRequestDescription"],repairs:["vehicle","repairType","status","assignedTechnician","partsUsed"],parts:["partName","partNumber","quantityOnHand","minimumInventoryLevel","availability"]};
-const fieldLabels:Record<string,string>={vehicle:"Vehicle",appointmentDateTime:"Scheduled time",status:"Status",serviceRequestDescription:"Service request",repairType:"Repair type",assignedTechnician:"Assigned technician",partsUsed:"Part units used",partName:"Part",partNumber:"Part number",quantityOnHand:"On hand",minimumInventoryLevel:"Minimum stock",availability:"Availability"};
+const gridKeys:Record<string,string[]>={appointments:["appointmentId","vehicle","appointmentDateTime","status","serviceRequestDescription"],repairs:["repairId","vehicle","repairType","status","assignedTechnician","partsUsed"],parts:["partId","partName","partNumber","quantityOnHand","minimumInventoryLevel","availability"]};
+const fieldLabels:Record<string,string>={appointmentId:"Appointment ID",repairId:"Repair ID",partId:"Part ID",vehicle:"Vehicle",appointmentDateTime:"Scheduled time",status:"Status",serviceRequestDescription:"Service request",repairType:"Repair type",assignedTechnician:"Assigned technician",partsUsed:"Part units used",partName:"Part",partNumber:"Part number",quantityOnHand:"On hand",minimumInventoryLevel:"Minimum stock",availability:"Availability"};
 function fields(keys:string[]){return keys.map(key=>({key,label:fieldLabels[key]??key,kind:typeof records.parts[key]==="number"?"integer":"text"}));}
 
 test.beforeEach(async({page})=>{
@@ -43,10 +43,20 @@ for(const [resource,label,id,detail] of [
   await page.goto(`/${resource}`);
   const link=page.getByRole("link",{name:`Open ${resource}: ${label}`,exact:true});
   await expect(link).toBeVisible();await expect(link).toHaveAttribute("href",`/${resource}/${id}`);
-  await expect(page.getByRole("columnheader").filter({hasText:/^(Vehicle ID|Technician ID|Part ID)$/})).toHaveCount(0);
+  await expect(page.getByRole("columnheader").first()).toContainText(fieldLabels[ids[resource]]);
+  await expect(page.getByRole("columnheader").filter({hasText:/^(Vehicle ID|Technician ID|User ID|Context ID)$/})).toHaveCount(0);
   await link.click();await expect(page).toHaveURL(new RegExp(`/${resource}/${id}$`));
   const section=page.getByRole("region",{name:"Record details"});await expect(section).toContainText(detail);
   await expect(page.getByRole("link",{name:"Edit record",exact:true})).toHaveCount(0);
   if(resource==="repairs")await expect(page.getByRole("region",{name:"Parts used",exact:true})).toContainText("FILTER-10");
+ });
+ test(`${resource} opens its detail page through the first-column primary ID`,async({page})=>{
+  await page.goto(`/${resource}`);
+  const link=page.getByRole("link",{name:`Open ${resource}: ${id}`,exact:true});
+  await expect(link).toBeVisible();await expect(link).toHaveAttribute("href",`/${resource}/${id}`);
+  await expect(page.getByRole("columnheader").first()).toContainText(fieldLabels[ids[resource]]);
+  await expect(page.getByRole("link",{name:`Open ${resource}: ${label}`,exact:true})).toBeVisible();
+  await link.click();await expect(page).toHaveURL(new RegExp(`/${resource}/${id}$`));
+  await expect(page.getByRole("region",{name:"Record details"})).toContainText(detail);
  });
 }

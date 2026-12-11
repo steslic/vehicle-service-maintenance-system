@@ -11,7 +11,7 @@ describe("database-authored GUI catalog",()=>{
   it("loads seeded layouts, all form constraints, collection items and live indicator choices",()=>{
     const catalog=fixtureGuiCatalog();expect(catalog.rows).toHaveLength(462);
     expect(catalog.rows.filter(row=>row.indicatorName.startsWith("gui_")).length).toBe(361);
-    expect(catalog.screen("appointments").gridFields.map(field=>field.key)).toEqual(["vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration","regionName"]);
+    expect(catalog.screen("appointments").gridFields.map(field=>field.key)).toEqual(["appointmentId","vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration","regionName"]);
     expect(catalog.screen("appointments").recordKey).toBe("appointmentId");
     expect(catalog.screen("appointments").recordLabelKey).toBe("vehicle");
     expect(catalog.screen("appointments").fields.map(field=>field.key)).toContain("vin");
@@ -59,12 +59,22 @@ describe("database-authored GUI catalog",()=>{
     const metadata={states:[{entityType:"Repair",status:"Open",indicatorName:"repair_status",description:"Open",displayOrder:1,isInitial:true,isTerminal:false,locksFinancialContent:false},{entityType:"Repair",status:"Completed",indicatorName:"repair_status",description:"Done",displayOrder:2,isInitial:false,isTerminal:true,locksFinancialContent:false}],transitions:[{entityType:"Repair",fromStatus:"Open",toStatus:"Completed",procedureName:"sp_ArbitrarySQL",description:"Untrusted",requiresReason:false}],indicatorValues:[]};
     expect(presentActions("Repair","Open",metadata,new Set(["sp_arbitrarysql"]),fixtureGuiCatalog())).toEqual([]);
   });
-  it("validates business link labels independently of hidden internal record IDs",()=>{
+  it.each([
+    ["appointments","appointmentId","Appointment ID"],
+    ["repairs","repairId","Repair ID"],
+    ["parts","partId","Part ID"],
+    ["invoices","invoiceId","Invoice ID"],
+  ] as const)("seeds %s with its own primary ID as the first visible column",(resource,key,label)=>{
+    const screen=fixtureGuiCatalog().screen(resource);
+    expect(screen.gridFields[0]).toEqual({key,label,kind:"integer"});
+    expect(screen.recordKey).toBe(key);
+  });
+  it("validates business link labels independently of the primary ID column",()=>{
     const catalog=fixtureGuiCatalog();
     expect(catalog.screen("repairs").recordLabelKey).toBe("repairType");
-    expect(catalog.screen("parts").gridFields.map(field=>field.key)).toEqual(["partName","partNumber","quantityOnHand","minimumInventoryLevel","availability"]);
+    expect(catalog.screen("parts").gridFields.map(field=>field.key)).toEqual(["partId","partName","partNumber","quantityOnHand","minimumInventoryLevel","availability"]);
     expect(()=>new GuiCatalog(edit("gui_screen","parts",data=>({...data,recordLabelKey:"unitCost"}))).screen("parts")).toThrow();
-    expect(()=>new GuiCatalog(edit("gui_screen","parts",data=>({...data,recordLabelKey:"partId"}))).screen("parts")).toThrow();
+    expect(()=>new GuiCatalog(edit("gui_screen","parts",data=>({...data,recordLabelKey:"active"}))).screen("parts")).toThrow();
   });
   it("uses catalog collection labels and rejects private parts-usage columns",()=>{
     const catalog=new GuiCatalog(edit("gui_collection_repair_parts","partName",data=>({...data,label:"Installed part"}),0));

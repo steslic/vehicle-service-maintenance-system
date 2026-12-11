@@ -130,9 +130,13 @@ ordinary descriptions and reference codes. No tables or procedures were added.
 | `gui_inventory_filter`, `gui_repair_date_field` | Reference choices used by filters |
 | `gui_collection`, `gui_collection_repair_parts` | Related parts-used table title, empty state and approved display fields |
 
-Operational `recordKey` remains the internal primary key. `recordLabelKey` must
-name a visible approved grid field, so links can display vehicle/repair/part labels
-while IDs remain hidden from summary grids. The repair collection has a fixed
+Operational `recordKey` identifies the existing primary key. Fresh metadata puts
+Appointment ID, Repair ID, Part ID, and Invoice ID first in their summary grids.
+The shared renderer links both `recordKey` and the visible `recordLabelKey` to the
+same detail page, preserving vehicle/repair/part name links. Related security and
+metadata identifiers are not added. Existing installations can enable these
+columns with a separately approved update of the four existing metadata rows;
+no rebuild or additional read grants are needed. The repair collection has a fixed
 nonfinancial SQL projection and a code-owned 100-row cap; metadata controls its
 labels/order but cannot change its query or assignment boundary.
 

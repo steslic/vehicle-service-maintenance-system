@@ -63,6 +63,28 @@ describe("GUI readiness immediately after the one-command fresh setup",()=>{
       const current=await record(resource,1);expect(current.fields.length).toBeGreaterThan(0);expect(current.workflow.availability).not.toBe("unavailable");
     }
   });
+  it.each(["manager","advisor","technician"])("publishes only authorized primary ID columns and detail targets for %s",async subject=>{
+    for(const [resource,get,key,label] of [
+      ["appointments",appointments,"appointmentId","Appointment ID"],
+      ["repairs",repairs,"repairId","Repair ID"],
+      ["parts",parts,"partId","Part ID"],
+      ["invoices",invoices,"invoiceId","Invoice ID"],
+    ] as const){
+      const response=await get(await apiRequest(`${resource}?pageSize=1&sort=${key}`,subject));
+      const metadataResponse=await screens(await apiRequest(`metadata/screens?resource=${resource}`,subject));
+      if(subject==="technician"&&resource==="invoices"){
+        expect(response.status).toBe(403);expect(metadataResponse.status).toBe(403);
+        const denied=await detail(await apiRequest("records/invoices/1",subject),{params:Promise.resolve({resource,recordId:"1"})});
+        expect(denied.status).toBe(403);continue;
+      }
+      expect(response.status).toBe(200);expect(metadataResponse.status).toBe(200);
+      const page=await response.json();const screen=await metadataResponse.json();
+      expect(screen.recordKey).toBe(key);expect(screen.gridFields[0]).toEqual({key,label,kind:"integer"});
+      const id=page.records[0][key];expect(id).toBeGreaterThan(0);
+      expect((await record(resource,id,subject)).record[key]).toBe(id);
+      for(const field of ["userId","sessionAccount","principalType","contextId","historyId"])expect(screen.gridFields.some((column:{key:string})=>column.key===field)).toBe(false);
+    }
+  });
   it("denies unauthenticated, forged-role and manager-only reads without broadening Technician scopes",async()=>{
     expect((await screens(new Request("https://app.example.invalid/api/metadata/screens?resource=parts"))).status).toBe(401);
     expect((await screens(await apiRequest("metadata/screens?resource=invoices","technician",undefined,{role:"Manager",userId:1}))).status).toBe(403);
@@ -428,7 +450,7 @@ describe("technician operational workspace",()=>{
   }
   const screen=await(await screens(await apiRequest("metadata/screens?resource=appointments",subject))).json();
   expect(screen.recordKey).toBe("appointmentId");expect(screen.recordLabelKey).toBe("vehicle");
-  expect(screen.gridFields.map((field:{key:string})=>field.key)).toEqual(["vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration","regionName"]);
+  expect(screen.gridFields.map((field:{key:string})=>field.key)).toEqual(["appointmentId","vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration","regionName"]);
  });
  it("hydrates assigned repair context and recorded parts without financial or customer fields",async()=>{
   const response=await repairs(await apiRequest("repairs?pageSize=100&sort=repairId","technician"));expect(response.status).toBe(200);
@@ -472,8 +494,8 @@ describe("technician operational workspace",()=>{
    expect(Object.keys(row).sort()).toEqual(["partId","partName","partNumber","quantityOnHand","minimumInventoryLevel","active","availability"].sort());
   }
   const screen=await(await screens(await apiRequest("metadata/screens?resource=parts","technician"))).json();
-  expect(screen.recordLabelKey).toBe("partName");expect(screen.gridFields).toHaveLength(5);
-  expect(screen.gridFields.some((field:{key:string})=>field.key==="partId")).toBe(false);
+  expect(screen.recordLabelKey).toBe("partName");expect(screen.gridFields).toHaveLength(6);
+  expect(screen.gridFields[0]).toEqual({key:"partId",label:"Part ID",kind:"integer"});
  });
  it("retains assigned-only totals and deterministic paging when sorting business labels",async()=>{
   const technicianId=Number(await scalar("SELECT TechnicianID FROM UserAccount WHERE Username='tech_ben'"));

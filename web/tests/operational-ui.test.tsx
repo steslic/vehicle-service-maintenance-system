@@ -84,10 +84,29 @@ describe("dashboard presentation and drill-down navigation", () => {
     expect(html).toContain(">Region<");expect(html).toContain(regionName);
     expect(html).toContain('href="/appointments/42"');expect(html).not.toContain("Region ID");
   });
-  it("opens inventory through part names and shows availability without numeric ID columns",()=>{
+  it("preserves inventory name links and availability alongside the primary ID",()=>{
     const html=renderToStaticMarkup(<OperationalList view="parts" screen={fixtureGuiCatalog().screen("parts")} data={{records:[{partId:17,partNumber:"FILTER-10",partName:"Oil filter",quantityOnHand:2,minimumInventoryLevel:5,active:1,availability:"Low stock"}],page:1,pageSize:25,total:1}}/>);
     expect(html).toContain('href="/parts/17"');expect(html).toContain("Oil filter");expect(html).toContain("FILTER-10");expect(html).toContain("Low stock");
-    expect(html).not.toContain("Part ID");expect(html).not.toContain("Unit cost");
+    expect(html).toContain("Part ID");expect(html).not.toContain("Unit cost");
+  });
+  it.each([
+    {view:"appointments",key:"appointmentId",id:42,label:"Appointment ID",name:"2024 Honda Civic",row:{appointmentId:42,vehicleId:3,technicianId:1,appointmentDateTime:"2026-12-06 09:00:00",status:"Scheduled",estimatedDuration:60,vehicle:"2024 Honda Civic",vin:"PRIVATEVIN1234567",assignedTechnician:"You",serviceRequestDescription:"Inspection",regionName:"Unknown"}},
+    {view:"repairs",key:"repairId",id:9,label:"Repair ID",name:"Oil change",row:{repairId:9,appointmentId:42,repairDateTime:"2026-12-06 10:00:00",completionDateTime:null,status:"Open",vehicleId:3,technicianId:1,vehicle:"2024 Honda Civic",vin:"PRIVATEVIN1234567",assignedTechnician:"You",appointmentDateTime:"2026-12-06 09:00:00",appointmentStatus:"Scheduled",repairType:"Oil change",repairDescription:"Replace oil",laborHours:null,partsUsed:0}},
+    {view:"parts",key:"partId",id:17,label:"Part ID",name:"Oil filter",row:{partId:17,partNumber:"FILTER-10",partName:"Oil filter",quantityOnHand:2,minimumInventoryLevel:5,active:1,availability:"Low stock"}},
+    {view:"invoices",key:"invoiceId",id:5,label:"Invoice ID",name:null,row:{invoiceId:5,appointmentId:42,invoiceDate:"2026-12-06",status:"Finalized",totalAmount:"12.34"}},
+  ] as const)("links the first $view primary ID while retaining name links, filters and pagination",({view,key,id,label,name,row})=>{
+    const screen=fixtureGuiCatalog().screen(view);
+    const html=renderToStaticMarkup(<OperationalList view={view} screen={screen} data={{records:[row],page:2,pageSize:1,total:3}}/>);
+    const header=html.match(/<th\b[^>]*>([\s\S]*?)<\/th>/)?.[1];
+    const cell=html.match(/<tbody\b[^>]*><tr\b[^>]*><td\b[^>]*>([\s\S]*?)<\/td>/)?.[1];
+    expect(header).toContain(`aria-label="Sort by ${label}"`);
+    expect(cell).toContain(`href="/${view}/${id}"`);expect(cell).toContain(`>${id}</a>`);
+    expect(html).toContain(`aria-label="Open ${view}: ${id}"`);
+    if(name)expect(html).toContain(`aria-label="Open ${view}: ${name}"`);
+    expect(html.split(`href="/${view}/${id}"`).length-1).toBe(name ? 2 : 1);
+    expect(html).toContain(`sort=${key}&amp;direction=asc`);
+    expect(html).toContain("date=2026-12-02&amp;status=Finalized&amp;page=3&amp;pageSize=1");
+    for(const hidden of ["Vehicle ID","Technician ID","Region ID","User ID","PRIVATEVIN1234567"])expect(html).not.toContain(hidden);
   });
 });
 
