@@ -2,7 +2,7 @@ import {afterAll,beforeAll,expect,it} from "vitest";
 import {createServer} from "node:net";
 import {spawn,type ChildProcess} from "node:child_process";
 import {chromium,type Browser,type BrowserContext,type Page} from "@playwright/test";
-import {scalar,startBrowserFixture,stopFixture} from "./support/api-fixture";
+import {administrator,scalar,startBrowserFixture,stopFixture} from "./support/api-fixture";
 import type {Dashboard,Page as DataPage,Appointment} from "../src/lib/operational-contract";
 import type {MaintenanceRecord,MaintenanceScreen} from "../src/lib/maintenance-contract";
 import type {RecordAction} from "../src/lib/record-contract";
@@ -195,3 +195,42 @@ it("keeps Advisor costs/history protected and Technician lists assigned to Ben",
   }
  }
 },30000);
+
+it("creates a repair from live indicator dropdown labels and stores the selected exact value",async()=>{
+ const original=await scalar("SELECT Description FROM IndicatorValue WHERE IndicatorName='repair_type' AND ValueCode='Diagnostic'");
+ await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName='repair_type' AND ValueCode='Diagnostic'",["Diagnostic inspection"]);
+ try{
+  const screen=await get<MaintenanceScreen>(manager,"maintenance/repairs?key=new");
+  const create=screen.actions.find(action=>action.fields.some(field=>field.key==="repairType"))!;
+  const field=create.fields.find(field=>field.key==="repairType")!;
+  expect(field.kind).toBe("choice");
+  expect(field.options).toContainEqual({value:"Diagnostic",label:"Diagnostic inspection"});
+  await manager.goto(origin+"/repairs?view=records&key=new");
+  await manager.getByLabel("Action",{exact:true}).selectOption(create.id);
+  const select=manager.getByLabel("Repair type (required)",{exact:true});
+  expect(await select.evaluate(element=>element.tagName)).toBe("SELECT");
+  expect(await select.locator("option").allTextContents()).toEqual(["Select repair type",...field.options!.map(option=>option.label)]);
+  await manager.locator("#workflow-appointmentId-search").fill("1112");
+  await manager.locator('#workflow-appointmentId option[value="1112"]').waitFor({state:"attached"});
+  await manager.locator("#workflow-appointmentId").selectOption("1112");
+  const when=String(await scalar("SELECT DATE_FORMAT(AppointmentDateTime,'%Y-%m-%dT%H:%i') FROM ServiceAppointment WHERE AppointmentID=1112"));
+  await manager.locator("#workflow-repairDateTime").fill(when);
+  await select.selectOption({label:"Diagnostic inspection"});
+  await manager.locator("#workflow-repairDescription").fill("Fictional dropdown regression repair");
+  await manager.locator("#workflow-laborHours").fill("1.25");
+  await manager.getByRole("button",{name:"Review action",exact:true}).click();
+  const saved=manager.waitForResponse(response=>new URL(response.url()).pathname==="/api/maintenance/repairs"&&response.request().method()==="POST");
+  await manager.getByRole("button",{name:"Confirm action",exact:true}).click();
+  const response=await saved;expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON().parameters.repairType).toBe("Diagnostic");
+  const result=await response.json();
+  expect(await scalar("SELECT RepairType FROM Repair WHERE RepairID=?",[result.recordId])).toBe("Diagnostic");
+  const edited=await get<MaintenanceScreen>(manager,`maintenance/repairs?key=${result.recordId}`);
+  const edit=edited.actions.find(action=>action.fields.some(field=>field.key==="repairType"))!;
+  await manager.goto(`${origin}/repairs?view=records&key=${result.recordId}`);
+  await manager.getByLabel("Action",{exact:true}).selectOption(edit.id);
+  await expect.poll(()=>manager.getByLabel("Repair type (required)",{exact:true}).inputValue()).toBe("Diagnostic");
+ }finally{
+  await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName='repair_type' AND ValueCode='Diagnostic'",[original]);
+ }
+},45000);

@@ -40,6 +40,22 @@ describe("database-authored GUI catalog",()=>{
     expect(validateActionValues([field],{serviceRequestDescription:"Unpublished category"}).errors.serviceRequestDescription).toBeTruthy();
   });
   it.each([
+    ["sp_CreateRepair",["appointmentId","repairDateTime","repairType","repairDescription","laborHours"]],
+    ["sp_UpdateRepair",["repairDateTime","repairType","repairDescription","laborHours"]],
+  ] as const)("seeds %s with live repair-type labels and exact procedure values",(procedure,fields)=>{
+    const rows=fixtureGuiRows().map(row=>row.indicatorName==="repair_type"&&row.valueCode==="Diagnostic"
+      ? {...row,description:"Diagnostic inspection"}:row);
+    const catalog=new GuiCatalog(rows);
+    const field=catalog.action(procedure,fields).fields.find(field=>field.key==="repairType")!;
+    expect(field.kind).toBe("choice");
+    expect(field.options).toEqual(catalog.entries("repair_type").map(row=>({value:row.valueCode,label:row.description})));
+    expect(field.options).toContainEqual({value:"Diagnostic",label:"Diagnostic inspection"});
+    expect(validateActionValues([field],{repairType:"Diagnostic"})).toEqual({values:{repairType:"Diagnostic"},errors:{}});
+    for(const repairType of ["Diagnostic inspection","Unpublished repair"]){
+      expect(validateActionValues([field],{repairType}).errors.repairType).toBeTruthy();
+    }
+  });
+  it.each([
     (rows:IndicatorRow[])=>rows.filter(row=>!(row.indicatorName==="gui_action"&&row.valueCode==="sp_CreateServiceAppointment")),
     (rows:IndicatorRow[])=>rows.filter(row=>!(row.indicatorName==="gui_form_appointment_create"&&row.valueCode==="vehicleId")),
     ()=>edit("gui_form_appointment_create","serviceRequestDescription",data=>({...data,kind:"html"})),

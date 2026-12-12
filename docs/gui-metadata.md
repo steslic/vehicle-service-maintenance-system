@@ -202,6 +202,49 @@ reads needs the GUI catalog rows plus SELECT on `IndicatorValue.Description`
 and `DisplayOrder` via the `gui` profile. Additional transition permissions are
 separate from this read-only repair.
 
+## Repair-type dropdown correction
+
+Fresh installations define the `repairType` fields for `sp_CreateRepair`
+(`gui_form_m45`) and `sp_UpdateRepair` (`gui_form_m51`) as
+`{"label":"Repair type","kind":"choice","required":true,"indicator":"repair_type"}`.
+`GuiCatalog.form` resolves the current `repair_type` rows to `{value: ValueCode,
+label: Description}` options, ordered by `DisplayOrder` and `ValueCode`.
+The shared form displays each description and submits the exact value code.
+The API validates membership before calling the unchanged stored procedure.
+
+The previous seed incorrectly declared these two fields as text; the catalog
+API and shared choice renderer already supported the required dropdown.
+Only the two seed descriptors and the sample-data input checksum need changing
+for fresh builds. The metadata count, object fingerprints, procedures, service
+grants, and other repair-type display fields stay the same.
+
+An existing installation needs an explicitly approved update to those **two
+`IndicatorValue.Description` rows**, using the existing schema owner. Review
+[`sql/maintenance/repair_type_dropdown.sql`](../sql/maintenance/repair_type_dropdown.sql)
+before applying it. The script locks the selected rows and updates both only
+when their complete old descriptions and display orders match the original
+seed. Matching new descriptors are a no-op; missing, customized, or partial
+metadata is refused without updating either row. Normal history triggers remain
+enabled. Save the existing rows privately before an approved update.
+
+For the persistent presentation installation, select the confirmed presentation
+socket and **`vsm_dev_final_ods`** explicitly, then run the reviewed script only
+after approval:
+
+```bash
+DEMO="$HOME/.local/share/vsm-final-demo"
+/usr/local/mysql/bin/mysql --no-defaults --no-login-paths --protocol=SOCKET \
+  --socket="$DEMO/mysql/mysql.sock" --user=vsm_developer --password \
+  --database=vsm_dev_final_ods --skip-force \
+  < sql/maintenance/repair_type_dropdown.sql
+```
+
+Expect `APPLIED` with `UpdatedRows = 2`, or `NOOP` with zero updates. `REFUSED`
+requires inspection of the selected catalog. Reopen the repair editor after the
+update; its metadata is read per request, so no application rebuild or restart
+is needed. Do not rerun setup or source the complete sample-data file against
+an installed database. This correction changes no repair timing rule.
+
 ## Existing database installation
 
 This section is for separately approved maintenance of an **existing** database.
