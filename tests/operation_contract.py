@@ -161,3 +161,8 @@ OPERATIONS = {'sp_CreateCustomer': {'entity': 'Customer',
  'sp_DeleteInvoiceLineItem': {'entity': 'InvoiceLineItem',
                               'roles': ['Service Advisor', 'Manager'],
                               'params': [['InvoiceLineItemID', 'INT']]}}
+
+OPERATIONS.update({
+ 'sp_SetAppointmentRegion': {'entity':'ServiceAppointment','roles':['Manager'],'params':[['AppointmentID','INT'],['RegionID','INT'],['Reason','VARCHAR(500)']]},
+ 'sp_RecordRepairLaborCost': {'entity':'Repair','roles':['Manager'],'params':[['RepairID','INT'],['ActualLaborCost','VARCHAR(64)'],['Reason','VARCHAR(500)']]},
+})

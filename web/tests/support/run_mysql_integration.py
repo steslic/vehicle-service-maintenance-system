@@ -29,9 +29,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--gui-setup', action='store_true', help='Use the production fresh GUI setup and its exact reviewed procedure/delegation policy')
     parser.add_argument('--browser-audit', action='store_true', help='Run real-browser workflows against a fresh GUI setup (requires a production web build)')
+    parser.add_argument('--demo-data', action='store_true', help='Verify the default expanded demo data through real APIs and Chrome on a fresh GUI setup')
     parser.add_argument('--dashboard-browser', action='store_true', help='Run the dashboard-to-record browser demonstration on a fresh GUI setup (requires a production web build)')
     args = parser.parse_args()
-    if args.browser_audit or args.dashboard_browser:
+    if args.browser_audit or args.demo_data or args.dashboard_browser:
         args.gui_setup = True
     fixture = WebFixture
     try:
@@ -74,20 +75,24 @@ def main():
         env["MYSQL_PWD"] = fixture.developer_password
         env["VSM_ADMIN_PASSWORD"] = fixture.admin_password
         service_password = uuid.uuid4().hex
-        common = ['--mysql', fixture.mysql, '--socket', fixture.socket, '--database', database]
+        common = ['--mysql', fixture.mysql, '--socket', fixture.socket, '--database', database, '--seed-profile', 'fixtures']
         build_command = ([sys.executable, '-B', str(ROOT / 'scripts/setup_gui.py'), *common] if args.gui_setup else
             [sys.executable, "-B", str(ROOT / "scripts/build.py"), "--mysql", fixture.mysql,
-             "--socket", fixture.socket, "--database", database, "--with-application-security",
+             "--socket", fixture.socket, "--database", database, "--seed-profile", "fixtures", "--with-application-security",
              "--log-dir", str(fixture.server_dir / "build-logs")])
+        if args.demo_data:
+            # Production default: no separate seed command or fixture override.
+            index = build_command.index('--seed-profile')
+            del build_command[index:index+2]
         build = subprocess.run(build_command, env=dict(env, VSM_SERVICE_PASSWORD=service_password), text=True, capture_output=True, timeout=120)
         if build.returncode:
             raise RuntimeError("Fresh private schema build failed; no installed server was used")
         if args.gui_setup:
             if 'GUI SETUP SUCCESS:' not in build.stdout:
                 raise RuntimeError('GUI setup did not verify complete readiness')
-            print('Fresh GUI setup: production command verified all metadata, 33 EXECUTEs and 57 exact delegations.', flush=True)
+            print('Fresh GUI setup: production command verified all metadata, 35 EXECUTEs and 59 exact delegations.', flush=True)
         else:
-            print("Private MySQL schema: built from unchanged production SQL; 52 assertions and schema contract passed.", flush=True)
+            print("Private MySQL schema: built from current fresh-build SQL; 54 assertions and schema contract passed.", flush=True)
 
         advisor_password = uuid.uuid4().hex
         manager_password = uuid.uuid4().hex
@@ -165,7 +170,8 @@ def main():
         node = os.environ.get("VSM_TEST_NODE") or shutil.which("node")
         if not node:
             raise RuntimeError("Node.js is required")
-        suite = ('tests/dashboard-browser.integration.test.ts' if args.dashboard_browser else
+        suite = ('tests/demo-browser.integration.test.ts' if args.demo_data else
+                 'tests/dashboard-browser.integration.test.ts' if args.dashboard_browser else
                  'tests/workflow-browser.integration.test.ts' if args.browser_audit else
                  'tests/gui-setup.integration.test.ts' if args.gui_setup else 'tests/api.integration.test.ts')
         return subprocess.run([node, "node_modules/vitest/vitest.mjs", "run", suite],

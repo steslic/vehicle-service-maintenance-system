@@ -20,7 +20,7 @@ class GuiSetupTests(CurrentBuildTestCase):
         self.addCleanup(lambda: self.admin_sql("DROP USER IF EXISTS 'shop_service'@'localhost'; DROP ROLE IF EXISTS 'shop_service_calls'@'%';"))
 
     def setup_gui(self, *options, database=None, secret=None):
-        return subprocess.run([sys.executable, '-B', str(self.fixture / 'scripts/setup_gui.py'),
+        return subprocess.run([sys.executable, '-B', str(self.fixture / 'scripts/setup_gui.py'), '--seed-profile', 'fixtures',
             '--mysql', self.mysql, '--socket', self.socket, '--database', database or self.database, *options],
             env=dict(self.build_env(), VSM_SERVICE_PASSWORD=self.service_password if secret is None else secret),
             text=True, capture_output=True, timeout=120)
@@ -41,9 +41,9 @@ class GuiSetupTests(CurrentBuildTestCase):
         self.ok(result)
         self.assertIn('GUI SETUP SUCCESS:', result.stdout)
         report = json.loads(next(line.split('GUI SETUP RESULT: ')[1] for line in result.stdout.splitlines() if line.startswith('GUI SETUP RESULT: ')))
-        self.assertEqual((report['guiRows'], report['executeGrants'], report['delegationPairs'], report['postApplyPlan']), (349, 33, 57, 'noop'))
-        self.assertEqual(self.value("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!';"), '349')
-        self.assertEqual(self.value('SELECT COUNT(*) FROM PrincipalDelegation;'), '57')
+        self.assertEqual((report['guiRows'], report['executeGrants'], report['delegationPairs'], report['postApplyPlan']), (361, 35, 59, 'noop'))
+        self.assertEqual(self.value("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!';"), '361')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM PrincipalDelegation;'), '59')
         self.assertEqual(self.value("SELECT COUNT(*) FROM DatabasePrincipal WHERE SessionAccount='shop_service@localhost' AND PrincipalType='Service' AND UserID IS NULL;"), '1')
         policy, tables, procedures = load_gui_policy(self.fixture, load_contract(self.fixture / 'sql'))
         grants = self.service("SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%';").stdout

@@ -1,4 +1,4 @@
--- DuckDB queries. This milestone does not publish these facts to MySQL.
+-- DuckDB queries. Sweeps publish the quarterly aggregates to separate MySQL reporting.
 SELECT q.QuarterKey,r.RegionName,q.InvoiceCount,q.InvoiceRevenue
 FROM analytics.QuarterlyInvoiceRevenue q JOIN analytics.DimRegion r USING (RegionKey)
 ORDER BY q.QuarterKey,r.RegionName;

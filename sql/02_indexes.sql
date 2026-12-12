@@ -143,3 +143,5 @@ ALTER TABLE `VehicleHistory` ADD UNIQUE KEY `HistoryStartEventID` (`HistoryStart
 ALTER TABLE `VehicleHistory` ADD UNIQUE KEY `HistoryEndEventID` (`HistoryEndEventID`);
 ALTER TABLE `VehicleHistory` ADD UNIQUE KEY `uq_CurrentVersion` (`VehicleID`,`HistoryIsCurrent`);
 ALTER TABLE `VehicleHistory` ADD KEY `idx_Validity` (`HistoryValidFrom`,`HistoryValidTo`);
+
+CREATE INDEX idx_Appointment_Region ON ServiceAppointment (RegionID);

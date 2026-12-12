@@ -69,7 +69,7 @@ class CurrentBuildCLITests(CurrentBuildTestCase):
                 self.assertEqual(self.value('SELECT ID FROM Sentinel;'), '42')
 
     def test_fresh_build_and_validation_use_only_the_current_runtime_files(self):
-        required_scripts = {'build.py', 'accounts.py', 'database.py', 'schema_validation.py'}
+        required_scripts = {'build.py', 'accounts.py', 'database.py', 'schema_validation.py', 'demo_seed.py'}
         required_sql = {'build.sql', 'schema_contract.json', '01_schema.sql', '02_indexes.sql',
                         '03_views_reports.sql', '04_procedures.sql', '05_triggers_roles.sql',
                         '06_sample_data.sql', '07_tests.sql', '08_application_security.sql', '08_demo_accounts.sql'}
@@ -85,12 +85,12 @@ class CurrentBuildCLITests(CurrentBuildTestCase):
             self.assertEqual({path.name for path in (self.fixture / directory).iterdir()}, required)
         result = self.build('--with-demo-accounts')
         self.assert_success(result)
-        self.assertIn('PASS\t52', result.stdout)
+        self.assertIn('PASS\t54', result.stdout)
         result = self.build('--validate-only', '--admin-user', 'unavailable_admin')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('CURRENT SCHEMA: VERIFIED (282 objects)', result.stdout)
+        self.assertIn('CURRENT SCHEMA: VERIFIED (287 objects)', result.stdout)
         self.assertNotIn('ADMINISTRATIVE ACCOUNT:', result.stdout)
-        self.assertEqual(len(self.application_snapshot()), 41)
+        self.assertEqual(len(self.application_snapshot()), 42)
 
     def test_validation_preserves_all_data_runtime_policy_principals_and_grants(self):
         self.assert_success(self.build('--with-demo-accounts'))
@@ -109,7 +109,7 @@ class CurrentBuildCLITests(CurrentBuildTestCase):
                                 env=env, text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('Validation succeeded:', result.stdout)
-        for forbidden in ('OPERATION ', 'ADMINISTRATIVE ACCOUNT:', 'PASS\t52', 'Building '):
+        for forbidden in ('OPERATION ', 'ADMINISTRATIVE ACCOUNT:', 'PASS\t54', 'Building '):
             self.assertNotIn(forbidden, result.stdout)
         self.assertEqual(self.application_snapshot(), before)
         self.assertEqual(self.admin_scalar(f"SELECT User,Host,Routine_name,Proc_priv FROM mysql.procs_priv "

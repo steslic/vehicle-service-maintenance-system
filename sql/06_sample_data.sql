@@ -3,6 +3,7 @@
 -- Historical audit evidence retains unknown sessions/diagnostics. No operational identity bypass.
 
 USE vehicle_service_maintenance;
+INSERT INTO Region (RegionID,RegionCode,RegionName) VALUES (0,'UNKNOWN','Unknown');
 
 SET @fixture_clock = UTC_TIMESTAMP();
 
@@ -81,27 +82,27 @@ INSERT INTO `IndicatorValue` (`IndicatorName`, `ValueCode`, `Description`, `Disp
 -- Presentation and input constraints only; native authorization and procedures remain authoritative.
 INSERT INTO `IndicatorValue` (`IndicatorName`, `ValueCode`, `Description`, `DisplayOrder`) VALUES
 ('gui_screen','appointments','{"title":"Appointment","listTitle":"Appointments","help":"Vehicle and service details for your authorized appointments. Times are UTC.","recordLabelKey":"vehicle"}',0),
-('gui_detail_appointments','appointmentId','{"label":"Appointment ID","kind":"integer","grid":false}',8),
+('gui_detail_appointments','appointmentId','{"label":"Appointment ID","kind":"integer","grid":true}',0),
 ('gui_detail_appointments','appointmentDateTime','{"label":"Scheduled time (UTC)","kind":"datetime","grid":true}',2),
 ('gui_detail_appointments','vehicleId','{"label":"Vehicle ID","kind":"integer","grid":false}',9),
 ('gui_detail_appointments','technicianId','{"label":"Technician ID","kind":"integer","grid":false}',10),
 ('gui_detail_appointments','status','{"label":"Status","kind":"status","grid":true,"indicator":"appointment_status"}',3),
 ('gui_detail_appointments','estimatedDuration','{"label":"Estimated minutes","kind":"integer","grid":true}',5),
 ('gui_screen','repairs','{"title":"Repair","listTitle":"Repairs","help":"Vehicle, repair progress and recorded parts for your authorized work.","recordLabelKey":"repairType"}',0),
-('gui_detail_repairs','repairId','{"label":"Repair ID","kind":"integer","grid":false}',13),
+('gui_detail_repairs','repairId','{"label":"Repair ID","kind":"integer","grid":true}',0),
 ('gui_detail_repairs','appointmentId','{"label":"Appointment ID","kind":"integer","grid":false}',14),
 ('gui_detail_repairs','repairDateTime','{"label":"Repair time (UTC)","kind":"datetime","grid":true}',6),
 ('gui_detail_repairs','completionDateTime','{"label":"Completed (UTC)","kind":"datetime","grid":false}',11),
 ('gui_detail_repairs','status','{"label":"Repair status","kind":"status","grid":true,"indicator":"repair_status"}',3),
 ('gui_screen','parts','{"title":"Part","listTitle":"Parts inventory","help":"Find parts by name and number, check available stock, and open a part for details.","recordLabelKey":"partName"}',0),
-('gui_detail_parts','partId','{"label":"Part ID","kind":"integer","grid":false}',7),
+('gui_detail_parts','partId','{"label":"Part ID","kind":"integer","grid":true}',0),
 ('gui_detail_parts','partNumber','{"label":"Part number","kind":"text","grid":true}',2),
 ('gui_detail_parts','partName','{"label":"Part","kind":"text","grid":true}',1),
 ('gui_detail_parts','quantityOnHand','{"label":"On hand","kind":"integer","grid":true}',3),
 ('gui_detail_parts','minimumInventoryLevel','{"label":"Minimum stock","kind":"integer","grid":true}',4),
 ('gui_detail_parts','active','{"label":"Active","kind":"status","grid":false,"indicator":"active_status"}',6),
 ('gui_screen', 'invoices', '{"title":"Invoice","listTitle":"Invoices","help":"Browse current records and narrow your view with filters."}', 0),
-('gui_detail_invoices', 'invoiceId', '{"label":"Invoice","kind":"integer","grid":true}', 1),
+('gui_detail_invoices', 'invoiceId', '{"label":"Invoice ID","kind":"integer","grid":true}', 0),
 ('gui_detail_invoices', 'appointmentId', '{"label":"Appointment","kind":"integer","grid":true}', 2),
 ('gui_detail_invoices', 'invoiceDate', '{"label":"Invoice date","kind":"date","grid":true}', 3),
 ('gui_detail_invoices', 'status', '{"label":"Status","kind":"status","indicator":"invoice_status","grid":true}', 4),
@@ -424,6 +425,7 @@ INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VA
 ('gui_collection_repair_parts','recordedDateTime','{"label":"Recorded (UTC)","kind":"datetime"}',4),
 ('gui_detail_appointments','vehicle','{"label":"Vehicle","kind":"text","grid":true}',1),
 ('gui_detail_appointments','serviceRequestDescription','{"label":"Service request","kind":"text","grid":true}',4),
+('gui_detail_appointments','regionName','{"label":"Region","kind":"text","grid":true}',6),
 ('gui_detail_appointments','assignedTechnician','{"label":"Assigned technician","kind":"text","grid":false}',6),
 ('gui_detail_appointments','vin','{"label":"VIN","kind":"text","grid":false}',7),
 ('gui_detail_repairs','vehicle','{"label":"Vehicle","kind":"text","grid":true}',1),
@@ -438,6 +440,18 @@ INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VA
 ('gui_detail_repairs','vehicleId','{"label":"Vehicle ID","kind":"integer","grid":false}',15),
 ('gui_detail_repairs','technicianId','{"label":"Technician ID","kind":"integer","grid":false}',16),
 ('gui_detail_parts','availability','{"label":"Availability","kind":"text","grid":true}',5);
+INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VALUES
+('gui_action','sp_SetAppointmentRegion','{"label":"Record service region","form":"gui_form_service_region"}',1),
+('gui_action','sp_RecordRepairLaborCost','{"label":"Record internal labor expense","form":"gui_form_labor_cost"}',2),
+('gui_form_service_region','regionId','{"label":"Service region","kind":"record","required":true,"min":0,"max":2147483647,"reference":"regions"}',1),
+('gui_form_service_region','reason','{"label":"Assignment or correction reason","kind":"text","required":true,"maxLength":500}',2),
+('gui_form_labor_cost','actualLaborCost','{"label":"Approved total internal labor cost (blank means unknown)","kind":"decimal","required":false,"min":0,"max":99999999.99}',1),
+('gui_form_labor_cost','reason','{"label":"Expense basis or correction reason","kind":"text","required":true,"maxLength":500}',2),
+('gui_manage','regions','{"title":"Approved service regions"}',1),
+('gui_manage_regions','regionId','{"label":"Region ID","kind":"integer"}',1),
+('gui_manage_regions','regionCode','{"label":"Region code","kind":"text"}',2),
+('gui_manage_regions','regionName','{"label":"Region name","kind":"text"}',3),
+('gui_manage_appointments','regionId','{"label":"Service region ID","kind":"integer"}',20);
 -- END GUI METADATA
 
 INSERT INTO `UserRolePolicy` (`RoleType`, `RequiresTechnician`) VALUES
@@ -826,6 +840,15 @@ JOIN RoleProcedurePermission p ON p.ProcedureName=t.ProcedureName;
 
 SET timestamp = 0;
 
+INSERT INTO IndicatorValue (IndicatorName,ValueCode,Description,DisplayOrder) VALUES
+('procedure_name','sp_RecordRepairLaborCost','Record approved internal repair labor expense',34),
+('procedure_name','sp_SetAppointmentRegion','Record geographic service attribution',35);
+INSERT INTO RoleProcedurePermission (RoleType,ProcedureName) VALUES
+('Manager','sp_RecordRepairLaborCost'),('Manager','sp_SetAppointmentRegion');
+
+-- BEGIN INITIAL HISTORY SNAPSHOTS
+-- build.py inserts scripts/demo_seed.py output here for the default demo profile.
+-- Existing fixtures above remain authoritative; all rows below get one snapshot.
 SET @history_snapshot_at = UTC_TIMESTAMP(6);
 
 INSERT INTO `CustomerHistory` (`CustomerID`, `Name`, `Phone`, `Email`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
@@ -843,11 +866,11 @@ SELECT `PartID`, `PartNumber`, `PartName`, `QuantityOnHand`, `UnitCost`, `UnitSe
 INSERT INTO `UserAccountHistory` (`UserID`, `Username`, `Name`, `RoleType`, `TechnicianID`, `RoleIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
 SELECT `UserID`, `Username`, `Name`, `RoleType`, `TechnicianID`, `RoleIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `UserAccount`;
 
-INSERT INTO `ServiceAppointmentHistory` (`AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `StatusIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
-SELECT `AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `StatusIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `ServiceAppointment`;
+INSERT INTO `ServiceAppointmentHistory` (`AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `RegionID`, `StatusIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
+SELECT `AppointmentID`, `VehicleID`, `TechnicianID`, `CreatedByUserID`, `AppointmentDateTime`, `Status`, `ServiceRequestDescription`, `EstimatedDuration`, `CreationTimestamp`, `CancellationDate`, `CancellationReason`, `RegionID`, `StatusIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `ServiceAppointment`;
 
-INSERT INTO `RepairHistory` (`RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
-SELECT `RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `Repair`;
+INSERT INTO `RepairHistory` (`RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `ActualLaborCost`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
+SELECT `RepairID`, `AppointmentID`, `CompletedByTechnicianID`, `RepairDateTime`, `RepairType`, `RepairDescription`, `LaborHours`, `ActualLaborCost`, `Status`, `CompletionDateTime`, `StatusIndicator`, `TypeIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `Repair`;
 
 INSERT INTO `RepairEstimateHistory` (`EstimateID`, `AppointmentID`, `CreatedByUserID`, `ApprovedByUserID`, `EstimateDate`, `Status`, `TotalAmount`, `ApprovalDateTime`, `StatusIndicator`, HistoryVersion, HistoryRecordedAt, HistoryOrigin)
 SELECT `EstimateID`, `AppointmentID`, `CreatedByUserID`, `ApprovedByUserID`, `EstimateDate`, `Status`, `TotalAmount`, `ApprovalDateTime`, `StatusIndicator`, 1, @history_snapshot_at, 'Snapshot' FROM `RepairEstimate`;

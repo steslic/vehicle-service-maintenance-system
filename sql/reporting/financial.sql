@@ -12,9 +12,17 @@ CREATE TABLE vsm_dev_reporting_dec6.QuarterlyFinancials (
   PartsUsageCount BIGINT NOT NULL CHECK (PartsUsageCount >= 0),
   CapturedPartsCost DECIMAL(38,2) NOT NULL CHECK (CapturedPartsCost >= 0),
   CapturedPartsSalesValue DECIMAL(38,2) NOT NULL CHECK (CapturedPartsSalesValue >= 0),
-  ActualLaborCost DECIMAL(38,2) NULL CHECK (ActualLaborCost IS NULL),
+  ActualLaborCost DECIMAL(38,2) NULL CHECK (ActualLaborCost >= 0),
+  CompletedRepairCount BIGINT NOT NULL CHECK (CompletedRepairCount >= 0),
+  MissingLaborCostCount BIGINT NOT NULL CHECK (MissingLaborCostCount >= 0),
+  CapturedPartsSpread DECIMAL(38,2) NOT NULL,
+  ActivityContribution DECIMAL(38,2) NULL,
+  CONSTRAINT chk_Financial_CostCoverage CHECK ((MissingLaborCostCount=0 AND ActualLaborCost IS NOT NULL AND ActivityContribution IS NOT NULL) OR (MissingLaborCostCount>0 AND ActualLaborCost IS NULL AND ActivityContribution IS NULL)),
   WarehouseRevision BIGINT NOT NULL,
   PublishedUTC DATETIME(6) NOT NULL,
+  CONSTRAINT chk_Financial_MissingCount CHECK (MissingLaborCostCount <= CompletedRepairCount),
+  CONSTRAINT chk_Financial_Spread CHECK (CapturedPartsSpread = CapturedPartsSalesValue-CapturedPartsCost),
+  CONSTRAINT chk_Financial_Contribution CHECK (ActivityContribution = FinalizedInvoiceValue-CapturedPartsCost-ActualLaborCost),
   PRIMARY KEY (QuarterKey,RegionKey)
 ) ENGINE=InnoDB;
 

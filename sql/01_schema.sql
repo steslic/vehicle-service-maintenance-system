@@ -3,6 +3,18 @@ CREATE DATABASE vehicle_service_maintenance CHARACTER SET utf8mb4 COLLATE utf8mb
 USE vehicle_service_maintenance;
 
 -- BEGIN APPLICATION TABLES
+CREATE TABLE `Region` (
+  `RegionID` int NOT NULL,
+  `RegionCode` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `RegionName` varchar(100) NOT NULL,
+  PRIMARY KEY (`RegionID`),
+  UNIQUE KEY `uq_Region_Code` (`RegionCode`),
+  CONSTRAINT `chk_Region_ID` CHECK (`RegionID` >= 0),
+  CONSTRAINT `chk_Region_Code` CHECK (`RegionCode` REGEXP '^[A-Z][A-Z0-9_]{0,63}$'),
+  CONSTRAINT `chk_Region_Name` CHECK (CHAR_LENGTH(TRIM(`RegionName`)) > 0),
+  CONSTRAINT `chk_Region_Unknown` CHECK ((`RegionID` = 0 AND `RegionCode` = 'UNKNOWN' AND `RegionName` = 'Unknown') OR (`RegionID` > 0 AND `RegionCode` <> 'UNKNOWN'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE `AuditLog` (
   `AuditLogID` int NOT NULL AUTO_INCREMENT,
   `UserID` int DEFAULT NULL,
@@ -435,12 +447,14 @@ CREATE TABLE `Repair` (
   `RepairType` varchar(100) NOT NULL,
   `RepairDescription` varchar(500) NOT NULL,
   `LaborHours` decimal(5,2) DEFAULT NULL,
+  `ActualLaborCost` decimal(10,2) DEFAULT NULL,
   `Status` varchar(20) NOT NULL,
   `CompletionDateTime` datetime DEFAULT NULL,
   `StatusIndicator` varchar(64) GENERATED ALWAYS AS (_utf8mb4'repair_status') STORED,
   `TypeIndicator` varchar(64) GENERATED ALWAYS AS (_utf8mb4'repair_type') STORED,
   PRIMARY KEY (`RepairID`),
   CONSTRAINT `chk_Repair_Completion` CHECK (((`Status` <> _utf8mb4'Completed') or ((`CompletedByTechnicianID` is not null) and (`CompletionDateTime` is not null)))),
+  CONSTRAINT `chk_Repair_LaborCost` CHECK (`ActualLaborCost` >= 0),
   CONSTRAINT `repair_chk_2` CHECK ((`LaborHours` >= 0))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -500,6 +514,7 @@ CREATE TABLE `RepairHistory` (
   `RepairType` varchar(100) NOT NULL,
   `RepairDescription` varchar(500) NOT NULL,
   `LaborHours` decimal(5,2) DEFAULT NULL,
+  `ActualLaborCost` decimal(10,2) DEFAULT NULL,
   `Status` varchar(20) NOT NULL,
   `CompletionDateTime` datetime DEFAULT NULL,
   `StatusIndicator` varchar(64) DEFAULT NULL,
@@ -566,6 +581,7 @@ CREATE TABLE `RoleProcedurePermissionHistory` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `ServiceAppointment` (
+  `RegionID` int NOT NULL DEFAULT 0,
   `AppointmentID` int NOT NULL AUTO_INCREMENT,
   `VehicleID` int NOT NULL,
   `TechnicianID` int NOT NULL,
@@ -583,6 +599,7 @@ CREATE TABLE `ServiceAppointment` (
 ) ENGINE=InnoDB AUTO_INCREMENT=17 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `ServiceAppointmentHistory` (
+  `RegionID` int NOT NULL DEFAULT 0,
   `AppointmentID` int NOT NULL DEFAULT '0',
   `VehicleID` int NOT NULL,
   `TechnicianID` int NOT NULL,
@@ -894,3 +911,5 @@ ALTER TABLE `WorkflowTransition` ADD CONSTRAINT `fk_WorkflowTransition_ToState` 
 ALTER TABLE `WorkflowTransition` ADD CONSTRAINT `fk_WorkflowTransition_Procedure` FOREIGN KEY (`ProcedureIndicator`, `ProcedureName`) REFERENCES `IndicatorValue` (`IndicatorName`, `ValueCode`);
 ALTER TABLE `WorkflowTransitionRole` ADD CONSTRAINT `fk_WorkflowTransitionRole_Transition` FOREIGN KEY (`EntityType`, `FromStatus`, `ToStatus`, `ProcedureName`) REFERENCES `WorkflowTransition` (`EntityType`, `FromStatus`, `ToStatus`, `ProcedureName`);
 ALTER TABLE `WorkflowTransitionRole` ADD CONSTRAINT `fk_WorkflowTransitionRole_Role` FOREIGN KEY (`RoleType`) REFERENCES `UserRolePolicy` (`RoleType`);
+
+ALTER TABLE `ServiceAppointment` ADD CONSTRAINT `fk_Appointment_Region` FOREIGN KEY (`RegionID`) REFERENCES `Region` (`RegionID`);

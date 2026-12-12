@@ -179,7 +179,7 @@ class ReferenceIdentityTests(RegisteredActorMixin, support.DisposableMySQLTestCa
     def test_existing_database_refusal_preserves_business_audit_and_identity_rows(self):
         self.book()
         before = self.application_snapshot()
-        self.assertEqual(len(before), 41)
+        self.assertEqual(len(before), 42)
         result = self.build()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Refusing existing database', result.stderr)

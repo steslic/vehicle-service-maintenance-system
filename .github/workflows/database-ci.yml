@@ -66,8 +66,8 @@ jobs:
 
           load_inputs(Path("sql"))
           contract = load_contract(Path("sql"))
-          assert len(contract['objects']) == 282
-          print("Python syntax, current manifest, SQL input hashes, and 282-object contract passed")
+          assert len(contract['objects']) == 287
+          print("Python syntax, current manifest, SQL input hashes, and 287-object contract passed")
           PY
 
       - name: Install the optional warehouse prototype dependency

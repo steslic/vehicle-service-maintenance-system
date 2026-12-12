@@ -12,10 +12,11 @@ import { rejectedSummaryProjection } from "./audit-rejections";
 import { reviewedRejection } from "../audit-rejections";
 
 // Reviewed structured fields emitted by existing operational audit triggers.
-// Free text, financial amounts, personal data, and request/error payloads stay out.
+// Manager-only reads include recorded internal expense and service geography.
+// Free text, customer prices, personal data and request/error payloads stay out.
 const changeFields = [
   "Status", "AppointmentDateTime", "EstimatedDuration", "CompletionDateTime",
-  "QuantityOnHand", "QuantityUsed", "CompletionMode",
+  "QuantityOnHand", "QuantityUsed", "CompletionMode", "RegionID", "ActualLaborCost",
 ] as const;
 
 function changeProjection(column: "PreviousValue" | "NewValue"): string {

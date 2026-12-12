@@ -2,6 +2,7 @@
 """Fresh development GUI setup using the unchanged safe builder and provisioner."""
 
 import argparse
+from datetime import date
 from contextlib import ExitStack
 import json
 import os
@@ -59,8 +60,8 @@ def load_gui_policy(root, contract):
         procedures.update(entries)
         pairs += len(entries)
     expected = allowed
-    if procedures != expected or pairs != 57:
-        raise ProvisioningError('GUI setup requires exactly 33 reviewed procedures and 57 delegations')
+    if procedures != expected or pairs != 59:
+        raise ProvisioningError('GUI setup requires exactly 35 reviewed procedures and 59 delegations')
     return policy, tables, procedures
 
 
@@ -91,14 +92,18 @@ def resolve_employees(owner, policy):
 def verify_catalog(connection):
     catalog = rows(connection, "SELECT JSON_ARRAY(IndicatorName,ValueCode,Description,DisplayOrder) FROM IndicatorValue "
                    "WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ORDER BY IndicatorName,ValueCode;")
-    if len(catalog) != 349 or len({(row[0], row[1]) for row in catalog}) != 349:
-        raise ProvisioningError('Fresh GUI catalog must contain all 349 unique metadata rows')
+    if len(catalog) != 361 or len({(row[0], row[1]) for row in catalog}) != 361:
+        raise ProvisioningError('Fresh GUI catalog must contain all 361 unique metadata rows')
     for domain, key, description, order in catalog:
         if not isinstance(json.loads(description), dict) or type(order) is not int or order < 0:
             raise ProvisioningError('Fresh GUI metadata is invalid')
     screens = {row[1] for row in catalog if row[0] == 'gui_screen'}
     if screens != {'appointments', 'repairs', 'parts', 'invoices', 'audit', 'history', 'audit-trail'}:
         raise ProvisioningError('Fresh GUI screen definitions are incomplete')
+    region = next((json.loads(description) for domain, key, description, _ in catalog
+                   if domain == 'gui_detail_appointments' and key == 'regionName'), None)
+    if not region or region.get('kind') != 'text' or region.get('grid') is not True:
+        raise ProvisioningError('Fresh GUI appointment region display must be enabled in grid and detail metadata')
 
 
 def child_environment(**secrets):
@@ -148,6 +153,8 @@ def main(argv=None):
     secret.add_argument('--service-password', action='store_true', help='Private new service password and confirmation')
     secret.add_argument('--service-password-file', type=Path, help='Private 0600/0400 new service password file')
     parser.add_argument('--plan', action='store_true', help='Read-only fresh-target/authority preflight; do not build or provision')
+    parser.add_argument('--seed-profile', choices=('demo', 'fixtures'), default='demo', help='Fresh fictional demo dataset, or original regression fixtures only')
+    parser.add_argument('--seed-date', type=date.fromisoformat, help='Demo UTC anchor YYYY-MM-DD; default current UTC day')
     args = parser.parse_args(argv)
     stage, build_started = 'input validation', False
     log = ConsoleLog()
@@ -194,15 +201,21 @@ def main(argv=None):
             if admin.run('SELECT @@global.read_only OR @@global.super_read_only;') != '0':
                 raise ProvisioningError('GUI setup requires a writable server')
             intent = {'database': args.database, 'profiles': policy['readProfiles'], 'employees': policy['employees'],
-                      'guiRows': 349, 'executeProcedures': sorted(procedures), 'delegationPairs': 57}
+                      'guiRows': 361, 'executeProcedures': sorted(procedures), 'delegationPairs': 59}
             log.write('GUI SETUP PLAN: ' + json.dumps(intent, sort_keys=True))
             if args.plan:
                 log.write('GUI SETUP PLAN ONLY: preflight passed; no database, accounts, grants or records changed')
                 return 0
             common = ['--mysql', args.mysql, '--socket', args.socket, '--database', args.database, '--user', args.user]
-            stage, build_started = 'safe fresh build and 52 installation assertions', True
-            run_child([sys.executable, '-B', str(root / 'scripts/build.py'), *common, '--with-application-security', '--log-dir', str(private / 'build-logs')],
+            seed_options = ['--seed-profile', args.seed_profile]
+            if args.seed_date:
+                seed_options += ['--seed-date', args.seed_date.isoformat()]
+            stage, build_started = 'safe fresh build and installation assertions', True
+            build_output = run_child([sys.executable, '-B', str(root / 'scripts/build.py'), *common, *seed_options, '--with-application-security', '--log-dir', str(private / 'build-logs')],
                       child_environment(MYSQL_PWD=owner_secret, VSM_ADMIN_PASSWORD=admin_secret))
+            for line in build_output.splitlines():
+                if re.fullmatch(r'PASS\s+\d+', line) or line.startswith(('CURRENT SCHEMA: VERIFIED', 'DATABASE TEST SUITE: PASS', 'SEED PROFILE:')):
+                    log.write(line)
             log.write('GUI SETUP: fresh build passed')
             owner.run('USE ' + identifier(args.database) + '; SET SESSION TRANSACTION READ ONLY;')
             stage = 'schema, catalog and live employee resolution'
@@ -238,7 +251,7 @@ def main(argv=None):
             service.run('ROLLBACK;')
             validate_service_schema(owner, args.database, contract, QuietLog())
             completion = {'database': args.database, 'profiles': sorted(policy['readProfiles']),
-                'employees': employees, 'guiRows': 349, 'executeGrants': 33, 'delegationPairs': 57, 'postApplyPlan': 'noop'}
+                'employees': employees, 'guiRows': 361, 'executeGrants': 35, 'delegationPairs': 59, 'postApplyPlan': 'noop'}
         log.write('GUI SETUP RESULT: ' + json.dumps(completion, sort_keys=True))
         log.write('GUI SETUP SUCCESS: fully configured fresh database; application secrets and OIDC mappings remain external')
         return 0

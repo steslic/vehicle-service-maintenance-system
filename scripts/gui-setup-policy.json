@@ -34,6 +34,8 @@
         "sp_FinalizeRepairEstimate",
         "sp_ListAuditTrailForActor",
         "sp_OverrideRepairCompletion",
+        "sp_RecordRepairLaborCost",
+        "sp_SetAppointmentRegion",
         "sp_SetRepairStatus",
         "sp_SetServiceAppointmentStatus",
         "sp_SubmitRepairEstimate",

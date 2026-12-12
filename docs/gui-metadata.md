@@ -6,6 +6,16 @@ configuration is data; fixed SQL projections, typed procedure adapters, authenti
 identity mapping, read policy and native authorization remain code/security boundaries.
 There is no generic SQL executor or metadata permission editor in the browser.
 
+Appointment grid and detail region names use the shared `regionName` projection,
+resolved from `ServiceAppointment.RegionID` through the existing `Region` table.
+The `gui_detail_appointments.regionName` text field enables both displays with
+`grid: true`; region 0 resolves to the existing "Unknown" reference row. Fresh
+GUI setup seeds this field and verifies all 361 GUI metadata rows. The operations
+read profile includes only the region ID needed for the join and the region name.
+Manager-only region assignment and correction actions retain their existing
+authorization. Existing installations require separately approved metadata and,
+where needed, read-profile updates; setup does not apply them to occupied targets.
+
 See [operational creation and editing](gui-operations.md) for the current screens,
 procedure mapping, API and limitations.
 
@@ -48,7 +58,7 @@ The setup performs these steps in order and stops at the first failure:
 1. Validate inputs and privileges and refuse existing databases/project principals.
    A setup lock serializes cooperating GUI setups. Existing build/security locks
    and overwrite protection remain in the child tools.
-2. Run `build.py --with-application-security`, including all current SQL, the 349
+2. Run `build.py --with-application-security`, including all current SQL, the 361
    GUI metadata rows, 52 installation assertions and all 282 object/definer checks.
    It creates the native application roles, **without native demo logins or sample
    passwords**. `UserAccount` demo identities still come from the ordinary seed.
@@ -120,9 +130,13 @@ ordinary descriptions and reference codes. No tables or procedures were added.
 | `gui_inventory_filter`, `gui_repair_date_field` | Reference choices used by filters |
 | `gui_collection`, `gui_collection_repair_parts` | Related parts-used table title, empty state and approved display fields |
 
-Operational `recordKey` remains the internal primary key. `recordLabelKey` must
-name a visible approved grid field, so links can display vehicle/repair/part labels
-while IDs remain hidden from summary grids. The repair collection has a fixed
+Operational `recordKey` identifies the existing primary key. Fresh metadata puts
+Appointment ID, Repair ID, Part ID, and Invoice ID first in their summary grids.
+The shared renderer links both `recordKey` and the visible `recordLabelKey` to the
+same detail page, preserving vehicle/repair/part name links. Related security and
+metadata identifiers are not added. Existing installations can enable these
+columns with a separately approved update of the four existing metadata rows;
+no rebuild or additional read grants are needed. The repair collection has a fixed
 nonfinancial SQL projection and a code-owned 100-row cap; metadata controls its
 labels/order but cannot change its query or assignment boundary.
 
@@ -297,3 +311,25 @@ configuration blanked. They never access the configured development database.
 Native identity, role, SQL and action execution are covered by the real disposable
 MySQL/Redis/OIDC integration tests. CI runs both layers, installing the pinned
 Playwright Chromium build and its system dependencies.
+
+## Service geography and approved labor expense
+
+Fresh builds register `sp_SetAppointmentRegion` and `sp_RecordRepairLaborCost`
+as ordinary metadata-driven maintenance actions. Existing edit actions retain
+their order. The shared `MetadataForm` renders a paginated approved-region lookup,
+a nullable decimal total expense and required correction/basis reasons. Region 0
+is a valid Unknown choice; blank expense is unknown and 0.00 is deliberate zero.
+SQL validates region existence and exact expense precision independently.
+
+Only Managers receive the two procedure entitlements/delegations. Narrow
+correction actions remain available for closed appointments and completed repairs;
+other terminal-state edits remain sealed. Cancelled repairs reject cost changes.
+The approved Region reference list is read-only in the GUI; definitions are
+configured by the schema owner and cannot be relabeled/deleted.
+
+Expense is absent from advisor/technician record projections. Native advisors
+receive explicit nonexpense Repair column reads and technicians retain their
+existing restricted view. Manager-only history/audit projections include
+`ActualLaborCost` and `RegionID`; database history records the correction reason.
+New read profiles grant only these reviewed columns, without generic business DML.
+OIDC, Redis sessions and authentication implementation are unchanged.

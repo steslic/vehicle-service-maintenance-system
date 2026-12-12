@@ -148,7 +148,7 @@ class DisposableMySQLTestCase(unittest.TestCase):
         self.grant_database(database or self.database)
         return [sys.executable, "-B", str((root or self.fixture) / "scripts" / "build.py"),
                 "--mysql", self.mysql, "--socket", self.socket,
-                "--database", database or self.database, *options]
+                "--database", database or self.database, "--seed-profile", "fixtures", *options]
 
     def build_env(self):
         env = os.environ.copy()

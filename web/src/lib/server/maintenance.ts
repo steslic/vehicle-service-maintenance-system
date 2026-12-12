@@ -43,6 +43,9 @@ async function readRecord(connection: PoolConnection, resource: MaintenanceResou
   if (rows.length !== 1) throw new ApiError(404, "RECORD_NOT_FOUND", "The record was not found.");
   return rows[0] as MaintenanceRecord;
 }
+function financialCorrection(name: string, record: MaintenanceRecord | null) {
+  return !!record && (name === "sp_SetAppointmentRegion" || name === "sp_RecordRepairLaborCost" && record.status !== "Cancelled");
+}
 async function editable(connection: PoolConnection, resource: MaintenanceResource, record: MaintenanceRecord | null) {
   if (!record) return true;
   let status = record.status;
@@ -67,8 +70,8 @@ async function editable(connection: PoolConnection, resource: MaintenanceResourc
  * projections merely to decide whether an operational Edit link is available. */
 export async function canEditMaintenanceRecord(connection: PoolConnection, resource: MaintenanceResource, record: MaintenanceRecord, actor: WorkflowActor) {
   const allowed = await permittedProcedures(connection, actor.userId);
-  return Object.entries(maintenanceOperations).some(([name,operation]) => operation.resource === resource && operation.mode === "edit" && allowed.has(name))
-    && await editable(connection, resource, record);
+  const ordinaryEdit = await editable(connection, resource, record);
+  return Object.entries(maintenanceOperations).some(([name,operation]) => operation.resource === resource && operation.mode === "edit" && allowed.has(name) && (ordinaryEdit || financialCorrection(name, record)));
 }
 
 export async function resolveMaintenance(resourceText: string, key: string | null, actor: WorkflowActor) {
@@ -80,7 +83,7 @@ export async function resolveMaintenance(resourceText: string, key: string | nul
     const canEdit = await editable(connection, resource, record);
     const operations: { name: MaintenanceOperation; public: RecordAction }[] = [];
     for (const [name, operation] of Object.entries(maintenanceOperations)) {
-      if (operation.resource !== resource || (record ? operation.mode === "create" : operation.mode !== "create") || !allowed.has(name) || !canEdit) continue;
+      if (operation.resource !== resource || (record ? operation.mode === "create" : operation.mode !== "create") || !allowed.has(name) || (!canEdit && !financialCorrection(name,record))) continue;
       const form = catalog.action(name, operation.fields);
       const fields = form.fields.filter(field => !(resource === "estimates" && record && ["Approved","Rejected","Expired"].includes(String(record.status)) && field.key === "totalAmount"))
         .map(field => ({...field, ...(field.kind === "record" ? {optionsPath:"/api/maintenance/options"} : {})}));
@@ -186,13 +189,13 @@ export async function listMaintenance(resourceText: string, params: URLSearchPar
 /** Authorized editor lookups do not depend on booking delegation. */
 export async function maintenanceOptions(params: URLSearchParams, actor: WorkflowActor) {
   const resource=params.get("resource") ?? "";
-  if (!["customers","vehicles","technicians","appointments","estimates","invoices","parts"].includes(resource)) invalid();
+  if (!["customers","vehicles","technicians","appointments","estimates","invoices","parts","regions"].includes(resource)) invalid();
   const target=resourceOf(resource), schema=maintenanceSchemas[target];
   const {page,pageSize,offset}=parsePagination(params);
   for (const key of params.keys()) if (!["resource","page","pageSize","q"].includes(key) || params.getAll(key).length!==1) invalid();
   const q=params.get("q") ?? "";if(q.length>100) invalid();
   // Lookups project labels only; selecting a technician is permitted to advisors.
-  const labelColumns: Record<string,string>={customers:"Name",vehicles:"CONCAT_WS(' ',Make,Model,Year)",technicians:"Name",appointments:"CONCAT_WS(' ',AppointmentDateTime,Status)",estimates:"CONCAT_WS(' ',EstimateDate,Status)",invoices:"CONCAT_WS(' ',InvoiceDate,Status)",parts:"CONCAT_WS(' ',PartNumber,PartName)"};
+  const labelColumns: Record<string,string>={regions:"CONCAT_WS(' · ',RegionCode,RegionName)",customers:"Name",vehicles:"CONCAT_WS(' ',Make,Model,Year)",technicians:"Name",appointments:"CONCAT_WS(' ',AppointmentDateTime,Status)",estimates:"CONCAT_WS(' ',EstimateDate,Status)",invoices:"CONCAT_WS(' ',InvoiceDate,Status)",parts:"CONCAT_WS(' ',PartNumber,PartName)"};
   return authorizedReadSnapshot(target,{...actor,resource:target},async (connection,scope)=>{
     const label=labelColumns[resource];
     const clauses=q ? [`CONCAT_WS(' ',${schema.id},${label}) LIKE ? ESCAPE '!'`] : [];

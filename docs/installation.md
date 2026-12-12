@@ -1,3 +1,8 @@
+> Regional financial schema changes are **fresh-build only**. Use a new private
+> server, new database names and a new warehouse path. Existing installations
+> receive no automatic update; existing-installation walkthroughs below do not
+> upgrade them to this schema. See [regional implementation rules](regional-financial-reporting.md).
+
 # Fresh installation: operational GUI, ODS, warehouse and reporting
 
 This is the authoritative command sequence for a complete new development
@@ -34,10 +39,10 @@ Already installed? Skip the fresh setup and use
 
 | Setting | Value throughout this guide |
 | --- | --- |
-| Operational database / ODS | `vsm_dev_operational` |
-| GUI `MYSQL_DATABASE` | `vsm_dev_operational` |
-| Refresh `ODS_DATABASE` | `vsm_dev_operational` |
-| Reporting database | `vsm_dev_reporting_dec6` |
+| Operational database / ODS | `vsm_dev_regional_ods` |
+| GUI `MYSQL_DATABASE` | `vsm_dev_regional_ods` |
+| Refresh `ODS_DATABASE` | `vsm_dev_regional_ods` |
+| Reporting database | `vsm_dev_reporting_regional` |
 | Local warehouse | `$WAREHOUSE_FILE` inside the new private server directory |
 | MySQL socket / GUI `MYSQL_SOCKET_PATH` | `$DEV_SOCKET` inside that same directory |
 | GUI database login | `shop_service` |
@@ -75,12 +80,14 @@ Run in a dedicated Terminal as your normal OS user, without `sudo`. Set the two
 executable paths for your installation. `mktemp` creates a new owner-only directory
 under `/tmp`; initialization never uses an installed server's data directory.
 Keep this Terminal and its variables through shutdown in step 8.
+Use a second Terminal for Redis in step 4a and a third for Next.js in step 4d;
+keep the original Terminal available for setup, reporting and ETL commands.
 
 ```bash
 MYSQL_BIN=/usr/local/mysql/bin/mysql
 MYSQLD_BIN=/usr/local/mysql/bin/mysqld
-ODS_DATABASE=vsm_dev_operational
-REPORTING_DATABASE=vsm_dev_reporting_dec6
+ODS_DATABASE=vsm_dev_regional_ods
+REPORTING_DATABASE=vsm_dev_reporting_regional
 
 umask 077
 DEV_MYSQL_DIR=$(mktemp -d /tmp/vsm-dec6.XXXXXX)
@@ -199,14 +206,34 @@ python3 -B scripts/setup_gui.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET" \
 
 The installation requests existing developer/admin passwords, then a new
 `shop_service` password and confirmation. Save that service password privately
-for step 4. Expect `GUI SETUP SUCCESS` and a result containing 349 GUI rows,
-33 EXECUTE grants, 57 delegation pairs and `postApplyPlan: noop`. The wrapper's
-build runs 52 SQL assertions and validates the 282-object ODS contract; it then
+for step 4. Expect `GUI SETUP SUCCESS` and a result containing 361 GUI rows,
+35 EXECUTE grants, 59 delegation pairs and `postApplyPlan: noop`. The wrapper's
+build runs 69 SQL assertions and validates the 287-object ODS contract; it then
 provisions the exact GUI read profiles and resolves employee IDs by username.
 It creates application roles and the service login, **not native demo-person
 logins**. No manual metadata seed, delegation manifest or later activation is
 required. [GUI setup internals](gui-metadata.md#automated-fresh-database-setup)
 describe the verified policy.
+
+Fresh builds automatically include the larger fictional demonstration dataset:
+40 customers, 41 vehicles, 240 appointments, 138 repairs, 84 invoices and three
+regions including Unknown. No separate seed command is required. The existing
+reference data, employee accounts and test fixtures remain in
+`sql/06_sample_data.sql`. The builder inserts deterministic additional records
+from `scripts/demo_seed.py` at that file's `BEGIN INITIAL HISTORY SNAPSHOTS`
+boundary, before its existing snapshot initialization and before triggers and
+application security are installed. Initial rows in temporal tables retain the existing
+Snapshot/unknown-origin history semantics.
+
+The additional records use the current **UTC build day** as their date anchor,
+including nonzero activity that day and future appointments over the following
+eight days. For a repeatable presentation date, add `--seed-date 2026-12-09`
+(substitute the intended UTC date) to the step 3 setup command on a **new**
+installation. It affects only the generated records; original fixture dates and
+observation clocks remain unchanged. `--seed-profile fixtures` deliberately
+omits the additional data for regression tests and retains 54 assertions. These
+options never refresh an existing database. See [dataset details](demo-seed-data.md)
+for exact counts, fictional expense assumptions and regression commands.
 
 Do not rerun setup to refresh data. An existing database or occupied project
 principal causes refusal before the build. DDL/grants may survive a later failure;
@@ -237,14 +264,14 @@ directly as `MYSQL_SOCKET_PATH` instead of hardcoding a generated directory:
 ```dotenv
 MYSQL_USER=shop_service
 MYSQL_PASSWORD="REPLACE_WITH_THE_SERVICE_PASSWORD_FROM_STEP_3"
-MYSQL_DATABASE=vsm_dev_operational
+MYSQL_DATABASE=vsm_dev_regional_ods
 MYSQL_HOST=
 MYSQL_PORT=
 MYSQL_SSL_CA=
 MYSQL_POOL_SIZE=5
 ```
 
-`MYSQL_DATABASE=vsm_dev_operational` must equal `ODS_DATABASE` from step 1.
+`MYSQL_DATABASE=vsm_dev_regional_ods` must equal `ODS_DATABASE` from step 1.
 `MYSQL_PASSWORD` is the service credential, not the developer/admin credential.
 Keep exactly the socket transport; a socket cannot be combined with TCP settings.
 Setup does not read, write or repoint this environment file for you.
@@ -430,7 +457,23 @@ Before starting Next.js, expect all nine checker entries to be `ok` and a
 nonempty subject map. `auth:check` checks syntax only; it does not contact the
 provider, Redis or MySQL, or validate the employee mapping and grants.
 
-Once the check passes, start the application:
+Once the check passes, print the socket assignment in this original Terminal:
+
+```bash
+printf 'DEV_SOCKET=%s\n' "$DEV_SOCKET"
+```
+
+Open a **third Terminal**, change to the same repository root, and copy and run
+the printed `DEV_SOCKET=...` assignment there. Shell variables are not shared
+between Terminals. Confirm that the selected socket exists:
+
+```bash
+test -n "$DEV_SOCKET" && test -S "$DEV_SOCKET"
+```
+
+Continue only if this check succeeds (exit status 0); otherwise recopy the
+assignment from the original Terminal. Start the application in this third
+Terminal and leave it running there:
 
 ```bash
 (cd web && MYSQL_SOCKET_PATH="$DEV_SOCKET" npm run dev -- --experimental-https)
@@ -487,6 +530,10 @@ contract, use the [authentication troubleshooting reference](web-authentication.
 
 ## 5. Install the separate reporting database
 
+Return to the **original Terminal** for steps 5–7. It retains `MYSQL_BIN`,
+`DEV_SOCKET`, `ODS_DATABASE`, `REPORTING_DATABASE` and `WAREHOUSE_FILE` from
+step 1. Keep Redis and Next.js running in their separate Terminals.
+
 Step 2 already authorized both admin and developer for this scope. No extra
 grant, bootstrap, ODS rebuild or service reprovisioning belongs here:
 
@@ -496,7 +543,7 @@ python3 -B scripts/setup_reporting.py --mysql "$MYSQL_BIN" --socket "$DEV_SOCKET
 ```
 
 Enter the existing developer password. Expect `REPORTING SETUP SUCCESS:
-vsm_dev_reporting_dec6.AppointmentCounts (0 rows)` plus confirmation that financial
+vsm_dev_reporting_regional.AppointmentCounts (0 rows)` plus confirmation that financial
 tables were installed. Fresh setup creates `AppointmentCounts`,
 `QuarterlyFinancials` and `FinancialPublication`. The installer preflights
 developer rights and creates the InnoDB report table from
@@ -568,13 +615,18 @@ rebuild/rebaseline and publication using the same current model.
 
 Before changing an installed warehouse, obtain approval for the exact change,
 stop its writers and retain a closed-file backup. The internal model version is
-2; older/incompatible or modified schemas are refused without changing their
+3; older/incompatible or modified schemas are refused without changing their
 data. There is no runtime compatibility, automatic migration, or reset mode.
 Any incompatible file needs a separately reviewed data-preserving transition.
 Existing appointment tables and unrelated schemas are preserved. See the
 [implemented model and source gaps](warehouse-model.md) and
-[warehouse ER diagram](warehouse-erd.md). Regions remain Unknown and actual labor
-cost remains NULL, so total profit is unsupported.
+[warehouse ER diagram](warehouse-erd.md). Region assignments use appointment service geography and internal labor expense
+uses approved repair snapshots. Original fixtures retain Unknown/NULL; additional
+demonstration records have explicitly fictional Northeast/West assignments and
+approved opening labor expenses. Managers record later corrections through
+metadata forms. `ActivityContribution` is a
+mixed-event-date contribution excluding overhead and other uncaptured expenses.
+See [regional financial rules and examples](regional-financial-reporting.md).
 
 The ODS is fully scanned in a consistent read-only snapshot; only changed target
 rows are applied. The local checkpoint advances atomically with warehouse
@@ -607,19 +659,20 @@ appointment table or write any MySQL reporting rows.
 The authoritative Power BI-style SELECT is
 [sql/reporting/power_bi_pull.sql](../sql/reporting/power_bi_pull.sql), which selects
 date, status, count and refresh timestamp from
-`vsm_dev_reporting_dec6.AppointmentCounts`. Execute it with the developer password:
+`vsm_dev_reporting_regional.AppointmentCounts`. Execute it with the developer password:
 
 ```bash
-"$MYSQL_BIN" --no-defaults --protocol=SOCKET --socket="$DEV_SOCKET" \
-  --user=vsm_developer --password < sql/reporting/power_bi_pull.sql
+sed "s/vsm_dev_reporting_dec6/$REPORTING_DATABASE/g" sql/reporting/power_bi_pull.sql | \
+  "$MYSQL_BIN" --no-defaults --protocol=SOCKET --socket="$DEV_SOCKET" \
+    --user=vsm_developer --password
 
 "$MYSQL_BIN" --no-defaults --protocol=SOCKET --socket="$DEV_SOCKET" \
   --user=vsm_developer --password --execute="SELECT COALESCE(SUM(AppointmentCount),0)
-    AS TotalAppointments FROM vsm_dev_reporting_dec6.AppointmentCounts;"
+    AS TotalAppointments FROM vsm_dev_reporting_regional.AppointmentCounts;"
 ```
 
 The reporting database is the BI source; neither query reads the ODS or DuckDB.
-If adapting database names, change the reporting SQL too. This prototype uses a
+The template schema name is substituted with the selected reporting database. This prototype uses a
 SQL pull rather than a configured Power BI connector.
 
 ### Dimensional warehouse queries
@@ -651,12 +704,15 @@ After a successful sweep, the authoritative MySQL financial pull is
 [financial_power_bi_pull.sql](../sql/reporting/financial_power_bi_pull.sql):
 
 ```bash
-"$MYSQL_BIN" --no-defaults --protocol=SOCKET --socket="$DEV_SOCKET" \
-  --user=vsm_developer --password < sql/reporting/financial_power_bi_pull.sql
+sed "s/vsm_dev_reporting_dec6/$REPORTING_DATABASE/g" sql/reporting/financial_power_bi_pull.sql | \
+  "$MYSQL_BIN" --no-defaults --protocol=SOCKET --socket="$DEV_SOCKET" \
+    --user=vsm_developer --password
 ```
 
 The first SELECT reads quarterly finalized invoice value and captured parts
-cost/sales, with Unknown region and NULL actual labor cost. The second reads
+cost/sales, recorded labor expense, missing-cost coverage and activity contribution
+by appointment service region. Unknown/NULL remains visible where evidence is
+missing. The second reads
 publication revision/source-observation timestamps, including for an empty
 snapshot. Both queries use only the separate reporting database. The SELECT's
 parts spread is not total profit. The original appointment pull is unchanged.
@@ -768,8 +824,8 @@ exists. This SELECT proves the selected socket accepts the existing credentials
 and identifies the server and ODS it actually reaches:
 
 ```bash
-ODS_DATABASE=vsm_dev_operational
-REPORTING_DATABASE=vsm_dev_reporting_dec6
+ODS_DATABASE=vsm_dev_regional_ods
+REPORTING_DATABASE=vsm_dev_reporting_regional
 
 # Reuse this connection for the SELECT commands below; password is prompted.
 demo_mysql() {
@@ -885,8 +941,11 @@ Skip this step for a read-only presentation. Before approved writes to these
 exact targets, stop other writers, retain a closed-file warehouse backup and the
 reporting database's normal backup, and complete the reference's
 [write prerequisites](existing-installation-reporting-reference.md#7-optional-appointment-refresh-and-financial-sweep--writes).
-The financial model must already be version 2 with a matching sweep generation;
-otherwise stop for separate recovery review. Recheck step 3 before refreshing.
+This feature worktree supports only fresh version 3 warehouses and matching new
+ODS/reporting definitions. Do not run its financial sweep against an older
+installed version 2 model. That model requires its original compatible release
+for ordinary operation; any future transition is outside this fresh-build task.
+Recheck step 3 before refreshing an installation that already uses version 3.
 
 ```bash
 # WRITES existing DuckDB appointment rows and MySQL AppointmentCounts; reads ODS only.
@@ -933,7 +992,8 @@ and [isolated integration tests](existing-installation-reporting-reference.md#9-
 ## Demo checklist and verification
 
 1. Finish steps 1–7 and record the initial report total and chosen date/status
-   group. Untouched fixtures contain 16 appointments.
+   group. Default fresh builds contain 240 appointments; the explicit
+   fixture-only test profile contains 16.
 2. Book exactly one appointment through the existing GUI New appointment form
    as an authorized advisor/manager, using an available future UTC slot.
 3. Repeat step 6, then step 7: `extracted_rows=1`; the total and the selected

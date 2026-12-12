@@ -7,7 +7,7 @@ const procedures = readFileSync(new URL("../../sql/04_procedures.sql", import.me
 describe("recorded rejection display boundary", () => {
   it("matches only the existing fixed procedure/entity pairs passed by business handlers", () => {
     const calls = [...procedures.matchAll(/CALL sp_(?:TryRecordRejectedDiagnostic|RecordRejectedDiagnostic|RecordRejectedAttempt)\([^,]+,\s*'(sp_\w+)',\s*'(\w+)'/g)];
-    expect(calls.length).toBe(32);
+    expect(calls.length).toBe(34);
     expect(Object.keys(auditedOperations).sort()).toEqual(calls.map(call => call[1]).sort());
     for (const call of calls) expect(auditedOperations[call[1] as keyof typeof auditedOperations][0]).toBe(call[2]);
     // Reserved fields are merged last; rejected request keys cannot override them.

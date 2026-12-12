@@ -18,7 +18,8 @@
       "estimates": "shop",
       "estimate-lines": "shop",
       "invoice-lines": "shop",
-      "workload": "shop"
+      "workload": "shop",
+      "regions": "shop"
     },
     "Technician": {
       "appointments": "assigned",
@@ -50,7 +51,8 @@
       "estimate-lines": "shop",
       "invoice-lines": "shop",
       "workload": "shop",
-      "accounts": "shop"
+      "accounts": "shop",
+      "regions": "shop"
     }
   }
 }

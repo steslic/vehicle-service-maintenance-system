@@ -9,10 +9,12 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from datetime import date, datetime, timezone
 
 from database import checksum, literal, RunLog, Session, source_revision, verify_environment
 from schema_validation import load_contract, validate_initial_policy, validate_schema
 from accounts import SCHEMA_PRIVILEGES, verify_build_privileges
+from demo_seed import SNAPSHOT_BOUNDARY, generate
 
 
 PROJECT_DATABASE = 'vehicle_service_maintenance'
@@ -44,6 +46,8 @@ def load_inputs(sql_dir):
             raise ValueError('Missing/duplicate schema phase boundary: ' + marker.strip())
     if schema.index('-- BEGIN FOREIGN KEYS\n') < schema.index('-- BEGIN APPLICATION TABLES\n'):
         raise ValueError('Invalid schema phase boundary order; tables must precede foreign keys')
+    if inputs['06_sample_data.sql'].decode('utf-8').count(SNAPSHOT_BOUNDARY) != 1:
+        raise ValueError('Missing/duplicate initial history snapshot boundary')
     return inputs
 
 
@@ -55,7 +59,7 @@ def provision_security(admin, log, database, inputs, with_demo):
         admin.run(inputs[name].decode('utf-8').replace(PROJECT_DATABASE, database), echo=True)
 
 
-def install(session, log, database, inputs, contract, with_security, with_demo, get_admin):
+def install(session, log, database, inputs, contract, with_security, with_demo, get_admin, seed_sql=''):
     def run(name, sql):
         log.write(f'OPERATION {name} sha256={checksum(inputs[name])}')
         session.run(sql.replace(PROJECT_DATABASE, database), echo=True)
@@ -79,7 +83,10 @@ def install(session, log, database, inputs, contract, with_security, with_demo, 
             if not with_demo:
                 log.write('SKIP optional ' + DEMO_FILE)
             continue
-        run(name, inputs[name].decode('utf-8'))
+        sql = inputs[name].decode('utf-8')
+        if name == '06_sample_data.sql':
+            sql = sql.replace(SNAPSHOT_BOUNDARY, seed_sql + SNAPSHOT_BOUNDARY)
+        run(name, sql)
     validate_schema(session, database, contract)
     validate_initial_policy(session, contract)
     log.write(f"CURRENT SCHEMA: VERIFIED ({len(contract['objects'])} objects)")
@@ -104,7 +111,11 @@ def main(argv=None):
     parser.add_argument('--host')
     parser.add_argument('--port', type=int)
     parser.add_argument('--log-dir', type=Path, help='Log directory (default: repository logs/)')
+    parser.add_argument('--seed-profile', choices=('demo', 'fixtures'), default='demo', help='Fresh builds include fictional demo records; fixtures is for regression tests')
+    parser.add_argument('--seed-date', type=date.fromisoformat, help='Demo UTC anchor YYYY-MM-DD (default: current UTC day); affects only additional fictional records')
     args = parser.parse_args(argv)
+    if args.seed_date and (args.seed_profile != 'demo' or args.validate_only or args.provision_security):
+        parser.error('--seed-date applies only to a fresh demo build')
     if 'root' in (args.user, args.admin_user):
         parser.error('Root is reserved for initial bootstrapping; use developer/admin accounts')
     if args.user == 'vsm_admin' or args.user == args.admin_user:
@@ -129,6 +140,12 @@ def main(argv=None):
         log.write(f'SOURCE COMMIT: {sha}; WORKTREE DIRTY: {str(dirty).lower()}')
         inputs = load_inputs(root / 'sql')
         contract = load_contract(root / 'sql')
+        seed_sql = ''
+        if not (args.validate_only or args.provision_security):
+            anchor = args.seed_date or datetime.now(timezone.utc).date()
+            seed_sql = generate(anchor) if args.seed_profile == 'demo' else ''
+            log.write(f'SEED PROFILE: {args.seed_profile}; UTC ANCHOR: {anchor.isoformat()}')
+            log.write('SEED GENERATOR sha256=' + checksum((root / 'scripts/demo_seed.py').read_bytes()) + '; SQL sha256=' + checksum(seed_sql.encode()))
         client_version = subprocess.check_output([args.mysql, '--no-defaults', '--version'], text=True).strip()
         client = [args.mysql, '--no-defaults', '--batch', '--raw', '--skip-column-names',
                   '--skip-force', '--skip-reconnect', '--unbuffered', '--binary-mode',
@@ -212,7 +229,8 @@ def main(argv=None):
                         session.run(f'DROP DATABASE IF EXISTS `{args.database}`;')
                     log.write(f'Building {args.database}')
                     session.run(f'SET @build_with_demo_accounts = {int(args.with_demo_accounts)};')
-                    install(session, log, args.database, inputs, contract, with_security, args.with_demo_accounts, lambda: admin)
+                    session.run('SET @build_seed_profile = ' + literal(args.seed_profile) + ';')
+                    install(session, log, args.database, inputs, contract, with_security, args.with_demo_accounts, lambda: admin, seed_sql)
         log.write(f'{action} succeeded: {args.database}')
         status = 'SUCCESS'
         return 0

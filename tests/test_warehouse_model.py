@@ -22,14 +22,15 @@ from warehouse_model import SCHEMA_VERSION, SOURCES, extract_snapshot, load_snap
 
 def fixture_snapshot():
     rows = {
-        'appointment':[(1,1,'2026-01-01 10:00:00','Completed'),(2,99,'2026-02-01 10:00:00','Scheduled')],
+        'region':[(0,'UNKNOWN','Unknown')],
+        'appointment':[(1,1,'2026-01-01 10:00:00','Completed',0),(2,99,'2026-02-01 10:00:00','Scheduled',0)],
         'vehicle':[(1,10)],
         'invoice':[(1,1,'2026-03-31','Finalized','0.30','2026-04-01 10:00:00'),
                    (2,2,'2026-04-01','Draft','100.00',None)],
         'invoice_line':[(1,1,3,'0.10','0.30'),(2,2,1,'100.00','100.00')],
-        'repair':[(1,1,'2026-01-01 10:00:00','2026-07-01 10:00:00','Completed','Oil Change',None,1),
-                  (2,1,'2026-01-01 10:00:00','2026-07-01 11:00:00','Completed','Diagnostic','2.25',1),
-                  (3,2,'2026-02-01 10:00:00',None,'Open','Diagnostic',None,None)],
+        'repair':[(1,1,'2026-01-01 10:00:00','2026-07-01 10:00:00','Completed','Oil Change',None,1,None),
+                  (2,1,'2026-01-01 10:00:00','2026-07-01 11:00:00','Completed','Diagnostic','2.25',1,None),
+                  (3,2,'2026-02-01 10:00:00',None,'Open','Diagnostic',None,None,None)],
         'usage':[(1,1,1,3,'0.10','0.20','2026-06-30 23:59:59'),
                  (2,1,99,1,'0.05','0.15','2026-06-30 23:59:59'),
                  (3,3,1,1,'999.00','1000.00','2026-06-30 23:59:59')],
@@ -38,7 +39,7 @@ def fixture_snapshot():
     return {'source':{'server_uuid':'unit-source','database':'vsm_dev_operational'},
             'started':'2026-12-05 00:00:00.000001','finished':'2026-12-05 00:00:00.000002',
             'rows':rows,'totals':{'invoice_count':1,'invoice_amount':Decimal('0.30'),
-            'repair_count':2,'labor_hours':Decimal('2.25'),'missing_labor_hours':1,
+            'repair_count':2,'labor_hours':Decimal('2.25'),'missing_labor_hours':1,'labor_cost':Decimal('0.00'),'missing_labor_cost':2,
             'usage_count':2,'parts_cost':Decimal('0.35'),'parts_sales':Decimal('0.75')}}
 
 
@@ -81,7 +82,7 @@ class WarehouseModelTests(unittest.TestCase):
     def test_quarter_year_leap_boundaries_and_missing_optional_date(self):
         dates = ['2026-03-31','2026-04-01','2026-06-30','2026-07-01',
                  '2026-09-30','2026-10-01','2026-12-31','2027-01-01','2028-02-29']
-        self.snapshot['rows']['appointment'] = [(i,i,day+' 00:00:00','Completed') for i,day in enumerate(dates,1)]
+        self.snapshot['rows']['appointment'] = [(i,i,day+' 00:00:00','Completed',0) for i,day in enumerate(dates,1)]
         self.snapshot['rows']['invoice'] = [(i,i,day,'Finalized','0.10',None) for i,day in enumerate(dates,1)]
         self.snapshot['rows']['invoice_line'] = [(i,i,1,'0.10','0.10') for i in range(1,10)]
         self.snapshot['totals'].update(invoice_count=9,invoice_amount=Decimal('0.90'))
@@ -173,7 +174,7 @@ class WarehouseODSExtractionTests(RegisteredActorMixin,DisposableMySQLTestCase):
         first=self.load_cli()
         self.assertEqual(first['reconciliation'],{
             'invoice_count':3,'invoice_amount':'491.94','repair_count':7,'labor_hours':'7.75',
-            'missing_labor_hours':0,'usage_count':9,'parts_cost':'221.50','parts_sales':'526.84'})
+            'missing_labor_hours':0,'labor_cost':'0.00','missing_labor_cost':7,'usage_count':9,'parts_cost':'221.50','parts_sales':'526.84'})
         self.assertEqual(self.load_cli()['reconciliation'],first['reconciliation'])
         self.assertEqual(self.application_snapshot(),before)
         print('\nDIMENSIONAL RECONCILIATION: '+json.dumps(first['reconciliation'],sort_keys=True),flush=True)

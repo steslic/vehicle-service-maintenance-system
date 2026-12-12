@@ -19,7 +19,7 @@ Python dependency. The ETL never changes the ODS schema or business data.
 The separate DuckDB dimensional model sits beside these main
 appointment tables. Its [metric/source analysis and current schema](warehouse-model.md)
 and [warehouse ER diagram](warehouse-erd.md) are authoritative for invoice value,
-recorded parts costs, Unknown regions and missing labor cost. The original
+recorded parts costs, approved service regions and internal labor expense. The original
 appointment refresh and MySQL publication stay unchanged. Use the
 [initial and recurring financial sweep command](installation.md#intraday-sweeps-and-financial-publication)
 on the same selected ODS/file; each pipeline has its own snapshot time and must

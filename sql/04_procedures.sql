@@ -1032,8 +1032,8 @@ WHERE e.EntityType = 'UserAccount';
 
     INSERT INTO tmp_TemporalPage
 SELECT e.EventID, e.EntityType, e.RecordIdentifier, e.OperationType, e.ChangedAttributes,
-    IF(old.HistoryID IS NULL, NULL, JSON_OBJECT('AppointmentID', old.`AppointmentID`, 'VehicleID', old.`VehicleID`, 'TechnicianID', old.`TechnicianID`, 'CreatedByUserID', old.`CreatedByUserID`, 'AppointmentDateTime', old.`AppointmentDateTime`, 'Status', old.`Status`, 'ServiceRequestDescription', old.`ServiceRequestDescription`, 'EstimatedDuration', old.`EstimatedDuration`, 'CreationTimestamp', old.`CreationTimestamp`, 'CancellationDate', old.`CancellationDate`, 'CancellationReason', old.`CancellationReason`, 'StatusIndicator', old.`StatusIndicator`)) AS PreviousValue,
-    IF(new.HistoryID IS NULL, NULL, JSON_OBJECT('AppointmentID', new.`AppointmentID`, 'VehicleID', new.`VehicleID`, 'TechnicianID', new.`TechnicianID`, 'CreatedByUserID', new.`CreatedByUserID`, 'AppointmentDateTime', new.`AppointmentDateTime`, 'Status', new.`Status`, 'ServiceRequestDescription', new.`ServiceRequestDescription`, 'EstimatedDuration', new.`EstimatedDuration`, 'CreationTimestamp', new.`CreationTimestamp`, 'CancellationDate', new.`CancellationDate`, 'CancellationReason', new.`CancellationReason`, 'StatusIndicator', new.`StatusIndicator`)) AS NewValue,
+    IF(old.HistoryID IS NULL, NULL, JSON_OBJECT('AppointmentID', old.`AppointmentID`, 'VehicleID', old.`VehicleID`, 'TechnicianID', old.`TechnicianID`, 'CreatedByUserID', old.`CreatedByUserID`, 'AppointmentDateTime', old.`AppointmentDateTime`, 'Status', old.`Status`, 'ServiceRequestDescription', old.`ServiceRequestDescription`, 'EstimatedDuration', old.`EstimatedDuration`, 'CreationTimestamp', old.`CreationTimestamp`, 'CancellationDate', old.`CancellationDate`, 'CancellationReason', old.`CancellationReason`, 'RegionID', old.`RegionID`, 'StatusIndicator', old.`StatusIndicator`)) AS PreviousValue,
+    IF(new.HistoryID IS NULL, NULL, JSON_OBJECT('AppointmentID', new.`AppointmentID`, 'VehicleID', new.`VehicleID`, 'TechnicianID', new.`TechnicianID`, 'CreatedByUserID', new.`CreatedByUserID`, 'AppointmentDateTime', new.`AppointmentDateTime`, 'Status', new.`Status`, 'ServiceRequestDescription', new.`ServiceRequestDescription`, 'EstimatedDuration', new.`EstimatedDuration`, 'CreationTimestamp', new.`CreationTimestamp`, 'CancellationDate', new.`CancellationDate`, 'CancellationReason', new.`CancellationReason`, 'RegionID', new.`RegionID`, 'StatusIndicator', new.`StatusIndicator`)) AS NewValue,
     e.ResponsibleUserID, e.SessionAccount, e.EventTimestamp, e.ContextID, e.Reason
 FROM tmp_TemporalPageIDs page STRAIGHT_JOIN TemporalEvent e ON page.EventID = e.EventID
 LEFT JOIN `ServiceAppointmentHistory` old ON old.HistoryEndEventID = e.EventID
@@ -1042,8 +1042,8 @@ WHERE e.EntityType = 'ServiceAppointment';
 
     INSERT INTO tmp_TemporalPage
 SELECT e.EventID, e.EntityType, e.RecordIdentifier, e.OperationType, e.ChangedAttributes,
-    IF(old.HistoryID IS NULL, NULL, JSON_OBJECT('RepairID', old.`RepairID`, 'AppointmentID', old.`AppointmentID`, 'CompletedByTechnicianID', old.`CompletedByTechnicianID`, 'RepairDateTime', old.`RepairDateTime`, 'RepairType', old.`RepairType`, 'RepairDescription', old.`RepairDescription`, 'LaborHours', old.`LaborHours`, 'Status', old.`Status`, 'CompletionDateTime', old.`CompletionDateTime`, 'StatusIndicator', old.`StatusIndicator`, 'TypeIndicator', old.`TypeIndicator`)) AS PreviousValue,
-    IF(new.HistoryID IS NULL, NULL, JSON_OBJECT('RepairID', new.`RepairID`, 'AppointmentID', new.`AppointmentID`, 'CompletedByTechnicianID', new.`CompletedByTechnicianID`, 'RepairDateTime', new.`RepairDateTime`, 'RepairType', new.`RepairType`, 'RepairDescription', new.`RepairDescription`, 'LaborHours', new.`LaborHours`, 'Status', new.`Status`, 'CompletionDateTime', new.`CompletionDateTime`, 'StatusIndicator', new.`StatusIndicator`, 'TypeIndicator', new.`TypeIndicator`)) AS NewValue,
+    IF(old.HistoryID IS NULL, NULL, JSON_OBJECT('RepairID', old.`RepairID`, 'AppointmentID', old.`AppointmentID`, 'CompletedByTechnicianID', old.`CompletedByTechnicianID`, 'RepairDateTime', old.`RepairDateTime`, 'RepairType', old.`RepairType`, 'RepairDescription', old.`RepairDescription`, 'LaborHours', old.`LaborHours`, 'ActualLaborCost', old.`ActualLaborCost`, 'Status', old.`Status`, 'CompletionDateTime', old.`CompletionDateTime`, 'StatusIndicator', old.`StatusIndicator`, 'TypeIndicator', old.`TypeIndicator`)) AS PreviousValue,
+    IF(new.HistoryID IS NULL, NULL, JSON_OBJECT('RepairID', new.`RepairID`, 'AppointmentID', new.`AppointmentID`, 'CompletedByTechnicianID', new.`CompletedByTechnicianID`, 'RepairDateTime', new.`RepairDateTime`, 'RepairType', new.`RepairType`, 'RepairDescription', new.`RepairDescription`, 'LaborHours', new.`LaborHours`, 'ActualLaborCost', new.`ActualLaborCost`, 'Status', new.`Status`, 'CompletionDateTime', new.`CompletionDateTime`, 'StatusIndicator', new.`StatusIndicator`, 'TypeIndicator', new.`TypeIndicator`)) AS NewValue,
     e.ResponsibleUserID, e.SessionAccount, e.EventTimestamp, e.ContextID, e.Reason
 FROM tmp_TemporalPageIDs page STRAIGHT_JOIN TemporalEvent e ON page.EventID = e.EventID
 LEFT JOIN `RepairHistory` old ON old.HistoryEndEventID = e.EventID
@@ -3724,4 +3724,185 @@ BEGIN
     SELECT v_RecordID AS InvoiceLineItemID;
 END //
 
+DELIMITER ;
+
+DELIMITER //
+CREATE PROCEDURE sp_RecordRepairLaborCost(
+    IN p_RepairID INT,
+    IN p_ActualLaborCost VARCHAR(64),
+    IN p_Reason VARCHAR(500),
+    IN p_ActorUserID INT
+)
+SQL SECURITY DEFINER
+BEGIN
+    DECLARE v_ActorUserID INT;
+    DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_AppointmentID INT DEFAULT NULL;
+    DECLARE v_LockID INT;
+    DECLARE v_CallContext CHAR(36);
+    DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
+    DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
+    DECLARE v_RollbackSucceeded BOOLEAN DEFAULT TRUE;
+    DECLARE v_ErrorState, v_ConditionState CHAR(5);
+    DECLARE v_ErrorNumber, v_ConditionNumber INT;
+    DECLARE v_ErrorMessage, v_ConditionMessage TEXT;
+    DECLARE v_ConditionCount INT;
+    DECLARE v_ConditionIndex INT DEFAULT 1;
+    DECLARE v_Outcome VARCHAR(16) DEFAULT 'unknown';
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        GET STACKED DIAGNOSTICS v_ConditionCount = NUMBER;
+        GET STACKED DIAGNOSTICS CONDITION 1
+            v_ErrorState = RETURNED_SQLSTATE, v_ErrorNumber = MYSQL_ERRNO, v_ErrorMessage = MESSAGE_TEXT;
+        WHILE v_ConditionIndex <= v_ConditionCount DO
+            GET STACKED DIAGNOSTICS CONDITION v_ConditionIndex
+                v_ConditionState = RETURNED_SQLSTATE, v_ConditionNumber = MYSQL_ERRNO,
+                v_ConditionMessage = MESSAGE_TEXT;
+            IF LEFT(v_ConditionState, 2) NOT IN ('00', '01', '02') AND v_ConditionNumber NOT IN (1196, 1751, 1752) THEN
+                SET v_ErrorState = v_ConditionState, v_ErrorNumber = v_ConditionNumber, v_ErrorMessage = v_ConditionMessage;
+            END IF;
+            SET v_ConditionIndex = v_ConditionIndex + 1;
+        END WHILE;
+        IF v_TransactionStarted THEN
+            BEGIN
+                DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET v_RollbackSucceeded = FALSE;
+                ROLLBACK AND NO CHAIN NO RELEASE;
+            END;
+            IF v_RollbackSucceeded AND NOT v_CommitAttempted THEN SET v_Outcome = 'rolled_back'; END IF;
+        ELSEIF NOT v_CommitAttempted THEN SET v_Outcome = 'not_started'; END IF;
+        IF v_RollbackSucceeded THEN
+            BEGIN
+                DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END;
+                CALL sp_TryRecordRejectedDiagnostic(p_ActorUserID, 'sp_RecordRepairLaborCost', 'Repair', v_RecordID,
+                    v_ErrorMessage, JSON_OBJECT('RecordID', v_RecordID), v_CallContext, v_ErrorState, v_ErrorNumber, v_Outcome);
+            END;
+        END IF;
+        SET @app_user_id = NULL, @adj_reason = NULL, @context_id = NULL;
+        RESIGNAL;
+    END;
+
+    SET v_CallContext = UUID();
+    CALL sp_ResolveActor(p_ActorUserID, 'sp_RecordRepairLaborCost', v_ActorUserID);
+    START TRANSACTION;
+    SET v_TransactionStarted = TRUE;
+    INSERT INTO OperationContext (ConnectionID, SessionAccount, UserID, ProcedureName, ContextID)
+    VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_RecordRepairLaborCost', v_CallContext);
+    SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
+
+    SELECT AppointmentID INTO v_AppointmentID FROM Repair WHERE RepairID = p_RepairID;
+    IF v_AppointmentID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested repair does not exist';
+    END IF;
+    SELECT AppointmentID INTO v_LockID FROM ServiceAppointment WHERE AppointmentID=v_AppointmentID FOR UPDATE;
+    SELECT RepairID INTO v_RecordID FROM Repair WHERE RepairID=p_RepairID FOR UPDATE;
+    IF NOT EXISTS (SELECT 1 FROM UserAccount WHERE UserID=v_ActorUserID AND RoleType='Manager') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Internal labor expense requires a Manager';
+    END IF;
+    IF p_Reason IS NULL OR TRIM(p_Reason)='' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'A labor expense record or correction requires a reason';
+    END IF;
+    IF p_ActualLaborCost IS NOT NULL AND (NOT REGEXP_LIKE(p_ActualLaborCost, '^(0|[1-9][0-9]{0,7})([.][0-9]{1,2})?$', 'c')) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Labor cost must be nonnegative, within range and have at most two decimal places';
+    END IF;
+    IF EXISTS (SELECT 1 FROM Repair WHERE RepairID=p_RepairID AND Status='Cancelled') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 54003, MESSAGE_TEXT = 'Cancelled repairs cannot receive a labor expense';
+    END IF;
+    UPDATE OperationContext SET Reason=p_Reason WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER();
+    UPDATE Repair SET ActualLaborCost=CAST(p_ActualLaborCost AS DECIMAL(10,2)) WHERE RepairID=p_RepairID;
+
+    DELETE FROM OperationContext WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER() AND ContextID = v_CallContext;
+    SET v_CommitAttempted = TRUE;
+    COMMIT AND NO CHAIN NO RELEASE;
+    SET v_TransactionStarted = FALSE;
+    SET @app_user_id = NULL, @adj_reason = NULL, @context_id = NULL;
+    SELECT v_RecordID AS RepairID;
+END //
+
+CREATE PROCEDURE sp_SetAppointmentRegion(
+    IN p_AppointmentID INT,
+    IN p_RegionID INT,
+    IN p_Reason VARCHAR(500),
+    IN p_ActorUserID INT
+)
+SQL SECURITY DEFINER
+BEGIN
+    DECLARE v_ActorUserID INT;
+    DECLARE v_RecordID INT DEFAULT NULL;
+    DECLARE v_AppointmentID INT DEFAULT NULL;
+    DECLARE v_LockID INT;
+    DECLARE v_CallContext CHAR(36);
+    DECLARE v_TransactionStarted BOOLEAN DEFAULT FALSE;
+    DECLARE v_CommitAttempted BOOLEAN DEFAULT FALSE;
+    DECLARE v_RollbackSucceeded BOOLEAN DEFAULT TRUE;
+    DECLARE v_ErrorState, v_ConditionState CHAR(5);
+    DECLARE v_ErrorNumber, v_ConditionNumber INT;
+    DECLARE v_ErrorMessage, v_ConditionMessage TEXT;
+    DECLARE v_ConditionCount INT;
+    DECLARE v_ConditionIndex INT DEFAULT 1;
+    DECLARE v_Outcome VARCHAR(16) DEFAULT 'unknown';
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        GET STACKED DIAGNOSTICS v_ConditionCount = NUMBER;
+        GET STACKED DIAGNOSTICS CONDITION 1
+            v_ErrorState = RETURNED_SQLSTATE, v_ErrorNumber = MYSQL_ERRNO, v_ErrorMessage = MESSAGE_TEXT;
+        WHILE v_ConditionIndex <= v_ConditionCount DO
+            GET STACKED DIAGNOSTICS CONDITION v_ConditionIndex
+                v_ConditionState = RETURNED_SQLSTATE, v_ConditionNumber = MYSQL_ERRNO,
+                v_ConditionMessage = MESSAGE_TEXT;
+            IF LEFT(v_ConditionState, 2) NOT IN ('00', '01', '02') AND v_ConditionNumber NOT IN (1196, 1751, 1752) THEN
+                SET v_ErrorState = v_ConditionState, v_ErrorNumber = v_ConditionNumber, v_ErrorMessage = v_ConditionMessage;
+            END IF;
+            SET v_ConditionIndex = v_ConditionIndex + 1;
+        END WHILE;
+        IF v_TransactionStarted THEN
+            BEGIN
+                DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET v_RollbackSucceeded = FALSE;
+                ROLLBACK AND NO CHAIN NO RELEASE;
+            END;
+            IF v_RollbackSucceeded AND NOT v_CommitAttempted THEN SET v_Outcome = 'rolled_back'; END IF;
+        ELSEIF NOT v_CommitAttempted THEN SET v_Outcome = 'not_started'; END IF;
+        IF v_RollbackSucceeded THEN
+            BEGIN
+                DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END;
+                CALL sp_TryRecordRejectedDiagnostic(p_ActorUserID, 'sp_SetAppointmentRegion', 'ServiceAppointment', v_RecordID,
+                    v_ErrorMessage, JSON_OBJECT('RecordID', v_RecordID), v_CallContext, v_ErrorState, v_ErrorNumber, v_Outcome);
+            END;
+        END IF;
+        SET @app_user_id = NULL, @adj_reason = NULL, @context_id = NULL;
+        RESIGNAL;
+    END;
+
+    SET v_CallContext = UUID();
+    CALL sp_ResolveActor(p_ActorUserID, 'sp_SetAppointmentRegion', v_ActorUserID);
+    START TRANSACTION;
+    SET v_TransactionStarted = TRUE;
+    INSERT INTO OperationContext (ConnectionID, SessionAccount, UserID, ProcedureName, ContextID)
+    VALUES (CONNECTION_ID(), USER(), v_ActorUserID, 'sp_SetAppointmentRegion', v_CallContext);
+    SET @app_user_id = v_ActorUserID, @context_id = v_CallContext, @adj_reason = NULL;
+
+    SELECT AppointmentID INTO v_RecordID FROM ServiceAppointment WHERE AppointmentID=p_AppointmentID FOR UPDATE;
+    IF v_RecordID IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 53007, MESSAGE_TEXT = 'Requested appointment does not exist';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM UserAccount WHERE UserID=v_ActorUserID AND RoleType='Manager') THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 52006, MESSAGE_TEXT = 'Service region corrections require a Manager';
+    END IF;
+    IF p_Reason IS NULL OR TRIM(p_Reason)='' THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'A service region assignment requires a reason';
+    END IF;
+    IF p_RegionID IS NULL OR NOT EXISTS (SELECT 1 FROM Region WHERE RegionID=p_RegionID) THEN
+        SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 51004, MESSAGE_TEXT = 'Select a valid service region';
+    END IF;
+    UPDATE OperationContext SET Reason=p_Reason WHERE ConnectionID=CONNECTION_ID() AND SessionAccount=USER();
+    UPDATE ServiceAppointment SET RegionID=p_RegionID WHERE AppointmentID=p_AppointmentID;
+
+    DELETE FROM OperationContext WHERE ConnectionID = CONNECTION_ID() AND SessionAccount = USER() AND ContextID = v_CallContext;
+    SET v_CommitAttempted = TRUE;
+    COMMIT AND NO CHAIN NO RELEASE;
+    SET v_TransactionStarted = FALSE;
+    SET @app_user_id = NULL, @adj_reason = NULL, @context_id = NULL;
+    SELECT v_RecordID AS AppointmentID;
+END //
 DELIMITER ;

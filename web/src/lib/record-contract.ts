@@ -11,7 +11,7 @@ export type DetailField = {
 export type InputField = {
   key: string; label: string; kind: "text" | "parts" | "integer" | "datetime" | "record" | "choice" | "decimal" | "date"; required: boolean;
   maxLength?: number; optionsPath?: string; maxItems?: number; min?: number; max?: number; future?: boolean;
-  reference?: "customers" | "vehicles" | "technicians" | "appointments" | "estimates" | "invoices" | "parts"; dependsOn?: string;
+  reference?: "customers" | "vehicles" | "technicians" | "appointments" | "estimates" | "invoices" | "parts" | "regions"; dependsOn?: string;
   items?: InputField[]; options?: { value: string; label: string }[];
 };
 export type RecordAction = {

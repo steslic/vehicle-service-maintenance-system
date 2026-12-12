@@ -11,11 +11,12 @@ from refresh_warehouse import initialize_warehouse
 
 
 SQL_ROOT = Path(__file__).resolve().parents[1] / 'sql/warehouse'
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 # Source projections are explicit. Monetary/hours values cross JSON as strings.
 SOURCES = {
+    'region': ('Region', 'RegionID', [('RegionID','INTEGER'), ('RegionCode','VARCHAR'), ('RegionName','VARCHAR')]),
     'appointment': ('ServiceAppointment', 'AppointmentID', [
-        ('AppointmentID','BIGINT'), ('VehicleID','BIGINT'), ('AppointmentDateTime','TIMESTAMP'), ('Status','VARCHAR')]),
+        ('AppointmentID','BIGINT'), ('VehicleID','BIGINT'), ('AppointmentDateTime','TIMESTAMP'), ('Status','VARCHAR'), ('RegionID','INTEGER')]),
     'vehicle': ('Vehicle', 'VehicleID', [('VehicleID','BIGINT'), ('CustomerID','BIGINT')]),
     'invoice': ('Invoice', 'InvoiceID', [
         ('InvoiceID','BIGINT'), ('AppointmentID','BIGINT'), ('InvoiceDate','DATE'),
@@ -26,7 +27,7 @@ SOURCES = {
     'repair': ('Repair', 'RepairID', [
         ('RepairID','BIGINT'), ('AppointmentID','BIGINT'), ('RepairDateTime','TIMESTAMP'),
         ('CompletionDateTime','TIMESTAMP'), ('Status','VARCHAR'), ('RepairType','VARCHAR'),
-        ('LaborHours','DECIMAL(7,2)'), ('CompletedByTechnicianID','BIGINT')]),
+        ('LaborHours','DECIMAL(7,2)'), ('CompletedByTechnicianID','BIGINT'), ('ActualLaborCost','DECIMAL(10,2)')]),
     'usage': ('PartsUsage', 'PartsUsageID', [
         ('PartsUsageID','BIGINT'), ('RepairID','BIGINT'), ('PartID','BIGINT'), ('QuantityUsed','INTEGER'),
         ('UnitCostAtTimeOfUse','DECIMAL(18,2)'), ('UnitSellingPriceAtTimeOfUse','DECIMAL(18,2)'),
@@ -43,6 +44,8 @@ SELECT JSON_OBJECT(
  'invoice_amount',(SELECT CAST(COALESCE(SUM(TotalAmount),0) AS CHAR) FROM Invoice WHERE Status='Finalized'),
  'repair_count',(SELECT COUNT(*) FROM Repair WHERE Status='Completed'),
  'labor_hours',(SELECT CAST(COALESCE(SUM(LaborHours),0) AS CHAR) FROM Repair WHERE Status='Completed'),
+ 'labor_cost',(SELECT CAST(COALESCE(SUM(ActualLaborCost),0) AS CHAR) FROM Repair WHERE Status='Completed'),
+ 'missing_labor_cost',(SELECT COUNT(*) FROM Repair WHERE Status='Completed' AND ActualLaborCost IS NULL),
  'missing_labor_hours',(SELECT COUNT(*) FROM Repair WHERE Status='Completed' AND LaborHours IS NULL),
  'usage_count',(SELECT COUNT(*) FROM PartsUsage u JOIN Repair r ON r.RepairID=u.RepairID WHERE r.Status='Completed'),
  'parts_cost',(SELECT CAST(COALESCE(SUM(CAST(u.QuantityUsed AS DECIMAL(12,0))*u.UnitCostAtTimeOfUse),0) AS CHAR)
@@ -50,11 +53,11 @@ SELECT JSON_OBJECT(
  'parts_sales',(SELECT CAST(COALESCE(SUM(CAST(u.QuantityUsed AS DECIMAL(12,0))*u.UnitSellingPriceAtTimeOfUse),0) AS CHAR)
      FROM PartsUsage u JOIN Repair r ON r.RepairID=u.RepairID WHERE r.Status='Completed'));
 """
-MONEY_KEYS = {'invoice_amount','labor_hours','parts_cost','parts_sales'}
+MONEY_KEYS = {'invoice_amount','labor_hours','parts_cost','parts_sales','labor_cost'}
 
 
 def extract_snapshot(ods, database):
-    """All seven table reads and independent totals share ONE InnoDB read view."""
+    """All source table reads and independent totals share ONE InnoDB read view."""
     ods.run('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;')
     try:
         source = {'server_uuid': ods.run('SELECT @@server_uuid;'), 'database': database}
@@ -64,7 +67,7 @@ def extract_snapshot(ods, database):
                             f'WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ({tables});')
         if len(inventory.splitlines()) != len(SOURCES) or any(
                 row.split('\t')[-1] != 'InnoDB' for row in inventory.splitlines()):
-            raise ValueError('Dimensional extraction requires all seven source tables visible as InnoDB')
+            raise ValueError('Dimensional extraction requires all source tables visible as InnoDB')
         rows = {}
         for name, (table, key, columns) in SOURCES.items():
             projection = ','.join(f'CAST(`{col}` AS CHAR)' if kind.startswith('DECIMAL') else f'`{col}`'
@@ -134,6 +137,9 @@ def validate_relationships(warehouse):
             if warehouse.execute(f'SELECT COUNT(*) FROM analytics.{child} c LEFT JOIN analytics.{parent} p '
                 f'ON c.{column}=p.{key} WHERE p.{key} IS NULL').fetchone()[0]:
                 raise ValueError(f'Warehouse relationship violation: {child}.{column}')
+    for fact in ('FactInvoice','FactRepair','FactPartsUsage'):
+        if warehouse.execute(f'SELECT COUNT(*) FROM analytics.{fact} f JOIN analytics.DimAppointment a USING (AppointmentKey) WHERE f.RegionKey<>a.RegionKey').fetchone()[0]:
+            raise ValueError('Fact region differs from service appointment')
     if warehouse.execute('SELECT COUNT(*) FROM analytics.FactPartsUsage u JOIN analytics.FactRepair r USING (RepairID) '
                          'WHERE u.AppointmentKey<>r.AppointmentKey OR u.CompletionDateKey<>r.CompletionDateKey').fetchone()[0]:
         raise ValueError('Parts usage and repair context differ')
@@ -148,10 +154,12 @@ def warehouse_totals(warehouse):
       (SELECT COUNT(*) FROM analytics.FactRepair WHERE LaborHours IS NULL),
       (SELECT COUNT(*) FROM analytics.FactPartsUsage),
       (SELECT COALESCE(SUM(CapturedPartsCost),0) FROM analytics.FactPartsUsage),
-      (SELECT COALESCE(SUM(CapturedPartsSalesValue),0) FROM analytics.FactPartsUsage)
+      (SELECT COALESCE(SUM(CapturedPartsSalesValue),0) FROM analytics.FactPartsUsage),
+      (SELECT COALESCE(SUM(ActualLaborCost),0) FROM analytics.FactRepair),
+      (SELECT COUNT(*) FROM analytics.FactRepair WHERE ActualLaborCost IS NULL)
     """).fetchone()
     return dict(zip(('invoice_count','invoice_amount','repair_count','labor_hours',
-                     'missing_labor_hours','usage_count','parts_cost','parts_sales'),values))
+                     'missing_labor_hours','usage_count','parts_cost','parts_sales','labor_cost','missing_labor_cost'),values))
 
 
 def load_snapshot(warehouse, snapshot, *, in_transaction=False):
@@ -165,7 +173,7 @@ def load_snapshot(warehouse, snapshot, *, in_transaction=False):
         # file before any dimensional replacement and participates in rollback.
         initialize_warehouse(warehouse, snapshot['source'])
         if managed:
-            for name in ('QuarterlyActivity','QuarterlyPartsActivity','QuarterlyInvoiceRevenue'):
+            for name in ('QuarterlyActivity','QuarterlyLaborActivity','QuarterlyPartsActivity','QuarterlyInvoiceRevenue'):
                 warehouse.execute(f'DROP VIEW analytics.{name}')
             for name in ('FactPartsUsage','FactInvoice','FactRepair','DimAppointment','DimPart','DimRegion','DimDate','LoadState'):
                 warehouse.execute(f'DROP TABLE analytics.{name}')
@@ -200,6 +208,10 @@ def load_snapshot(warehouse, snapshot, *, in_transaction=False):
             raise ValueError('Invoice line formula mismatch')
         if warehouse.execute('SELECT COUNT(*) FROM dw_stage_part WHERE PartID<=0').fetchone()[0]:
             raise ValueError('Part source keys must be positive; zero is reserved for Unknown')
+        if warehouse.execute('SELECT COUNT(*) FROM dw_stage_appointment a LEFT JOIN dw_stage_region r USING (RegionID) WHERE r.RegionID IS NULL').fetchone()[0]:
+            raise ValueError('Appointment has an undefined service region')
+        if warehouse.execute("SELECT COUNT(*) FROM dw_stage_region WHERE RegionID<0 OR (RegionID=0 AND (RegionCode<>'UNKNOWN' OR RegionName<>'Unknown')) OR (RegionID>0 AND RegionCode='UNKNOWN')").fetchone()[0]:
+            raise ValueError('Invalid source region identity')
         warehouse.execute(load_sql)
         validate_relationships(warehouse)
         actual = warehouse_totals(warehouse)

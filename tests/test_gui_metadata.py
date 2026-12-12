@@ -11,7 +11,7 @@ class GuiMetadataInstallationTests(CurrentBuildTestCase):
                  "WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ORDER BY IndicatorName,ValueCode;")
         expected = self.value(query)
         rows = [json.loads(line) for line in expected.splitlines()]
-        self.assertEqual(len(rows), 349)
+        self.assertEqual(len(rows), 361)
         for _, _, description, _ in rows:
             self.assertIsInstance(json.loads(description), dict)
         excluded = ('IndicatorValue', 'IndicatorValueHistory', 'TemporalEvent')
@@ -19,14 +19,14 @@ class GuiMetadataInstallationTests(CurrentBuildTestCase):
         # Simulate an existing installation with no GUI configuration, retaining
         # every definition, procedure and business/reference record.
         self.value("DELETE FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!';")
-        self.assertEqual(self.value('SELECT COUNT(*) FROM IndicatorValue;'), '99')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM IndicatorValue;'), '101')
         source = (self.fixture / 'sql/06_sample_data.sql').read_text()
         block = source.split('-- BEGIN GUI METADATA\n', 1)[1].split('-- END GUI METADATA', 1)[0]
         self.value('START TRANSACTION;\n' + block + '\nCOMMIT;')
         self.assertEqual(self.value(query), expected)
         self.assertEqual(self.application_snapshot(exclude=excluded), business)
         self.assertEqual(self.value("SELECT COUNT(*) FROM IndicatorValueHistory WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' "
-                                    "AND HistoryIsCurrent=1 AND HistoryOrigin='Insert' AND HistoryUserID IS NULL;"), '349')
+                                    "AND HistoryIsCurrent=1 AND HistoryOrigin='Insert' AND HistoryUserID IS NULL;"), '361')
         self.validate_current_schema()
         # An accidental replay is rejected, never treated as an overwrite.
         duplicate = self.sql(f'USE `{self.database}`; START TRANSACTION;\n' + block + '\nCOMMIT;', check=False)

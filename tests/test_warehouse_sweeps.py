@@ -27,6 +27,8 @@ def reconcile(snapshot):
     usage=[r for r in rows['usage'] if r[1] in repair_ids]
     snapshot['totals']={'invoice_count':len(invoices),'invoice_amount':sum((Decimal(r[4]) for r in invoices),Decimal(0)),
         'repair_count':len(repairs),'labor_hours':sum((Decimal(r[6]) for r in repairs if r[6] is not None),Decimal(0)),
+        'labor_cost':sum((Decimal(r[8]) for r in repairs if r[8] is not None),Decimal(0)),
+        'missing_labor_cost':sum(r[8] is None for r in repairs),
         'missing_labor_hours':sum(r[6] is None for r in repairs),'usage_count':len(usage),
         'parts_cost':sum((r[3]*Decimal(r[4]) for r in usage),Decimal(0)),
         'parts_sales':sum((r[3]*Decimal(r[5]) for r in usage),Decimal(0))}
@@ -78,7 +80,7 @@ class WarehouseSweepTests(unittest.TestCase):
         apply_sweep(self.w,self.s)
         changed=deepcopy(self.s)
         changed['rows']['invoice'][0]=(1,1,'2026-03-31','Draft','0.30',None)
-        changed['rows']['repair'][0]=(1,1,'2026-01-01 10:00:00',None,'Cancelled','Oil Change',None,None)
+        changed['rows']['repair'][0]=(1,1,'2026-01-01 10:00:00',None,'Cancelled','Oil Change',None,None,None)
         outcome=apply_sweep(self.w,reconcile(changed))
         self.assertEqual(outcome['mode'],'incremental')
         self.assertEqual(warehouse_totals(self.w)['invoice_count'],0)
@@ -103,7 +105,7 @@ class WarehouseSweepTests(unittest.TestCase):
         apply_sweep(self.w,self.s)
         changed=deepcopy(self.s)
         for number in (100,50):
-            changed['rows']['appointment'].append((number,1,'2026-04-01 10:00:00','Completed'))
+            changed['rows']['appointment'].append((number,1,'2026-04-01 10:00:00','Completed',0))
             changed['rows']['invoice'].append((number,number,'2026-04-01','Finalized','0.10',None))
             changed['rows']['invoice_line'].append((number,number,1,'0.10','0.10'))
             apply_sweep(self.w,reconcile(changed))

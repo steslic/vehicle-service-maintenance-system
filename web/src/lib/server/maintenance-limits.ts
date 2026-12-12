@@ -2,6 +2,8 @@ import "server-only";
 import type { InputField } from "../record-contract";
 /** Typed adapter bounds; the catalog can tighten presentation but cannot widen SQL inputs. */
 export const maintenanceLimits: Record<string, InputField> = {
+  regionId: {key:"regionId",label:"Service region",kind:"record",required:true,reference:"regions",min:0,max:2147483647},
+  actualLaborCost: {key:"actualLaborCost",label:"Approved internal labor cost",kind:"decimal",required:false,min:0,max:99999999.99},
   "name": {
     "key": "name",
     "label": "Name",
