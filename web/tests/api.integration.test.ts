@@ -576,9 +576,12 @@ describe("live database-authored GUI screens and validation", () => {
     expect(JSON.stringify(body)).not.toMatch(/ProcedureName|SessionAccount|MYSQL_PASSWORD|SELECT /);
   });
   it("reorders fields and changes labels and category descriptions without a code change",async()=>{
-    const [fields]=await administrator.execute<RowDataPacket[]>("SELECT Description,DisplayOrder FROM IndicatorValue WHERE IndicatorName='gui_detail_invoices' AND ValueCode='totalAmount'");
+    const [fields]=await administrator.execute<RowDataPacket[]>("SELECT ValueCode,Description,DisplayOrder FROM IndicatorValue WHERE IndicatorName='gui_detail_invoices' ORDER BY ValueCode");
     const [states]=await administrator.execute<RowDataPacket[]>("SELECT Description FROM IndicatorValue WHERE IndicatorName='invoice_status' AND ValueCode='Finalized'");
     try{
+      // The invoice ID already occupies order zero. Reserve a distinct first
+      // position rather than relying on the catalog's alphabetical tie-break.
+      await administrator.execute("UPDATE IndicatorValue SET DisplayOrder=DisplayOrder+1 WHERE IndicatorName='gui_detail_invoices'");
       await administrator.execute("UPDATE IndicatorValue SET Description=JSON_SET(Description,'$.label','Catalog amount'),DisplayOrder=0 WHERE IndicatorName='gui_detail_invoices' AND ValueCode='totalAmount'");
       await administrator.execute("UPDATE IndicatorValue SET Description='Catalog posted state' WHERE IndicatorName='invoice_status' AND ValueCode='Finalized'");
       const screen=await(await screenMetadata(await apiRequest("metadata/screens?resource=invoices","manager"))).json();
@@ -589,9 +592,11 @@ describe("live database-authored GUI screens and validation", () => {
       const detail=await(await recordDetail(await apiRequest(`records/invoices/${id}`,"manager"),{params:Promise.resolve({resource:"invoices",recordId:String(id)})})).json();
       expect(detail.fields[0]).toMatchObject({key:"totalAmount",label:"Catalog amount"});
     }finally{
-      await administrator.execute("UPDATE IndicatorValue SET Description=?,DisplayOrder=? WHERE IndicatorName='gui_detail_invoices' AND ValueCode='totalAmount'",[fields[0].Description,fields[0].DisplayOrder]);
+      for(const field of fields)await administrator.execute("UPDATE IndicatorValue SET Description=?,DisplayOrder=? WHERE IndicatorName='gui_detail_invoices' AND ValueCode=?",[field.Description,field.DisplayOrder,field.ValueCode]);
       await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName='invoice_status' AND ValueCode='Finalized'",[states[0].Description]);
     }
+    const [restored]=await administrator.execute<RowDataPacket[]>("SELECT ValueCode,Description,DisplayOrder FROM IndicatorValue WHERE IndicatorName='gui_detail_invoices' ORDER BY ValueCode");
+    expect(restored).toEqual(fields);
   });
   it("revalidates metadata constraints on submission and rejects forms loaded before a metadata change",async()=>{
     const before=await(await appointmentCreate(await apiRequest("appointments/create"))).json();
