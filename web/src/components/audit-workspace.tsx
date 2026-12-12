@@ -15,6 +15,11 @@ import { MetadataFilters } from "./filter-form";
 import { rejectionLabels } from "@/lib/audit-rejections";
 
 function actor(value: { userId: number } | null) { return value ? `User #${value.userId}` : "Unknown / not attributed"; }
+function operationalActor(value: AuditEvent["actor"]) {
+  if (!value) return "Unknown / not attributed";
+  const name = value.currentName?.trim();
+  return `${name || "Name unavailable"} · User #${value.userId}`;
+}
 const fieldLabel = (value: string) => value.replace(/([a-z])([A-Z])/g, "$1 $2");
 export function ChangeComparison({ before, after }: { before: ChangeValues | null; after: ChangeValues | null }) {
   const keys = displayedChangeKeys.filter(key => Object.hasOwn(before ?? {}, key) || Object.hasOwn(after ?? {}, key));
@@ -41,14 +46,14 @@ export function AuditGrid({ data, params, screen, onExpire }: { data?: Page<Audi
   // Reviewed renderers protect publication rules; metadata chooses labels/order.
   const renderers: Omit<GridColumn<AuditEvent>, "label">[] = [
     { key: "auditId", render: row => <Link className="font-semibold text-teal-800 underline" href={`/audit?auditId=${row.auditId}`}>#{row.auditId}</Link> },
-    { key: "actorUserId", render: row => actor(row.actor) },
+    { key: "actorUserId", render: row => operationalActor(row.actor) },
     { key: "action", render: row => row.action === "Rejected" ? rejectionLabels(row.entityType, row.rejection).operation ?? "Attempted operation unavailable" : row.action },
     { key: "rejectionStatus", render: row => row.action === "Rejected" ? <span className="rounded-full bg-amber-50 px-2 py-1 font-medium text-amber-900">Rejected</span> : "—" },
     { key: "timestamp", render: row => <span className="whitespace-nowrap">{row.timestamp}</span> },
     { key: "entityType", render: row => <>{row.entityType}<EntityLinks entity={row.entityType} id={row.entityId} /></> },
     { key: "entityId", render: row => row.entityId ?? "Not recorded" },
     { key: "changes", render: row => <details className="min-w-64"><summary className="cursor-pointer font-semibold text-teal-800">View event #{row.auditId}</summary>
-      <p className="mt-3">{actor(row.actor)} · {row.action === "Rejected" ? rejectionLabels(row.entityType, row.rejection).operation ?? "Attempted operation unavailable" : row.action} · {row.timestamp} UTC</p>
+      <p className="mt-3">{operationalActor(row.actor)} · {row.action === "Rejected" ? rejectionLabels(row.entityType, row.rejection).operation ?? "Attempted operation unavailable" : row.action} · {row.timestamp} UTC</p>
       {row.action === "Rejected" ? <><p className="mt-2">Reason: {rejectionLabels(row.entityType, row.rejection).reason ?? "Not available for publication."}</p>
         <p className="mt-2 text-sm text-slate-500">Request values and change details are withheld.</p></> : <ChangeComparison before={row.previousValue} after={row.newValue} />}
     </details> },

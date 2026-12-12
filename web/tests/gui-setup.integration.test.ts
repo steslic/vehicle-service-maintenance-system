@@ -337,6 +337,43 @@ describe("operational INSERT and UPDATE using fresh setup permissions",()=>{
 
 const allResources=["regions","customers","vehicles","technicians","parts","appointments","repairs","estimates","invoices","estimate-lines","invoice-lines","parts-usage","service-history","workload","accounts"];
 const technicianResources=["vehicles","parts","appointments","repairs","parts-usage","service-history"];
+describe("current operational audit actor labels",()=>{
+ it("retains an unattributed event without inventing a name or user",async()=>{
+  // Fresh schema FKs prevent orphan UserIDs; the defensive missing-user
+  // response is tested with the mocked row in metadata-audit.test.ts.
+  await administrator.execute("INSERT INTO AuditLog(UserID,Timestamp,Action,AffectedEntity) VALUES (NULL,UTC_TIMESTAMP(),'Rejected','Repair')");
+  const id=Number(await scalar("SELECT MAX(AuditLogID) FROM AuditLog"));
+  const response=await audit(await apiRequest(`audit?auditId=${id}`,"manager"));
+  expect(response.status).toBe(200);const page=await response.json();
+  expect(page.total).toBe(1);expect(page.records).toHaveLength(1);
+  expect(page.records[0].actor).toBeNull();
+ });
+ it("reads current names without modifying stored audit events, and reflects later directory renames",async()=>{
+  const id=Number(await scalar("SELECT MIN(AuditLogID) FROM AuditLog WHERE UserID=2"));
+  const [originalEvent]=await administrator.execute<RowDataPacket[]>("SELECT * FROM AuditLog WHERE AuditLogID=?",[id]);
+  const originalName=await scalar("SELECT Name FROM UserAccount WHERE UserID=2");
+  const read=async()=>{
+   const response=await audit(await apiRequest(`audit?auditId=${id}`,"manager"));expect(response.status).toBe(200);
+   return(await response.json()).records[0];
+  };
+  expect((await read()).actor).toEqual({userId:2,currentName:originalName});
+  await administrator.execute("UPDATE UserAccount SET Name=? WHERE UserID=2",["Amy Renamed (test)"]);
+  try{expect((await read()).actor).toEqual({userId:2,currentName:"Amy Renamed (test)"});}
+  finally{await administrator.execute("UPDATE UserAccount SET Name=? WHERE UserID=2",[originalName]);}
+  const [afterEvent]=await administrator.execute<RowDataPacket[]>("SELECT * FROM AuditLog WHERE AuditLogID=?",[id]);
+  expect(afterEvent).toEqual(originalEvent);
+  for(const subject of ["advisor","technician"])expect((await audit(await apiRequest(`audit?auditId=${id}`,subject))).status).toBe(403);
+  const screen=await(await screens(await apiRequest("metadata/screens?resource=audit","manager"))).json();
+  expect(screen.gridFields.find((field:{key:string})=>field.key==="actorUserId").label).toContain("current name");
+  expect(screen.help).toContain("may have changed since the event");
+ });
+ it("fails closed when the shared service cannot read current actor names",async()=>{
+  const database=process.env.MYSQL_DATABASE!;
+  await administrator.query(`REVOKE SELECT(Name) ON \`${database}\`.UserAccount FROM 'shop_service_calls'@'%'`);
+  try{expect((await audit(await apiRequest("audit","manager"))).status).toBe(403);}
+  finally{await administrator.query(`GRANT SELECT(Name) ON \`${database}\`.UserAccount TO 'shop_service_calls'@'%'`);}
+ });
+});
 describe("parts-usage part names in the existing grid",()=>{
  it.each(["manager","advisor","technician"])("returns real part IDs/names and preserves the read-only scope for %s",async subject=>{
   const screen=await editor("parts-usage",null,subject);

@@ -257,3 +257,14 @@ it("shows the part name beside Part ID on a real usage row using metadata grid c
  expect(new URL(manager.url()).searchParams.get("sort")).toBe("partName");
  console.log('Verified Parts usage: row #1, Part ID 1, Part name "Oil Filter"; grid sort, page and search passed.');
 },45000);
+
+it("shows current actor names and UserIDs on the metadata-driven operational audit screen",async()=>{
+ const id=Number(await scalar("SELECT MIN(AuditLogID) FROM AuditLog WHERE UserID=2"));
+ const name=String(await scalar("SELECT Name FROM UserAccount WHERE UserID=2"));
+ await manager.goto(`${origin}/audit?auditId=${id}`);
+ await manager.getByRole("columnheader",{name:/Who \(current name \/ UserID\)/}).waitFor();
+ await manager.getByRole("cell",{name:`${name} · User #2`,exact:true}).waitFor();
+ await manager.getByText(/Names come from current user records and may have changed since the event/).waitFor();
+ const result=await get<{records:{actor:{userId:number;currentName:string}}[]}>(manager,`audit?auditId=${id}`);
+ expect(result.records[0].actor).toEqual({userId:2,currentName:name});
+},30000);

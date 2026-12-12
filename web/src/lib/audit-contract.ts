@@ -15,7 +15,8 @@ export type TemporalEvent = {
 };
 export type TemporalEventPage = { records: TemporalEvent[]; pageSize: number; nextBeforeEventId: string | null };
 export type AuditEvent = {
-  auditId: number; actor: { userId: number } | null; action: string; timestamp: string; entityType: string; entityId: number | null;
+  // currentName is a live directory label, not the name at the event time.
+  auditId: number; actor: { userId: number; currentName?: string | null } | null; action: string; timestamp: string; entityType: string; entityId: number | null;
   previousValue: ChangeValues | null; newValue: ChangeValues | null;
   rejection?: AuditRejection;
 };

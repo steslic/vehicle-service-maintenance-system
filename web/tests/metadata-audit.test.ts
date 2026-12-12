@@ -123,7 +123,7 @@ describe("audit filter parsing", () => {
 
 describe("audit history read foundation", () => {
   const record = {
-    auditId: 21, actorUserId: 7, action: "Status Change", timestamp: "2026-12-01 10:00:00",
+    auditId: 21, actorUserId: 7, actorCurrentName: "Current manager name", action: "Status Change", timestamp: "2026-12-01 10:00:00",
     entityType: "Repair", entityId: 11,
     previousValue: { Status: "Old catalog status", RepairDescription: "private prose" },
     newValue: { Status: "New catalog status", QuantityOnHand: 2, Email: "private", Error: "private error",
@@ -138,7 +138,7 @@ describe("audit history read foundation", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.json()).toEqual({
-      records: [{ auditId: 21, actor: { userId: 7 }, action: "Status Change", timestamp: "2026-12-01 10:00:00",
+      records: [{ auditId: 21, actor: { userId: 7, currentName: "Current manager name" }, action: "Status Change", timestamp: "2026-12-01 10:00:00",
         entityType: "Repair", entityId: 11, previousValue: { Status: "Old catalog status" },
         newValue: { Status: "New catalog status", QuantityOnHand: 2, CompletionMode: "Manager Override" } }],
       total: 61, page: 3, pageSize: 20,
@@ -148,6 +148,8 @@ describe("audit history read foundation", () => {
     expect(database.execute.mock.calls[1][1]).toEqual(["Repair", 11]);
     const [pageQuery, pageValues] = database.execute.mock.calls[2];
     expect(pageValues).toEqual(["Repair", 11, 20, 40]);
+    expect(pageQuery.sql).toContain("LEFT JOIN UserAccount actorUser ON actorUser.UserID = a.UserID");
+    expect(pageQuery.sql).toContain("actorUser.Name AS actorCurrentName");
     expect(pageQuery.sql).toContain("WHERE a.AffectedEntity = ? AND a.AffectedRecordID = ?");
     expect(pageQuery.sql).toMatch(/ORDER BY a.Timestamp DESC, a.AuditLogID DESC LIMIT \? OFFSET \?/);
     expect(pageQuery.sql).toContain("JSON_EXTRACT(a.PreviousValue, '$.Status')");
@@ -168,6 +170,14 @@ describe("audit history read foundation", () => {
     expect(database.execute).toHaveBeenCalledTimes(2);
     expect(database.execute.mock.calls[0][0].sql).toBe("SELECT COUNT(*) AS total FROM AuditLog a");
     expect(database.execute.mock.calls[1][1]).toEqual([25, 0]);
+  });
+
+  it("preserves a recorded UserID when its current user record is unavailable", async () => {
+    database.execute.mockResolvedValueOnce([[{total:1}],[]])
+      .mockResolvedValueOnce([[{...record,actorUserId:999,actorCurrentName:null}],[]]);
+    const body=await(await audit(auditRequest())).json();
+    expect(body.records[0].actor).toEqual({userId:999,currentName:null});
+    expect(body.total).toBe(1);
   });
 
   it("supports an entity-only filter and empty pages beyond the total", async () => {

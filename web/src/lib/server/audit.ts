@@ -13,7 +13,8 @@ import { reviewedRejection } from "../audit-rejections";
 
 // Reviewed structured fields emitted by existing operational audit triggers.
 // Manager-only reads include recorded internal expense and service geography.
-// Free text, customer prices, personal data and request/error payloads stay out.
+// Payload free text, customer prices, contacts and request/errors stay out.
+// Actor names are current UserAccount labels, never historical audit snapshots.
 const changeFields = [
   "Status", "AppointmentDateTime", "EstimatedDuration", "CompletionDateTime",
   "QuantityOnHand", "QuantityUsed", "CompletionMode", "RegionID", "ActualLaborCost",
@@ -28,7 +29,7 @@ function changeProjection(column: "PreviousValue" | "NewValue"): string {
 }
 
 type AuditRow = RowDataPacket & {
-  auditId: number; actorUserId: number | null; action: string; timestamp: string;
+  auditId: number; actorUserId: number | null; actorCurrentName: string | null; action: string; timestamp: string;
   entityType: string; entityId: number | null; previousValue: unknown; newValue: unknown;
   rejectedOperation?: unknown; rejectedReason?: unknown;
 };
@@ -87,12 +88,12 @@ export async function listAuditHistory(filters: AuditFilters, { page, pageSize, 
     );
     const [records] = await connection.execute<AuditRow[]>(
       {
-        sql: `SELECT a.AuditLogID AS auditId, a.UserID AS actorUserId, a.Action AS action,
+        sql: `SELECT a.AuditLogID AS auditId, a.UserID AS actorUserId, actorUser.Name AS actorCurrentName, a.Action AS action,
                      a.Timestamp AS timestamp, a.AffectedEntity AS entityType, a.AffectedRecordID AS entityId,
                      ${changeProjection("PreviousValue")} AS previousValue,
                      ${changeProjection("NewValue")} AS newValue,
                      ${rejectedSummaryProjection()}
-              FROM AuditLog a${where}
+              FROM AuditLog a LEFT JOIN UserAccount actorUser ON actorUser.UserID = a.UserID${where}
               ORDER BY ${gridOrder("audit", filters.sort)} LIMIT ? OFFSET ?`,
         timeout: 5000,
       },
@@ -101,7 +102,7 @@ export async function listAuditHistory(filters: AuditFilters, { page, pageSize, 
     return {
       records: records.map((row) => ({
         auditId: row.auditId,
-        actor: row.actorUserId === null ? null : { userId: row.actorUserId },
+        actor: row.actorUserId === null ? null : { userId: row.actorUserId, currentName: row.actorCurrentName ?? null },
         action: row.action, timestamp: row.timestamp, entityType: row.entityType, entityId: row.entityId,
         ...(row.action === "Rejected" ? { rejection: reviewedRejection(row.entityType, row.rejectedOperation, row.rejectedReason) } : {}),
         previousValue: row.action === "Rejected" ? null : changeDetails(row.previousValue),

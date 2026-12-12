@@ -21,6 +21,19 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 const settle = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); };
 
 describe("audit and version grids", () => {
+  it("renders the current actor name with UserID through the metadata-selected Who column", () => {
+    const screen=fixtureGuiCatalog().screen("audit");
+    const html=renderToStaticMarkup(<AuditGrid screen={screen} data={{records:[{...event,actor:{userId:2,currentName:"Amy <current>"}}],total:1,page:1,pageSize:25}} params={new URLSearchParams()}/>);
+    expect(html).toContain("Amy &lt;current&gt; · User #2");
+    expect(html).toContain("Who (current name / UserID)");
+    expect(screen.help).toContain("current user records");
+    expect(screen.help).toContain("may have changed since the event");
+    expect(html).not.toContain("Amy <current>");
+  });
+  it.each([null,undefined,""])("retains the ID and a readable fallback for unavailable name %s",currentName=>{
+    const html=renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{records:[{...event,actor:{userId:999,currentName}}],total:1,page:1,pageSize:25}} params={new URLSearchParams()}/>);
+    expect(html).toContain("Name unavailable · User #999");
+  });
   it("renders who/what/when, safe entity links, and before/after values", () => {
     const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [event], total: 3, page: 2, pageSize: 1 }} params={new URLSearchParams("entityType=Repair&actorUserId=2&sort=timestamp&direction=asc&page=2&pageSize=1")} />);
     for (const text of ["User #2", "Update", "2026-12-03 12:00:00", "Open", "In Progress", 'href="/repairs/11"', "/history?entityType=Repair", "page=1", 'aria-sort="ascending"']) expect(html).toContain(text);

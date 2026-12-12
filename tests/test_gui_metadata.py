@@ -5,6 +5,25 @@ from current_build_support import CurrentBuildTestCase
 
 
 class GuiMetadataInstallationTests(CurrentBuildTestCase):
+    def test_current_audit_actor_labels_update_only_metadata_and_preserve_audit(self):
+        self.assert_success(self.build())
+        keys = "(IndicatorName,ValueCode) IN (('gui_grid_audit','actorUserId'),('gui_screen','audit'))"
+        query = f'SELECT JSON_ARRAY(IndicatorName,ValueCode,Description,DisplayOrder) FROM IndicatorValue WHERE {keys} ORDER BY IndicatorName,ValueCode;'
+        fresh = self.value(query)
+        old_label = '{"label":"Who","kind":"text"}'
+        old_screen = '{"title":"Operational audit log","listTitle":"Operational audit log","help":"Search authorized history by who, what and when."}'
+        self.value(f"UPDATE IndicatorValue SET Description=CASE IndicatorName WHEN 'gui_grid_audit' THEN '{old_label}' ELSE '{old_screen}' END WHERE {keys};")
+        update = (self.fixture / 'sql/maintenance/audit_actor_names.sql').read_text()
+        before = self.application_snapshot(exclude=('IndicatorValue','IndicatorValueHistory','TemporalEvent'))
+        self.assertIn('APPLIED:', self.value(update))
+        self.assertEqual(self.value(query), fresh)
+        self.assertEqual(self.application_snapshot(exclude=('IndicatorValue','IndicatorValueHistory','TemporalEvent')), before)
+        self.assertIn('NOOP:', self.value(update))
+        self.value(f"UPDATE IndicatorValue SET Description='{old_label}' WHERE IndicatorName='gui_grid_audit' AND ValueCode='actorUserId';")
+        partial = self.value(query)
+        self.assertIn('REFUSED:', self.value(update))
+        self.assertEqual(self.value(query), partial)
+
     def test_parts_usage_name_update_preserves_data_and_refuses_customized_layout(self):
         self.assert_success(self.build())
         where = "IndicatorName='gui_manage_parts-usage'"

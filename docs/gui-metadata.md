@@ -202,6 +202,40 @@ reads needs the GUI catalog rows plus SELECT on `IndicatorValue.Description`
 and `DisplayOrder` via the `gui` profile. Additional transition permissions are
 separate from this read-only repair.
 
+## Operational audit actor names
+
+The existing metadata-selected `actorUserId` column displays the actor's current
+`UserAccount.Name` alongside the recorded UserID. Its label is **Who (current
+name / UserID)**, and the screen help explains that names are current directory
+values and may have changed since the event. This is a current-name lookup,
+not a historical name snapshot. The API returns `actor.currentName` without
+copying names into AuditLog or changing any stored audit record.
+
+The reader uses a left join, so missing UserAccount rows do not remove events or
+alter pagination totals. A known recorded ID without an available name displays
+`Name unavailable · User #ID`. An event with no recorded UserID remains
+`Unknown / not attributed`. No identity is inferred from rejected request data.
+Names are escaped as ordinary text. Temporal/version audit displays are unchanged.
+
+Manager-only audit authorization and existing UserID filters/sorts are unchanged.
+Fresh GUI setup already grants the service `UserAccount.Name` through its reviewed
+maintenance read profile, so the complete GUI needs no new grant. A narrower old
+service without that column must have its existing permissions reviewed explicitly;
+the application fails closed rather than bypassing a native denial.
+
+Fresh installation includes the two revised descriptors, with the same metadata
+counts and stored-object fingerprints. For an installed presentation, deploy the
+updated audit reader, contract and renderer together with the reviewed
+[`sql/maintenance/audit_actor_names.sql`](../sql/maintenance/audit_actor_names.sql)
+after approval. It updates only `(gui_grid_audit, actorUserId)` and
+`(gui_screen, audit)` descriptions after locking/checking their complete original
+values and display orders. Matching new descriptors are a no-op; partial or
+customized metadata is refused. Normal metadata history remains enabled.
+Back up the current build and rows, briefly pause/restart only the presentation
+web process for deployment, and preserve its private environment and socket.
+Do not rewrite AuditLog, rename users, rebuild the ODS, or reseed an installation
+to enable these labels.
+
 ## Parts-usage part names
 
 Fresh setup includes a `partName` text column immediately after `partId` in
