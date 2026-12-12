@@ -10,6 +10,7 @@ import { getActionMetadata } from "./metadata";
 import { presentActions, type ResolvedAction } from "./workflow-presentation";
 import { assignedRecordFilter } from "./assigned-records";
 import { canEditMaintenanceRecord } from "./maintenance";
+import { partLabels, partsUsagePartJoin } from "./maintenance-bindings";
 
 function unavailable(error: unknown) {
   const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
@@ -37,9 +38,9 @@ export async function resolveRecordDetail(resource: RecordResource, recordId: nu
     if(resource==="repairs") {
       // Parent assignment was verified above, in this same read snapshot. Never
       // hydrate parts usage for a missing or another technician's repair.
-      const [usage]=await connection.execute<RowDataPacket[]>({sql:`SELECT Part.PartNumber AS partNumber, Part.PartName AS partName,
+      const [usage]=await connection.execute<RowDataPacket[]>({sql:`SELECT ${partLabels.number} AS partNumber, ${partLabels.name} AS partName,
         PartsUsage.QuantityUsed AS quantityUsed, PartsUsage.RecordedDateTime AS recordedDateTime
-        FROM PartsUsage JOIN Part ON Part.PartID=PartsUsage.PartID
+        FROM PartsUsage ${partsUsagePartJoin}
         WHERE PartsUsage.RepairID=? ORDER BY PartsUsage.PartsUsageID ASC LIMIT 101`,timeout:5000},[recordId]);
       collections.push({...catalog.repairPartsCollection(),records:usage.slice(0,100),truncated:usage.length>100});
     }

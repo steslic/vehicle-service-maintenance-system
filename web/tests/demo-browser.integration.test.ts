@@ -234,3 +234,26 @@ it("creates a repair from live indicator dropdown labels and stores the selected
   await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName='repair_type' AND ValueCode='Diagnostic'",[original]);
  }
 },45000);
+
+it("shows the part name beside Part ID on a real usage row using metadata grid controls",async()=>{
+ const screen=await get<MaintenanceScreen>(manager,"maintenance/parts-usage?key=new");
+ expect(screen.fields.map(field=>field.key).slice(2,4)).toEqual(["partId","partName"]);
+ await manager.goto(origin+"/manage/parts-usage");
+ await manager.getByRole("columnheader",{name:"Part name",exact:true}).waitFor();
+ await expect.poll(()=>manager.locator("tbody tr").first().locator("td").nth(3).innerText()).toBe("Oil Filter");
+ const cells=await manager.locator("tbody tr").first().locator("td").allInnerTexts();
+ expect(cells[0]).toBe("1");expect(cells[2]).toBe("1");
+ const sorted=manager.waitForResponse(response=>new URL(response.url()).pathname==="/api/maintenance/parts-usage"&&new URL(response.url()).searchParams.get("sort")==="partName");
+ await manager.getByRole("columnheader",{name:"Part name",exact:true}).getByRole("link").click();
+ expect((await sorted).status()).toBe(200);
+ const next=manager.waitForResponse(response=>new URL(response.url()).pathname==="/api/maintenance/parts-usage"&&new URL(response.url()).searchParams.get("page")==="2");
+ await manager.getByRole("link",{name:"Next",exact:true}).click();
+ expect((await next).status()).toBe(200);expect(new URL(manager.url()).searchParams.get("sort")).toBe("partName");
+ await manager.getByLabel("Search records").fill("Oil Filter");
+ const searched=manager.waitForResponse(response=>new URL(response.url()).pathname==="/api/maintenance/parts-usage"&&new URL(response.url()).searchParams.get("q")==="Oil Filter");
+ await manager.getByRole("button",{name:"Apply search",exact:true}).click();
+ const filtered=await(await searched).json();expect(filtered.total).toBeGreaterThan(0);
+ expect(filtered.records.every((row:{partName:string})=>row.partName.includes("Oil Filter"))).toBe(true);
+ expect(new URL(manager.url()).searchParams.get("sort")).toBe("partName");
+ console.log('Verified Parts usage: row #1, Part ID 1, Part name "Oil Filter"; grid sort, page and search passed.');
+},45000);

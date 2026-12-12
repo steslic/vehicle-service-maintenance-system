@@ -1,5 +1,8 @@
 import "server-only";
 // Reviewed identifiers and typed parameter order. Catalog data cannot expand these.
+// Shared part-label source for pickers, repair details, and the usage grid.
+export const partLabels = {name:"Part.PartName",number:"Part.PartNumber"} as const;
+export const partsUsagePartJoin = "JOIN Part ON Part.PartID = PartsUsage.PartID";
 export const maintenanceSchemas = {
   regions: {table:"Region", id:"RegionID", columns:{regionId:"RegionID",regionCode:"RegionCode",regionName:"RegionName"}},
   "customers": {
@@ -124,14 +127,16 @@ export const maintenanceSchemas = {
   "parts-usage": {
     "table": "PartsUsage",
     "id": "PartsUsageID",
+    "joins": partsUsagePartJoin,
     "columns": {
-      "partsUsageId": "PartsUsageID",
-      "repairId": "RepairID",
-      "partId": "PartID",
-      "quantityUsed": "QuantityUsed",
-      "unitSellingPriceAtUse": "UnitSellingPriceAtTimeOfUse",
-      "unitCostAtUse": "UnitCostAtTimeOfUse",
-      "usedDateTime": "RecordedDateTime"
+      "partsUsageId": "PartsUsage.PartsUsageID",
+      "repairId": "PartsUsage.RepairID",
+      "partId": "PartsUsage.PartID",
+      "partName": partLabels.name,
+      "quantityUsed": "PartsUsage.QuantityUsed",
+      "unitSellingPriceAtUse": "PartsUsage.UnitSellingPriceAtTimeOfUse",
+      "unitCostAtUse": "PartsUsage.UnitCostAtTimeOfUse",
+      "usedDateTime": "PartsUsage.RecordedDateTime"
     }
   },
   "service-history": {

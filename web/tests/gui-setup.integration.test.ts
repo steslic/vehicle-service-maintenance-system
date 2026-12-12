@@ -38,7 +38,7 @@ async function execute(record:RecordDetail,action:RecordAction,parameters:Record
 
 describe("GUI readiness immediately after the one-command fresh setup",()=>{
   it("has exactly 35 service EXECUTEs and 59 username-resolved delegation pairs",async()=>{
-    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(361);
+    expect(await scalar("SELECT COUNT(*) FROM IndicatorValue WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ")).toBe(362);
     expect(await scalar("SELECT COUNT(*) FROM PrincipalDelegation WHERE SessionAccount='shop_service@localhost'")).toBe(59);
     expect(await scalar("SELECT COUNT(*) FROM mysql.user WHERE User IN ('sa_amy','mgr_mike','tech_ben')")).toBe(0);
     const [rows]=await getDatabasePool().query<RowDataPacket[]>("SHOW GRANTS FOR CURRENT_USER USING 'shop_service_calls'@'%'");
@@ -337,6 +337,42 @@ describe("operational INSERT and UPDATE using fresh setup permissions",()=>{
 
 const allResources=["regions","customers","vehicles","technicians","parts","appointments","repairs","estimates","invoices","estimate-lines","invoice-lines","parts-usage","service-history","workload","accounts"];
 const technicianResources=["vehicles","parts","appointments","repairs","parts-usage","service-history"];
+describe("parts-usage part names in the existing grid",()=>{
+ it.each(["manager","advisor","technician"])("returns real part IDs/names and preserves the read-only scope for %s",async subject=>{
+  const screen=await editor("parts-usage",null,subject);
+  expect(screen.fields.map(field=>field.key)).toEqual(["partsUsageId","repairId","partId","partName","quantityUsed","unitSellingPriceAtUse","unitCostAtUse","usedDateTime"]);
+  expect(screen.readOnly).toBe(true);expect(screen.actions).toEqual([]);
+  const response=await maintenanceGet(await apiRequest("maintenance/parts-usage?pageSize=1",subject),{params:Promise.resolve({resource:"parts-usage"})});
+  expect(response.status).toBe(200);const page=await response.json();
+  const [expected]=await administrator.query<RowDataPacket[]>("SELECT u.PartsUsageID AS partsUsageId,u.PartID AS partId,p.PartName AS partName FROM PartsUsage u JOIN Part p ON p.PartID=u.PartID ORDER BY u.PartsUsageID LIMIT 1");
+  expect(page.records[0]).toMatchObject(expected[0]);
+  expect(page.total).toBe(await scalar("SELECT COUNT(*) FROM PartsUsage"));
+ });
+ it.each(["partName","partId"])("sorts %s before pagination with stable usage-ID ties and name filtering",async sort=>{
+  for(const direction of ["asc","desc"]){
+   const column=sort==="partName" ? "p.PartName" : "u.PartID";
+   const [expected]=await administrator.query<RowDataPacket[]>(`SELECT u.PartsUsageID AS id FROM PartsUsage u JOIN Part p ON p.PartID=u.PartID ORDER BY ${column} ${direction},u.PartsUsageID ASC LIMIT 4`);
+   const ids:number[]=[];
+   for(const page of [1,2]){
+    const response=await maintenanceGet(await apiRequest(`maintenance/parts-usage?sort=${sort}&direction=${direction}&pageSize=2&page=${page}`,"manager"),{params:Promise.resolve({resource:"parts-usage"})});
+    expect(response.status).toBe(200);ids.push(...(await response.json()).records.map((row:{partsUsageId:number})=>row.partsUsageId));
+   }
+   expect(ids).toEqual(expected.map(row=>row.id));expect(new Set(ids).size).toBe(ids.length);
+  }
+  const response=await maintenanceGet(await apiRequest(`maintenance/parts-usage?q=Oil%20Filter&sort=${sort}&pageSize=1`,"advisor"),{params:Promise.resolve({resource:"parts-usage"})});
+  expect(response.status).toBe(200);const page=await response.json();
+  expect(page.total).toBe(await scalar("SELECT COUNT(*) FROM PartsUsage u JOIN Part p ON p.PartID=u.PartID WHERE p.PartName LIKE '%Oil Filter%'"));
+  expect(page.records[0].partName).toContain("Oil Filter");
+ });
+ it("denies missing identity and fails closed if the service loses part-name permission",async()=>{
+  const context={params:Promise.resolve({resource:"parts-usage"})};
+  expect((await maintenanceGet(new Request("https://app.example.invalid/api/maintenance/parts-usage"),context)).status).toBe(401);
+  const database=process.env.MYSQL_DATABASE!;
+  await administrator.query(`REVOKE SELECT(PartName) ON \`${database}\`.Part FROM 'shop_service_calls'@'%'`);
+  try{expect((await maintenanceGet(await apiRequest("maintenance/parts-usage","manager"),context)).status).toBe(403);}
+  finally{await administrator.query(`GRANT SELECT(PartName) ON \`${database}\`.Part TO 'shop_service_calls'@'%'`);}
+ });
+});
 describe("current TDD role permissions on the freshly provisioned service",()=>{
  it.each(["manager","advisor","technician"])("enforces every resource and its metadata for %s",async subject=>{
   const expected=subject==="manager" ? allResources : subject==="advisor" ? allResources.filter(resource=>resource!=="accounts") : technicianResources;

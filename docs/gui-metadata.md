@@ -202,6 +202,39 @@ reads needs the GUI catalog rows plus SELECT on `IndicatorValue.Description`
 and `DisplayOrder` via the `gui` profile. Additional transition permissions are
 separate from this read-only repair.
 
+## Parts-usage part names
+
+Fresh setup includes a `partName` text column immediately after `partId` in
+`gui_manage_parts-usage`. Its fields use the existing shared grid; the API joins
+each usage to its `Part` row using the same fixed part-label source as the part
+picker and repair-detail collection. The name is the current catalog name;
+captured usage quantities and prices are unchanged. Count, search, sorting and
+pagination use the same one-to-one join, with `PartsUsageID` as the stable sort
+tie-breaker. Existing Parts usage role scopes and read-only behavior are retained.
+The already-reviewed GUI service reads include `Part.PartName`; no new grant is
+required. Permission failures continue to fail closed.
+
+The additional metadata row raises the fresh GUI count to **362**, and the total
+indicator count to **463**. Fresh-setup checks and the two affected input hashes
+are updated; stored objects and their fingerprints are unchanged.
+
+An installed presentation needs **both the updated web application and a
+targeted metadata update**. Review and approve
+[`sql/maintenance/parts_usage_name.sql`](../sql/maintenance/parts_usage_name.sql)
+against the confirmed `vsm_dev_final_ods` socket. It inserts only the `partName`
+descriptor at position 4 and advances the four following layout positions by
+one. It locks and verifies the complete original seven-row layout, does nothing
+for the matching new eight-row layout, and refuses customized or partial layouts.
+Normal metadata history remains enabled; no business rows are changed.
+
+Back up the selected layout and current application files before an approved
+deployment. Build the new web version separately, pause only the presentation
+web process while installing its application files and layout, and restart it
+using the unchanged private environment and MySQL socket. An old application
+rejects the new field and a new application rejects the old incomplete layout,
+so deploy them together. Do not rebuild or reseed the ODS, run the complete
+sample-data file, or change credentials/grants for this display update.
+
 ## Repair-type dropdown correction
 
 Fresh installations define the `repairType` fields for `sp_CreateRepair`

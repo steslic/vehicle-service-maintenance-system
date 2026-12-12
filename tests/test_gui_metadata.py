@@ -5,6 +5,28 @@ from current_build_support import CurrentBuildTestCase
 
 
 class GuiMetadataInstallationTests(CurrentBuildTestCase):
+    def test_parts_usage_name_update_preserves_data_and_refuses_customized_layout(self):
+        self.assert_success(self.build())
+        where = "IndicatorName='gui_manage_parts-usage'"
+        query = f'SELECT JSON_ARRAY(ValueCode,Description,DisplayOrder) FROM IndicatorValue WHERE {where} ORDER BY DisplayOrder,ValueCode;'
+        fresh = self.value(query)
+        self.assertEqual([json.loads(row)[0] for row in fresh.splitlines()],
+                         ['partsUsageId','repairId','partId','partName','quantityUsed','unitSellingPriceAtUse','unitCostAtUse','usedDateTime'])
+        self.value(f"DELETE FROM IndicatorValue WHERE {where} AND ValueCode='partName'; "
+                   f"UPDATE IndicatorValue SET DisplayOrder=DisplayOrder-1 WHERE {where} AND DisplayOrder>=5;")
+        update = (self.fixture / 'sql/maintenance/parts_usage_name.sql').read_text()
+        before = self.application_snapshot(exclude=('IndicatorValue','IndicatorValueHistory','TemporalEvent'))
+        self.assertIn('APPLIED: part name added', self.value(update))
+        self.assertEqual(self.value(query), fresh)
+        self.assertEqual(self.application_snapshot(exclude=('IndicatorValue','IndicatorValueHistory','TemporalEvent')), before)
+        history = self.value(f'SELECT COUNT(*) FROM IndicatorValueHistory WHERE {where};')
+        self.assertIn('NOOP:', self.value(update))
+        self.assertEqual(self.value(f'SELECT COUNT(*) FROM IndicatorValueHistory WHERE {where};'), history)
+        self.value(f"DELETE FROM IndicatorValue WHERE {where} AND ValueCode='partName';")
+        partial = self.value(query)
+        self.assertIn('REFUSED:', self.value(update))
+        self.assertEqual(self.value(query), partial)
+
     def test_repair_type_dropdown_update_is_targeted_repeatable_and_refuses_partial_metadata(self):
         self.assert_success(self.build())
         key = "IndicatorName IN ('gui_form_m45','gui_form_m51') AND ValueCode='repairType'"
@@ -33,7 +55,7 @@ class GuiMetadataInstallationTests(CurrentBuildTestCase):
                  "WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' ORDER BY IndicatorName,ValueCode;")
         expected = self.value(query)
         rows = [json.loads(line) for line in expected.splitlines()]
-        self.assertEqual(len(rows), 361)
+        self.assertEqual(len(rows), 362)
         for _, _, description, _ in rows:
             self.assertIsInstance(json.loads(description), dict)
         excluded = ('IndicatorValue', 'IndicatorValueHistory', 'TemporalEvent')
@@ -48,7 +70,7 @@ class GuiMetadataInstallationTests(CurrentBuildTestCase):
         self.assertEqual(self.value(query), expected)
         self.assertEqual(self.application_snapshot(exclude=excluded), business)
         self.assertEqual(self.value("SELECT COUNT(*) FROM IndicatorValueHistory WHERE IndicatorName LIKE 'gui!_%' ESCAPE '!' "
-                                    "AND HistoryIsCurrent=1 AND HistoryOrigin='Insert' AND HistoryUserID IS NULL;"), '361')
+                                    "AND HistoryIsCurrent=1 AND HistoryOrigin='Insert' AND HistoryUserID IS NULL;"), '362')
         self.validate_current_schema()
         # An accidental replay is rejected, never treated as an overwrite.
         duplicate = self.sql(f'USE `{self.database}`; START TRANSACTION;\n' + block + '\nCOMMIT;', check=False)

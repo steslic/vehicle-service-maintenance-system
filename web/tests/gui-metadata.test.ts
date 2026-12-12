@@ -9,8 +9,8 @@ function edit(domain:string,key:string,update:(value:Record<string,unknown>)=>Re
 }
 describe("database-authored GUI catalog",()=>{
   it("loads seeded layouts, all form constraints, collection items and live indicator choices",()=>{
-    const catalog=fixtureGuiCatalog();expect(catalog.rows).toHaveLength(462);
-    expect(catalog.rows.filter(row=>row.indicatorName.startsWith("gui_")).length).toBe(361);
+    const catalog=fixtureGuiCatalog();expect(catalog.rows).toHaveLength(463);
+    expect(catalog.rows.filter(row=>row.indicatorName.startsWith("gui_")).length).toBe(362);
     expect(catalog.screen("appointments").gridFields.map(field=>field.key)).toEqual(["appointmentId","vehicle","appointmentDateTime","status","serviceRequestDescription","estimatedDuration","regionName"]);
     expect(catalog.screen("appointments").recordKey).toBe("appointmentId");
     expect(catalog.screen("appointments").recordLabelKey).toBe("vehicle");

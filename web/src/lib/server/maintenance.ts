@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { validateActionValues, type DetailField, type FormValues, type RecordAction } from "../record-contract";
 import type { MaintenanceRecord, MaintenanceScreen } from "../maintenance-contract";
-import { maintenanceSchemas, maintenanceOperations, maintenanceKeyFields, readOnlyResources, type MaintenanceResource, type MaintenanceOperation } from "./maintenance-bindings";
+import { maintenanceSchemas, maintenanceOperations, maintenanceKeyFields, readOnlyResources, partLabels, type MaintenanceResource, type MaintenanceOperation } from "./maintenance-bindings";
 import { maintenanceLimits } from "./maintenance-limits";
 import { ApiError } from "./api-errors";
 import { authorizedReadSnapshot } from "./read-authorization";
@@ -32,6 +32,10 @@ export function maintenanceKey(resource: string, record: MaintenanceRecord) {
   const schema = maintenanceSchemas[resourceOf(resource)];
   return String(record[Object.keys(schema.columns)[0]]) + (resource === "estimate-lines" ? `:${record.lineNumber}` : "");
 }
+function readSource(resource: MaintenanceResource) {
+  const schema = maintenanceSchemas[resource];
+  return schema.table + ("joins" in schema ? ` ${schema.joins}` : "");
+}
 function projection(resource: MaintenanceResource) {
   return Object.entries(maintenanceSchemas[resource].columns).map(([key, column]) => `${column} AS ${key}`).join(", ");
 }
@@ -39,7 +43,7 @@ async function readRecord(connection: PoolConnection, resource: MaintenanceResou
   if (readOnlyResources.includes(resource)) invalid();
   const schema = maintenanceSchemas[resource];
   const assigned = assignedRecordFilter(resource, scope);
-  const [rows] = await connection.execute<RowDataPacket[]>({sql: `SELECT ${projection(resource)} FROM ${schema.table} WHERE ${schema.id} = ?${resource === "estimate-lines" ? " AND LineNumber = ?" : ""}${assigned.clause ? ` AND ${assigned.clause}` : ""} LIMIT 1`, timeout:5000}, [...keyValues(resource, key), ...assigned.values]);
+  const [rows] = await connection.execute<RowDataPacket[]>({sql: `SELECT ${projection(resource)} FROM ${readSource(resource)} WHERE ${schema.id} = ?${resource === "estimate-lines" ? " AND LineNumber = ?" : ""}${assigned.clause ? ` AND ${assigned.clause}` : ""} LIMIT 1`, timeout:5000}, [...keyValues(resource, key), ...assigned.values]);
   if (rows.length !== 1) throw new ApiError(404, "RECORD_NOT_FOUND", "The record was not found.");
   return rows[0] as MaintenanceRecord;
 }
@@ -180,8 +184,8 @@ export async function listMaintenance(resourceText: string, params: URLSearchPar
     const assigned = assignedRecordFilter(resource, scope);
     if (assigned.clause) { where.push(assigned.clause); values.push(...assigned.values); }
     const clause=where.length ? ` WHERE ${where.join(" AND ")}` : "";
-    const [counts]=await connection.execute<RowDataPacket[]>({sql:`SELECT COUNT(*) AS total FROM ${schema.table}${clause}`,timeout:5000},values);
-    const [records]=await connection.execute<RowDataPacket[]>({sql:`SELECT ${projection(resource)} FROM ${schema.table}${clause} ORDER BY ${columns[sort]} ${direction}, ${tie} LIMIT ? OFFSET ?`,timeout:5000},[...values,pageSize,offset]);
+    const [counts]=await connection.execute<RowDataPacket[]>({sql:`SELECT COUNT(*) AS total FROM ${readSource(resource)}${clause}`,timeout:5000},values);
+    const [records]=await connection.execute<RowDataPacket[]>({sql:`SELECT ${projection(resource)} FROM ${readSource(resource)}${clause} ORDER BY ${columns[sort]} ${direction}, ${tie} LIMIT ? OFFSET ?`,timeout:5000},[...values,pageSize,offset]);
     return {records,total:safeCount(counts[0].total),page,pageSize};
   });
 }
@@ -195,7 +199,7 @@ export async function maintenanceOptions(params: URLSearchParams, actor: Workflo
   for (const key of params.keys()) if (!["resource","page","pageSize","q"].includes(key) || params.getAll(key).length!==1) invalid();
   const q=params.get("q") ?? "";if(q.length>100) invalid();
   // Lookups project labels only; selecting a technician is permitted to advisors.
-  const labelColumns: Record<string,string>={regions:"CONCAT_WS(' · ',RegionCode,RegionName)",customers:"Name",vehicles:"CONCAT_WS(' ',Make,Model,Year)",technicians:"Name",appointments:"CONCAT_WS(' ',AppointmentDateTime,Status)",estimates:"CONCAT_WS(' ',EstimateDate,Status)",invoices:"CONCAT_WS(' ',InvoiceDate,Status)",parts:"CONCAT_WS(' ',PartNumber,PartName)"};
+  const labelColumns: Record<string,string>={regions:"CONCAT_WS(' · ',RegionCode,RegionName)",customers:"Name",vehicles:"CONCAT_WS(' ',Make,Model,Year)",technicians:"Name",appointments:"CONCAT_WS(' ',AppointmentDateTime,Status)",estimates:"CONCAT_WS(' ',EstimateDate,Status)",invoices:"CONCAT_WS(' ',InvoiceDate,Status)",parts:`CONCAT_WS(' ',${partLabels.number},${partLabels.name})`};
   return authorizedReadSnapshot(target,{...actor,resource:target},async (connection,scope)=>{
     const label=labelColumns[resource];
     const clauses=q ? [`CONCAT_WS(' ',${schema.id},${label}) LIKE ? ESCAPE '!'`] : [];
