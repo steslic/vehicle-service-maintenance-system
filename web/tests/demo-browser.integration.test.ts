@@ -4,7 +4,7 @@ import {spawn,type ChildProcess} from "node:child_process";
 import {chromium,type Browser,type BrowserContext,type Page} from "@playwright/test";
 import {scalar,startBrowserFixture,stopFixture} from "./support/api-fixture";
 import type {Dashboard,Page as DataPage,Appointment} from "../src/lib/operational-contract";
-import type {MaintenanceScreen} from "../src/lib/maintenance-contract";
+import type {MaintenanceRecord,MaintenanceScreen} from "../src/lib/maintenance-contract";
 import type {RecordAction} from "../src/lib/record-contract";
 
 let browser:Browser,app:ChildProcess,origin:string,manager:Page;
@@ -80,6 +80,76 @@ it("filters real data and fetches further server pages only as the viewport scro
  expect(filtered.records.every(r=>r.status==="Scheduled"&&r.appointmentDateTime.startsWith(today))).toBe(true);
  expect(Number(await scalar("SELECT COUNT(*) FROM ServiceAppointment"))).toBe(240);
 },30000);
+
+it("shows every seeded estimate status, paginated records, and the selected quote's lines",async()=>{
+ expect(Number(await scalar("SELECT COUNT(*) FROM TemporalEvent WHERE EntityType IN ('RepairEstimate','EstimateLineItem')"))).toBe(0);
+ const records:MaintenanceRecord[]=[];
+ for(let page=1;page<=4;page++){
+  const result=await get<DataPage<MaintenanceRecord>>(manager,`maintenance/estimates?page=${page}&pageSize=10`);
+  expect(result.total).toBe(36);records.push(...result.records);
+ }
+ expect(new Set(records.map(record=>record.estimateId)).size).toBe(36);
+ for(const [status,count] of [["Draft",7],["Pending Approval",7],["Approved",6],["Rejected",4],["Expired",2],["Finalized",10]] as const){
+  expect(records.filter(record=>record.status===status)).toHaveLength(count);
+ }
+ await manager.goto(origin+"/estimates");
+ await manager.getByLabel("Search records").fill("Pending Approval");
+ const searched=manager.waitForResponse(r=>new URL(r.url()).pathname==="/api/maintenance/estimates"&&new URL(r.url()).searchParams.get("q")==="Pending Approval");
+ await manager.getByRole("button",{name:"Apply search",exact:true}).click();
+ expect((await(await searched).json()).total).toBe(7);
+ await manager.getByRole("link",{name:"Open #1006",exact:true}).click();
+ await manager.getByRole("heading",{name:"Record #1006",exact:true}).waitFor();
+ const quote=await get<MaintenanceScreen>(manager,"maintenance/estimates?key=1006");
+ const lines=await get<DataPage<MaintenanceRecord>>(manager,"maintenance/estimate-lines?parentId=1006");
+ expect(lines.total).toBe(4);
+ expect(lines.records.every(line=>line.estimateId===1006)).toBe(true);
+ expect(lines.records.some(line=>line.quantity===2&&String(line.description).includes("brake rotor"))).toBe(true);
+ expect(lines.records.reduce((sum,line)=>sum+Number(line.lineTotal),0)).toBeCloseTo(Number(quote.record!.totalAmount));
+ const loaded=manager.waitForResponse(r=>new URL(r.url()).pathname==="/api/maintenance/estimate-lines"&&new URL(r.url()).searchParams.get("parentId")==="1006");
+ await manager.getByRole("link",{name:"View and edit lines",exact:true}).click();
+ expect((await loaded).status()).toBe(200);
+ await manager.getByText("Front brake rotor (Demo)",{exact:true}).waitFor();
+ await manager.getByRole("link",{name:"Open #1006 / 3",exact:true}).click();
+ await manager.getByRole("heading",{name:"Record #1006:3",exact:true}).waitFor();
+ const technician=await login("technician");
+ expect((await technician.request.get(origin+"/api/maintenance/estimates")).status()).toBe(403);
+},60000);
+
+it("demonstrates seeded quote workflows with role checks and financial protection",async()=>{
+ const advisor=await login("advisor");
+ const pending=await get<MaintenanceScreen>(manager,"maintenance/estimates?key=1006");
+ const decision=pending.actions.find(action=>action.target==="Approved")!;expect(decision).toBeTruthy();
+ const advisorView=await get<MaintenanceScreen>(advisor,"maintenance/estimates?key=1006");
+ expect(advisorView.actions.some(action=>["Approved","Rejected"].includes(action.target))).toBe(false);
+ const denied=await advisor.request.post(origin+"/api/maintenance/estimates",{headers:{Origin:origin},data:{key:"1006",actionId:decision.id,parameters:{}}});
+ expect(denied.status()).toBe(403);
+
+ async function transition(page:Page,id:number,target:string){
+  const screen=await get<MaintenanceScreen>(page,`maintenance/estimates?key=${id}`);
+  const action=screen.actions.find(action=>action.target===target)!;expect(action).toBeTruthy();
+  await page.goto(`${origin}/estimates?key=${id}`);
+  await page.getByLabel("Action",{exact:true}).selectOption(action.id);
+  const saved=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/maintenance/estimates"&&r.request().method()==="POST");
+  await page.getByRole("button",{name:action.confirmation?"Review action":"Apply action",exact:true}).click();
+  if(action.confirmation)await page.getByRole("button",{name:"Confirm action",exact:true}).click();
+  expect((await saved).status()).toBe(200);
+  expect(await scalar("SELECT Status FROM RepairEstimate WHERE EstimateID=?",[id])).toBe(target);
+ }
+ await transition(advisor,1000,"Pending Approval");
+ await transition(manager,1000,"Approved");
+ await transition(advisor,1000,"Finalized");
+ await transition(manager,1007,"Rejected");
+ await transition(advisor,1008,"Expired");
+ await transition(advisor,1012,"Finalized");
+ for(const id of [1000,1013,1018,1022,1024]){
+  const line=await get<MaintenanceScreen>(manager,`maintenance/estimate-lines?key=${id}:1`);
+  expect(line.actions).toEqual([]);
+  const header=await get<MaintenanceScreen>(manager,`maintenance/estimates?key=${id}`);
+  expect(header.actions.flatMap(action=>action.fields).some(field=>field.key==="totalAmount")).toBe(false);
+ }
+ expect(Number(await scalar("SELECT COUNT(*) FROM RepairEstimateHistory WHERE EstimateID=1000 AND HistoryVersion=1 AND HistoryOrigin='Snapshot' AND HistoryValidFrom IS NULL AND HistoryUserID IS NULL"))).toBe(1);
+ expect(Number(await scalar("SELECT COUNT(*) FROM TemporalEvent WHERE EntityType='RepairEstimate' AND JSON_EXTRACT(RecordIdentifier,'$.EstimateID')=1000 AND ResponsibleUserID IN (1,2)"))).toBe(3);
+},60000);
 
 it("uses Manager metadata forms to correct generated records and records attributed temporal changes",async()=>{
  for(const [resource,label,values] of [

@@ -4,7 +4,10 @@ All integration state belongs to a newly created socket-only private server.
 """
 from datetime import date
 from decimal import Decimal
+import hashlib
+import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -27,6 +30,17 @@ class DemoGeneratorTests(unittest.TestCase):
         self.assertIn('example.invalid', sql)
         self.assertIn('2026-12-09 08:00:00', sql)
 
+    def test_estimates_are_additive_to_the_existing_generated_dataset(self):
+        sql = generate(date(2026, 12, 9))
+        original = re.sub(r'^INSERT INTO `(RepairEstimate|EstimateLineItem)` .*?;\n', '', sql,
+                          flags=re.MULTILINE | re.DOTALL)
+        # Captured before the estimate extension: protects every preexisting
+        # generated value and insertion order, independently of core fixtures.
+        self.assertEqual(hashlib.sha256(original.encode()).hexdigest(),
+                         'b74142f84bc098c3b6e3c1a54df108be11a39ddc89b376dbf47c18be2fb5e361')
+        for anchor in (date(2024, 2, 29), date(2026, 1, 1), date(2026, 12, 31)):
+            self.assertEqual(generate(anchor), generate(anchor))
+
 
 class DemoInstallationTests(DisposableMySQLTestCase):
     install = sweeps.FinancialSweepIntegrationTests.install
@@ -35,7 +49,7 @@ class DemoInstallationTests(DisposableMySQLTestCase):
     def value(self, sql):
         return self.scalar(f'USE `{self.database}`; '+sql)
 
-    def test_default_gui_build_and_reconciled_corrected_intraday_pipeline(self):
+    def build_gui(self):
         service_password = uuid.uuid4().hex
         self.addCleanup(lambda: self.admin_sql("DROP USER IF EXISTS 'shop_service'@'localhost'; DROP ROLE IF EXISTS 'shop_service_calls', 'role_manager', 'role_service_advisor', 'role_technician';"))
         result = subprocess.run([sys.executable, '-B', str(self.fixture/'scripts/setup_gui.py'),
@@ -44,18 +58,49 @@ class DemoInstallationTests(DisposableMySQLTestCase):
             text=True, capture_output=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
         self.assertIn('GUI SETUP SUCCESS', result.stdout)
-        self.assertIn('PASS\t69', result.stdout)
+        self.assertIn('PASS\t77', result.stdout)
         self.assertIn('CURRENT SCHEMA: VERIFIED (287 objects)', result.stdout)
         for secret in (service_password, self.developer_password, self.admin_password):
             self.assertNotIn(secret, result.stdout+result.stderr)
+        return service_password
+
+    def test_default_gui_build_and_reconciled_corrected_intraday_pipeline(self):
+        service_password = self.build_gui()
         expected = {'Customer':40, 'Vehicle':41, 'Technician':7, 'Part':24, 'ServiceAppointment':240,
-                    'Repair':138, 'Invoice':84, 'InvoiceLineItem':249, 'PartsUsage':189, 'AuditLog':132}
+                    'Repair':138, 'Invoice':84, 'InvoiceLineItem':249, 'PartsUsage':189, 'AuditLog':132,
+                    'RepairEstimate':36, 'EstimateLineItem':112}
         for table, count in expected.items():
             self.assertEqual(self.value(f'SELECT COUNT(*) FROM `{table}`;'), str(count), table)
         self.assertEqual(self.value('SELECT COUNT(*) FROM Repair WHERE Status="Completed" AND ActualLaborCost IS NOT NULL;'), '120')
         self.assertEqual(self.value('SELECT COUNT(*) FROM Part WHERE QuantityOnHand<MinimumInventoryLevel;'), '10')
         self.assertEqual(self.value('SELECT COUNT(*) FROM ServiceAppointment WHERE DATE(AppointmentDateTime)="2026-12-09" AND AppointmentID>=1000;'), '10')
         self.assertEqual(self.value('SELECT COUNT(*) FROM RepairHistory WHERE HistoryOrigin="Snapshot" AND HistoryValidFrom IS NULL;'), '138')
+        self.assertEqual(self.value("SELECT COUNT(*) FROM TemporalEvent WHERE EntityType IN ('RepairEstimate','EstimateLineItem');"), '0')
+        self.assertEqual(self.value('SELECT Status,COUNT(*) FROM RepairEstimate GROUP BY Status ORDER BY Status;'),
+                         'Approved\t6\nDraft\t7\nExpired\t2\nFinalized\t10\nPending Approval\t7\nRejected\t4')
+        self.assertEqual(self.value('SELECT COUNT(DISTINCT AppointmentID) FROM RepairEstimate;'), '36')
+        for table, count in (('RepairEstimate', 36), ('EstimateLineItem', 112)):
+            self.assertEqual(self.value(f'SELECT COUNT(*) FROM {table}History WHERE HistoryOrigin="Snapshot" '
+                'AND HistoryVersion=1 AND HistoryIsCurrent=1 AND HistoryValidFrom IS NULL AND HistoryValidTo IS NULL '
+                'AND HistoryUserID IS NULL AND HistorySessionAccount IS NULL AND HistoryContextID IS NULL '
+                'AND HistoryStartEventID IS NULL AND HistoryEndEventID IS NULL;'), str(count))
+        records = [json.loads(row) for row in self.value('SELECT JSON_ARRAY(EstimateID,LineNumber,Description,Quantity,UnitPrice,LineTotal) '
+            'FROM EstimateLineItem WHERE EstimateID>=1000 ORDER BY EstimateID,LineNumber;').splitlines()]
+        totals = {}
+        for estimate, number, description, quantity, price, total in records:
+            self.assertTrue(description.strip())
+            self.assertLessEqual(len(description), 500)
+            self.assertIsInstance(quantity, int)
+            self.assertGreater(quantity, 0)
+            self.assertGreater(Decimal(str(price)), 0)
+            amount = Decimal(str(price))*quantity
+            self.assertEqual(amount, Decimal(str(total)))
+            totals[estimate] = totals.get(estimate, Decimal('0.00'))+amount
+        headers = {int(key):Decimal(total) for key, total in (line.split('\t') for line in self.value(
+            'SELECT EstimateID,TotalAmount FROM RepairEstimate WHERE EstimateID>=1000;').splitlines())}
+        self.assertEqual(totals, headers)
+        self.assertTrue(any(row[3] > 1 for row in records))
+        self.assertTrue(any('0.75 hr at $95.00/hr' in row[2] for row in records))
         self.report='vsm_dev_reporting_regional'
         self.grant_database(self.report)
         self.addCleanup(lambda: self.sql(f'DROP DATABASE IF EXISTS `{self.report}`;'))
@@ -122,3 +167,44 @@ class DemoInstallationTests(DisposableMySQLTestCase):
         repeated_appointments=self.command('refresh_warehouse.py')
         self.assertEqual(repeated_appointments['warehouse_rows'],240)
         self.assertEqual(repeated_appointments['extracted_rows'],0)
+
+    def test_generated_quotes_support_real_workflows_and_protect_decided_lines(self):
+        password = self.build_gui()
+
+        def service(sql, check=True):
+            return self.account_sql('shop_service', password, f'USE `{self.database}`; '+sql, check=check)
+
+        self.assertEqual(self.value("SELECT COUNT(*) FROM TemporalEvent WHERE EntityType IN ('RepairEstimate','EstimateLineItem');"), '0')
+        duplicate = service("CALL sp_CreateRepairEstimate(1112,'2026-12-09',0,2);", check=False)
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertIn('1062', duplicate.stderr)
+        denied = service('CALL sp_DecideRepairEstimate(1006,\'Approved\',2);', check=False)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn('52004', denied.stderr)
+        # Revise an opening Draft quote, then use the existing public workflow.
+        service("CALL sp_UpdateEstimateLineItem(1000,1,'Oil change labor (Demo revised quote)',1,52.25,2);")
+        total = self.value('SELECT SUM(LineTotal) FROM EstimateLineItem WHERE EstimateID=1000;')
+        service(f"CALL sp_UpdateRepairEstimate(1000,'2026-12-09',{total},2); "
+                'CALL sp_SubmitRepairEstimate(1000,2); '
+                "CALL sp_DecideRepairEstimate(1000,'Approved',1); "
+                'CALL sp_FinalizeRepairEstimate(1000,2); '
+                "CALL sp_DecideRepairEstimate(1006,'Approved',1); "
+                "CALL sp_DecideRepairEstimate(1007,'Rejected',1); "
+                'CALL sp_ExpireRepairEstimate(1008,2); '
+                'CALL sp_FinalizeRepairEstimate(1012,2);')
+        for estimate, status in ((1000,'Finalized'), (1006,'Approved'), (1007,'Rejected'),
+                                 (1008,'Expired'), (1012,'Finalized'), (1024,'Finalized')):
+            self.assertEqual(self.value(f'SELECT Status FROM RepairEstimate WHERE EstimateID={estimate};'), status)
+            before = self.value(f'SELECT JSON_ARRAY(Description,Quantity,UnitPrice,LineTotal) FROM EstimateLineItem '
+                                f'WHERE EstimateID={estimate} AND LineNumber=1;')
+            rejected = service(f"CALL sp_UpdateEstimateLineItem({estimate},1,'Forbidden repricing',1,1,2);", check=False)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn('54003', rejected.stderr)
+            self.assertEqual(self.value(f'SELECT JSON_ARRAY(Description,Quantity,UnitPrice,LineTotal) FROM EstimateLineItem '
+                                f'WHERE EstimateID={estimate} AND LineNumber=1;'), before)
+        self.assertEqual(self.value('SELECT Status,ApprovedByUserID,HistoryUserID,HistoryOrigin FROM RepairEstimateHistory '
+            'WHERE EstimateID=1000 AND HistoryIsCurrent=1;'), 'Finalized\t1\t2\tUpdate')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM RepairEstimateHistory WHERE EstimateID>=1000 '
+            'AND HistoryVersion=1 AND HistoryOrigin="Snapshot" AND HistoryValidFrom IS NULL AND HistoryUserID IS NULL;'), '32')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM OperationContext;'), '0')
+        self.assertEqual(self.value('SELECT COUNT(*) FROM TemporalWriteContext;'), '0')

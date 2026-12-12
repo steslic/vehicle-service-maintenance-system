@@ -5,7 +5,7 @@ CREATE TEMPORARY TABLE TestResult (Description VARCHAR(255), Result VARCHAR(4));
 INSERT INTO TestResult SELECT 'AuditLog', IF((SELECT COUNT(*) FROM `AuditLog` WHERE `AuditLogID` < 1000) = 120, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'Customer', IF((SELECT COUNT(*) FROM `Customer` WHERE `CustomerID` < 1000) = 5, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'DatabasePrincipal', IF((SELECT COUNT(*) FROM `DatabasePrincipal`) = 4, 'PASS', 'FAIL');
-INSERT INTO TestResult SELECT 'EstimateLineItem', IF((SELECT COUNT(*) FROM `EstimateLineItem`) = 9, 'PASS', 'FAIL');
+INSERT INTO TestResult SELECT 'EstimateLineItem', IF((SELECT COUNT(*) FROM `EstimateLineItem` WHERE `EstimateID` < 1000) = 9, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'IndicatorValue', IF((SELECT COUNT(*) FROM `IndicatorValue`) = 462, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'Invoice', IF((SELECT COUNT(*) FROM `Invoice` WHERE `InvoiceID` < 1000) = 4, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'InvoiceLineItem', IF((SELECT COUNT(*) FROM `InvoiceLineItem` WHERE `InvoiceLineItemID` < 1000) = 9, 'PASS', 'FAIL');
@@ -13,7 +13,7 @@ INSERT INTO TestResult SELECT 'Part', IF((SELECT COUNT(*) FROM `Part` WHERE `Par
 INSERT INTO TestResult SELECT 'PartsUsage', IF((SELECT COUNT(*) FROM `PartsUsage` WHERE `PartsUsageID` < 1000) = 9, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'PrincipalDelegation', IF((SELECT COUNT(*) FROM `PrincipalDelegation`) = 0, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'Repair', IF((SELECT COUNT(*) FROM `Repair` WHERE `RepairID` < 1000) = 10, 'PASS', 'FAIL');
-INSERT INTO TestResult SELECT 'RepairEstimate', IF((SELECT COUNT(*) FROM `RepairEstimate`) = 4, 'PASS', 'FAIL');
+INSERT INTO TestResult SELECT 'RepairEstimate', IF((SELECT COUNT(*) FROM `RepairEstimate` WHERE `EstimateID` < 1000) = 4, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'RoleProcedurePermission', IF((SELECT COUNT(*) FROM `RoleProcedurePermission`) = 59, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'ServiceAppointment', IF((SELECT COUNT(*) FROM `ServiceAppointment` WHERE `AppointmentID` < 1000) = 16, 'PASS', 'FAIL');
 INSERT INTO TestResult SELECT 'Technician', IF((SELECT COUNT(*) FROM `Technician` WHERE `TechnicianID` < 1000) = 3, 'PASS', 'FAIL');
@@ -71,6 +71,56 @@ INSERT INTO TestResult SELECT 'approved demo labor coverage', IF(NOT EXISTS(SELE
 INSERT INTO TestResult SELECT 'demo finalized invoice reconciliation', IF(NOT EXISTS(SELECT 1 FROM Invoice i LEFT JOIN InvoiceLineItem l ON i.InvoiceID=l.InvoiceID WHERE i.InvoiceID>=1000 GROUP BY i.InvoiceID,i.TotalAmount HAVING i.TotalAmount<>COALESCE(SUM(l.LineTotal),0)), 'PASS','FAIL') WHERE @build_seed_profile='demo';
 INSERT INTO TestResult SELECT 'demo completion consistency', IF(NOT EXISTS(SELECT 1 FROM Repair r JOIN ServiceAppointment a USING(AppointmentID) WHERE r.RepairID>=1000 AND ((r.Status='Completed' AND (r.CompletionDateTime<r.RepairDateTime OR a.Status<>'Completed')) OR (r.Status='In Progress' AND a.Status<>'In Progress'))), 'PASS','FAIL') WHERE @build_seed_profile='demo';
 INSERT INTO TestResult SELECT 'demo active scheduling', IF(NOT EXISTS(SELECT 1 FROM ServiceAppointment a JOIN ServiceAppointment b ON a.AppointmentID<b.AppointmentID AND (a.TechnicianID=b.TechnicianID OR a.VehicleID=b.VehicleID) AND a.AppointmentDateTime<TIMESTAMPADD(MINUTE,b.EstimatedDuration,b.AppointmentDateTime) AND b.AppointmentDateTime<TIMESTAMPADD(MINUTE,a.EstimatedDuration,a.AppointmentDateTime) WHERE a.Status NOT IN ('Cancelled','Completed') AND b.Status NOT IN ('Cancelled','Completed') AND (a.AppointmentID>=1000 OR b.AppointmentID>=1000)), 'PASS','FAIL') WHERE @build_seed_profile='demo';
+INSERT INTO TestResult SELECT 'generated RepairEstimate count', IF((SELECT COUNT(*) FROM RepairEstimate WHERE EstimateID>=1000)=32,'PASS','FAIL') WHERE @build_seed_profile='demo';
+INSERT INTO TestResult SELECT 'generated EstimateLineItem count', IF((SELECT COUNT(*) FROM EstimateLineItem WHERE EstimateID>=1000)=103,'PASS','FAIL') WHERE @build_seed_profile='demo';
+INSERT INTO TestResult SELECT 'demo estimate workflow distribution', IF(
+    (SELECT COUNT(DISTINCT e.Status)=6 AND SUM(e.Status='Draft')=6 AND SUM(e.Status='Pending Approval')=6
+        AND SUM(e.Status='Approved')=6 AND SUM(e.Status='Rejected')=4 AND SUM(e.Status='Expired')=2
+        AND SUM(e.Status='Finalized')=8 FROM RepairEstimate e JOIN WorkflowState w
+        ON w.EntityType='RepairEstimate' AND w.Status=e.Status WHERE e.EstimateID>=1000),
+    'PASS','FAIL') WHERE @build_seed_profile='demo';
+INSERT INTO TestResult SELECT 'demo estimate line reconciliation', IF(NOT EXISTS(
+    SELECT 1 FROM RepairEstimate e LEFT JOIN EstimateLineItem l USING(EstimateID) WHERE e.EstimateID>=1000
+    GROUP BY e.EstimateID,e.TotalAmount HAVING COUNT(l.LineNumber)<2 OR MIN(l.LineNumber)<>1
+        OR MAX(l.LineNumber)<>COUNT(l.LineNumber) OR e.TotalAmount<>SUM(l.LineTotal)),
+    'PASS','FAIL') WHERE @build_seed_profile='demo';
+INSERT INTO TestResult SELECT 'demo estimate appointment consistency', IF(NOT EXISTS(
+    SELECT 1 FROM RepairEstimate e JOIN ServiceAppointment a USING(AppointmentID) WHERE e.EstimateID>=1000 AND (
+        a.AppointmentID<1000
+        OR (e.Status='Draft' AND a.Status<>'Scheduled')
+        OR (e.Status='Pending Approval' AND a.Status<>'Checked In')
+        OR (e.Status='Approved' AND (a.Status<>'In Progress' OR NOT EXISTS(
+            SELECT 1 FROM Repair r WHERE r.AppointmentID=a.AppointmentID AND r.Status='In Progress')))
+        OR (e.Status='Finalized' AND (a.Status<>'Completed' OR NOT EXISTS(
+            SELECT 1 FROM Repair r WHERE r.AppointmentID=a.AppointmentID AND r.Status='Completed')))
+        OR (e.Status IN ('Rejected','Expired') AND a.Status<>'Cancelled')
+        OR (e.Status IN ('Draft','Pending Approval','Rejected','Expired') AND EXISTS(
+            SELECT 1 FROM Repair r WHERE r.AppointmentID=a.AppointmentID))
+        OR (e.Status<>'Finalized' AND EXISTS(SELECT 1 FROM Invoice i WHERE i.AppointmentID=a.AppointmentID)))),
+    'PASS','FAIL') WHERE @build_seed_profile='demo';
+INSERT INTO TestResult SELECT 'demo estimate decision provenance', IF(NOT EXISTS(
+    SELECT 1 FROM RepairEstimate e LEFT JOIN UserAccount u ON u.UserID=e.ApprovedByUserID
+    WHERE e.EstimateID>=1000 AND (e.CreatedByUserID<>2
+        OR (e.Status IN ('Approved','Rejected','Finalized') AND
+            (e.ApprovedByUserID IS NULL OR e.ApprovalDateTime IS NULL OR u.RoleType<>'Manager'))
+        OR (e.Status NOT IN ('Approved','Rejected','Finalized') AND
+            (e.ApprovedByUserID IS NOT NULL OR e.ApprovalDateTime IS NOT NULL)))),
+    'PASS','FAIL') WHERE @build_seed_profile='demo';
+INSERT INTO TestResult SELECT 'demo estimate business dates', IF(NOT EXISTS(
+    SELECT 1 FROM RepairEstimate e JOIN ServiceAppointment a USING(AppointmentID) WHERE e.EstimateID>=1000 AND (
+        e.EstimateDate<DATE(a.CreationTimestamp) OR e.EstimateDate>DATE(a.AppointmentDateTime)
+        OR e.ApprovalDateTime<e.EstimateDate OR e.ApprovalDateTime<a.CreationTimestamp
+        OR e.ApprovalDateTime>a.AppointmentDateTime
+        OR (e.Status='Rejected' AND DATE(e.ApprovalDateTime)>a.CancellationDate)
+        OR (e.Status='Finalized' AND EXISTS(SELECT 1 FROM Repair r
+            WHERE r.AppointmentID=a.AppointmentID AND r.RepairDateTime<e.ApprovalDateTime)))),
+    'PASS','FAIL') WHERE @build_seed_profile='demo';
+INSERT INTO TestResult SELECT 'demo finalized estimate billing', IF(NOT EXISTS(
+    SELECT 1 FROM RepairEstimate e LEFT JOIN Invoice i USING(AppointmentID)
+    WHERE e.EstimateID>=1000 AND e.Status='Finalized' AND
+        (i.InvoiceID IS NULL OR i.Status<>'Finalized' OR i.TotalAmount<>e.TotalAmount
+            OR i.InvoiceDate<e.EstimateDate OR i.FinalizationDateTime<e.ApprovalDateTime)),
+    'PASS','FAIL') WHERE @build_seed_profile='demo';
 SELECT Description, Result FROM TestResult;
 SELECT Result, COUNT(*) AS Checks FROM TestResult GROUP BY Result;
 DELIMITER //

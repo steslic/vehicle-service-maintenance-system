@@ -25,8 +25,8 @@ def sql_value(value):
 def generate(anchor: date) -> str:
     """Return identical SQL for an identical UTC anchor date, without I/O/RNG.
 
-    Labor totals represent fictional Manager-approved opening balances, not
-    customer charges, payroll evidence or a mutable technician wage rate.
+    Repair expenses represent fictional Manager-approved opening balances,
+    not customer charges, payroll evidence or a mutable technician wage rate.
     Inventory is a closing balance after the historical usage below.
     """
     statements = []
@@ -116,11 +116,57 @@ def generate(anchor: date) -> str:
         for k, amount in enumerate(amounts):
             lines.append((1000+len(lines), 1000+i, 'Demo labor service' if k == 0 else f'Demo part charge {k}', 1, amount, amount))
 
+    # Opening quotes use existing workflow states, not simulated transitions.
+    # Each visit is distinct; declined/expired work has no repair or invoice.
+    estimate_visits = [('Draft', parent) for parent in range(112, 118)]
+    estimate_visits += [('Pending Approval', parent) for parent in range(162, 168)]
+    estimate_visits += [('Approved', parent) for parent in range(190, 196)]
+    estimate_visits += [('Rejected', parent) for parent in range(214, 218)]
+    estimate_visits += [('Expired', parent) for parent in range(218, 220)]
+    estimate_visits += [('Finalized', parent) for parent in range(10, 18)]
+    # Quote-only descriptions: EstimateLineItem has no PartID or labor category.
+    # A labor service is one item; its description explains fractional hours.
+    quoted_parts = (
+        (('Engine oil (quart)', 5, '6.99'), ('Oil filter', 1, '9.99'), ('Drain washer', 1, '1.49')),
+        (('Front brake pad set', 1, '59.95'), ('Front brake rotor', 2, '79.95'), ('Brake fluid', 1, '12.50')),
+        (('Replacement fuse', 2, '4.95'),),
+        (('Cabin filter', 1, '24.95'), ('Engine air filter', 1, '22.50')),
+        (('Spark plug', 4, '8.99'), ('Ignition boot', 4, '6.50')),
+    )
+    estimates, estimate_lines = [], []
+    for i, (status, parent) in enumerate(estimate_visits):
+        appointment = by_appointment[1000+parent]
+        estimate_id = 1000+i
+        visit_repairs = [r for r in repairs if r[1] == appointment[0]]
+        task = types.index(visit_repairs[0][4]) if visit_repairs else i % len(types)
+        hours = visit_repairs[0][6] if visit_repairs else (
+            Decimal('0.50'), Decimal('0.75'), Decimal('1.00'), Decimal('1.50'), Decimal('2.00'))[task]
+        quote = [(f'{types[task]} labor ({hours:.2f} hr at $95.00/hr; Demo)', 1,
+                  hours*Decimal('95.00'))]
+        if status == 'Finalized':
+            # Preserve the existing billed visit exactly, including captured
+            # part prices. These appointments each have one completed repair.
+            quote += [(part_names[u[2]-1000]+' (Demo)', u[4], u[5])
+                      for u in usages if u[1] == visit_repairs[0][0]]
+        else:
+            quote += [(description+' (Demo)', quantity, Decimal(price))
+                      for description, quantity, price in quoted_parts[task]]
+        total = sum((quantity*price for _, quantity, price in quote), Decimal('0.00'))
+        estimate_day = min(anchor, appointment[4].date()-timedelta(days=6))
+        decided = status in ('Approved', 'Rejected', 'Finalized')
+        decision_time = datetime.combine(estimate_day, time(12)) if decided else None
+        estimates.append((estimate_id, appointment[0], 2, 1 if decided else None,
+                          estimate_day, status, total, decision_time))
+        for number, (description, quantity, price) in enumerate(quote, 1):
+            estimate_lines.append((estimate_id, number, description, quantity, price, quantity*price))
+
     insert('ServiceAppointment', 'AppointmentID VehicleID TechnicianID CreatedByUserID AppointmentDateTime Status ServiceRequestDescription EstimatedDuration CreationTimestamp CancellationDate CancellationReason RegionID', appointments)
     insert('Repair', 'RepairID AppointmentID CompletedByTechnicianID RepairDateTime RepairType RepairDescription LaborHours ActualLaborCost Status CompletionDateTime', repairs)
     insert('Invoice', 'InvoiceID AppointmentID CreatedByUserID FinalizedByUserID InvoiceDate Status TotalAmount FinalizationDateTime', invoices)
     insert('InvoiceLineItem', 'InvoiceLineItemID InvoiceID Description Quantity UnitPrice LineTotal', lines)
     insert('PartsUsage', 'PartsUsageID RepairID PartID RecordedByUserID QuantityUsed UnitSellingPriceAtTimeOfUse UnitCostAtTimeOfUse RecordedDateTime', usages)
+    insert('RepairEstimate', 'EstimateID AppointmentID CreatedByUserID ApprovedByUserID EstimateDate Status TotalAmount ApprovalDateTime', estimates)
+    insert('EstimateLineItem', 'EstimateID LineNumber Description Quantity UnitPrice LineTotal', estimate_lines)
     # Imported fictional observations, like the authoritative fixtures. No
     # fabricated temporal events: initial row histories remain Snapshot/unknown.
     insert('AuditLog', 'AuditLogID UserID Timestamp Action AffectedEntity AffectedRecordID PreviousValue NewValue', [

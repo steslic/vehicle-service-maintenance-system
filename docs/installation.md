@@ -208,7 +208,7 @@ The installation requests existing developer/admin passwords, then a new
 `shop_service` password and confirmation. Save that service password privately
 for step 4. Expect `GUI SETUP SUCCESS` and a result containing 361 GUI rows,
 35 EXECUTE grants, 59 delegation pairs and `postApplyPlan: noop`. The wrapper's
-build runs 69 SQL assertions and validates the 287-object ODS contract; it then
+build runs 77 SQL assertions and validates the 287-object ODS contract; it then
 provisions the exact GUI read profiles and resolves employee IDs by username.
 It creates application roles and the service login, **not native demo-person
 logins**. No manual metadata seed, delegation manifest or later activation is
@@ -216,8 +216,10 @@ required. [GUI setup internals](gui-metadata.md#automated-fresh-database-setup)
 describe the verified policy.
 
 Fresh builds automatically include the larger fictional demonstration dataset:
-40 customers, 41 vehicles, 240 appointments, 138 repairs, 84 invoices and three
-regions including Unknown. No separate seed command is required. The existing
+40 customers, 41 vehicles, 240 appointments, 138 repairs, 36 estimates with 112
+estimate lines, 84 invoices and three regions including Unknown. Estimates cover
+all six supported statuses; see the [estimate walkthrough](demo-seed-data.md)
+for ready-to-use examples. No separate seed command is required. The existing
 reference data, employee accounts and test fixtures remain in
 `sql/06_sample_data.sql`. The builder inserts deterministic additional records
 from `scripts/demo_seed.py` at that file's `BEGIN INITIAL HISTORY SNAPSHOTS`

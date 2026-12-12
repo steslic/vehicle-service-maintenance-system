@@ -46,7 +46,8 @@ are deliberate; the dashboard does not use the browser's local calendar day.
 | InvoiceLineItem | 9 | 240 | 249 |
 | PartsUsage | 9 | 180 | 189 |
 | AuditLog | 120 | 12 | 132 |
-| RepairEstimate / EstimateLineItem | 4 / 9 | 0 / 0 | 4 / 9 |
+| RepairEstimate | 4 | 32 | 36 |
+| EstimateLineItem | 9 | 103 | 112 |
 
 Additional appointment statuses are 112 Completed, 50 Scheduled, 28 Checked In,
 24 In Progress and 10 Cancelled. All 112 completed appointments have completed
@@ -66,6 +67,43 @@ consumption, not stock that must be decremented a second time. Ten fresh parts
 are below their minimum, including eight additional active parts. Generated
 active bookings have no technician or vehicle overlap and fit six-hour slots.
 
+The additional estimates cover all six existing workflow states. Their fixed
+IDs and appointment associations provide these starting points in the GUI:
+
+| Status | Additional / fresh total | Estimate IDs | Appointment IDs |
+| --- | ---: | --- | --- |
+| Draft | 6 / 7 | 1000–1005 | 1112–1117 (Scheduled) |
+| Pending Approval | 6 / 7 | 1006–1011 | 1162–1167 (Checked In) |
+| Approved | 6 / 6 | 1012–1017 | 1190–1195 (In Progress, with active repairs) |
+| Rejected | 4 / 4 | 1018–1021 | 1214–1217 (Cancelled) |
+| Expired | 2 / 2 | 1022–1023 | 1218–1219 (Cancelled) |
+| Finalized | 8 / 10 | 1024–1031 | 1010–1017 (Completed, with finalized invoices) |
+
+Each estimate belongs to a distinct appointment. Rejected/Expired visits have
+no repairs or invoices. Finalized quotes preserve the existing billed labor and
+captured part selling prices, with totals matching their invoices. Open quotes
+include oil service, brake service, electrical diagnosis, filter replacement and
+tune-up packages. Quote descriptions do not reserve or consume inventory;
+estimate lines have no PartID foreign key. Quantities are whole units (including
+multiple quarts, rotors and plugs), and fractional labor hours are stated in the
+description of one priced labor service. Customer labor uses $95/hour, separate
+from the fictional internal repair expense. All header totals equal their lines.
+Approved, Rejected and Finalized records have fictional Manager decision metadata;
+Draft, Pending Approval and Expired records have no decision actor/time. These
+business fields do not establish attributed temporal history.
+
+For a GUI walkthrough, open **Estimates**, search `Pending Approval`, open
+estimate 1006, and use **View and edit lines** to inspect its quote. Amy can edit
+Draft 1000 and submit it; after changing line quantities or prices, update the
+estimate header total to match before approval. Mike can approve it; Amy can
+then finalize it. Pending
+1007 can demonstrate Mike's rejection, 1008 can demonstrate expiration, and
+Approved 1012 can demonstrate finalization directly. Approved/Rejected/Expired
+lines are locked; Finalized headers and lines are locked. These operations create
+real temporal events only when performed through the existing application APIs.
+Use a new disposable installation to repeat the walkthrough from its starting
+states; setup never refreshes an installed database.
+
 The 12 additional AuditLog rows are labeled fictional imported observations,
 following the existing file-06 observation model. They do not invent authenticated
 sessions or temporal events. Initial histories remain version-1 Snapshot rows
@@ -74,10 +112,12 @@ Manager procedures and create real attributed temporal events/history. No guard,
 trigger, workflow rule or permission was relaxed for seeding.
 
 The fixture profile (`--seed-profile fixtures`) preserves the original dataset
-and 54 SQL assertions for regression tests. The default adds 15 acceptance checks:
+and 54 SQL assertions for regression tests. The default adds 23 acceptance checks (77 total):
 exact generated counts, region references, expense coverage, invoice line totals,
-completion consistency and active scheduling. The schema contract remains 287
-objects; only the reviewed seed/assertion input hashes change.
+completion consistency, active scheduling, estimate status distribution,
+appointment associations, decision metadata, dates and financial reconciliation.
+The schema contract remains 287 objects; this estimate extension updates only
+the acceptance SQL input hash, without changing object fingerprints or fixtures.
 
 Regression commands, from the repository root:
 
@@ -94,7 +134,8 @@ The Python suite includes a default-profile GUI build, independent ODS/warehouse
 reconciliation, authorized corrections and a no-change sweep. The demo browser
 suite uses a production Next app, private MySQL/Redis, local HTTPS test OIDC and
 temporary Chrome profiles. It checks generated dashboard metrics, actual metric
-links, filters, server pagination, Manager metadata corrections and access denial.
+links, filters, server pagination, all seeded estimate statuses and quote lines,
+estimate workflows and financial protection, Manager metadata corrections and access denial.
 It does not verify the external Auth0 development tenant. Dashboard drill-downs
 from `main` are integrated into this branch; see [dashboard behavior and browser
 verification](dashboard-drilldowns.md). Both the `--demo-data` and

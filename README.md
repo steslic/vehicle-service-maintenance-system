@@ -215,6 +215,10 @@ rebuild the database, change the build/migration path, or alter the existing
 
 ## Live demonstration
 
+Fresh demo builds include 36 repair estimates and 112 estimate lines across all
+six supported estimate statuses. See [demo dataset and estimate workflow examples](docs/demo-seed-data.md)
+for counts, starting record IDs and reproducible seed dates.
+
 For the SQL-only walkthrough, follow the separate
 [native SQL demonstration path](docs/installation.md#alternative-native-sql-demonstration-only).
 It replaces GUI setup on a fresh server; it is not a step to run before or after
