@@ -1172,7 +1172,7 @@ Plan. No demonstration was run as part of this documentation update.
 
 ## 14. Requirement traceability
 
-Updated December 8, 2026 against the current repository and the [Testing Plan](testing-plan.md).
+Updated December 14, 2026 against the current repository and the [Testing Plan](testing-plan.md).
 The Requirement column reproduces [FRD Section 5](FRD.md#5-functional-requirements)
 verbatim; original IDs and scope are preserved. Each requirement appears once in
 this matrix. TC identifiers refer to the existing Testing Plan scenarios, whose
@@ -1207,6 +1207,11 @@ Primary operational routes retain these editors through their Record fields view
 Status/completion forms also use the [workflow API](../web/src/app/api/workflow/actions/route.ts);
 read grids use [ViewportGrid](../web/src/components/viewport-grid.tsx) with
 server-side filtering, bounded paging, and record drill-down.
+Additional shared GUI coverage includes indicator-backed repair-type dropdowns,
+part names beside Part IDs in Parts usage, and current directory names beside
+stored audit UserIDs: [catalog tests](../web/tests/gui-metadata.test.ts) and
+[demo browser tests](../web/tests/demo-browser.integration.test.ts). Audit names
+are current labels, not historical snapshots; stored attribution is unchanged.
 
 | Requirement ID | Requirement | Implementation | Test Case(s) | Verification Status |
 | --- | --- | --- | --- | --- |
@@ -1216,9 +1221,9 @@ server-side filtering, bounded paging, and record drill-down.
 | FR-04 | The system shall allow authorized users to view a vehicle’s previous repairs and maintenance history. | `vw_VehicleServiceHistory` joins vehicle → appointment → completed repair → usage/part; RQ-02. [Maintenance bindings](../web/src/lib/server/maintenance-bindings.ts) expose read-only `service-history`; [record detail service](../web/src/lib/server/record-detail.ts) supplies authorized repair/parts detail. | TC-009, TC-018, TC-030–TC-031; [test_acceptance.py](../tests/test_acceptance.py), `test_vehicle_history_and_common_repair_reports_exclude_uncompleted_repairs`; [gui-setup.integration.test.ts](../web/tests/gui-setup.integration.test.ts). | **Partial / not rerun.** Report eligibility and GUI detail/access are covered; post-completion history-report part-name/quantity reconciliation remains a planned supplement. |
 | FR-05 | The system shall prevent a service appointment from being created for a customer or vehicle that does not exist in the system, and every vehicle must belong to an existing customer. | `Vehicle.CustomerID` and `ServiceAppointment.VehicleID` FKs; `sp_CreateVehicle` and `sp_CreateServiceAppointment` check/preserve existing parents. Customer is resolved through the vehicle; an appointment has no separate CustomerID column. [Appointment lookup service](../web/src/lib/server/appointment-options.ts) restricts selections. | TC-002, TC-004; [test_acceptance.py](../tests/test_acceptance.py), provenance/constraint test; [test_error_handling.py](../tests/test_error_handling.py), `test_unknown_business_records_have_stable_not_found_codes`; [api.integration.test.ts](../web/tests/api.integration.test.ts). | **Covered / not rerun.** Nonexistent parents and invalid booking selections have rejection coverage. |
 | FR-06 | The system shall provide a workload report showing scheduled appointments and technician assignments. | `vw_TechnicianWorkload` and RQ-05 retain technician assignments and idle technicians; RQ-01 lists scheduled work by date. GUI `workload` uses [maintenance bindings](../web/src/lib/server/maintenance-bindings.ts). Reporting extension: [refresh_warehouse.py](../scripts/refresh_warehouse.py) publishes date/status `AppointmentCounts` from DuckDB appointments; counts supplement the assignment report. | TC-019, TC-030, TC-033; [test_acceptance.py](../tests/test_acceptance.py), `test_workload_report_counts_active_work_and_keeps_idle_technicians`; [test_warehouse_reporting.py](../tests/test_warehouse_reporting.py); GUI/API tests under TC-030. | **Covered / not rerun.** Native workload/assignment report is covered. Appointment ETL defaults to increasing-ID inserts; updates/deletes require full mode. |
-| FR-07 | The system shall restrict what users can view or change based on their role. | `UserAccount`, `UserRolePolicy`, `DatabasePrincipal`, `RoleProcedurePermission`, `PrincipalDelegation`, `sp_ResolveActor`; native roles allow SELECT/authorized EXECUTE, no business DML. [OIDC routes](../web/src/lib/server/oidc-routes.ts), [workflow authentication](../web/src/lib/server/workflow-auth.ts), [encrypted Redis sessions](../web/src/lib/server/session-store.ts), [read authorization](../web/src/lib/server/read-authorization.ts), and [service provisioner](../scripts/provision_service.py) enforce independent gates. | TC-021–TC-023, TC-027–TC-028, TC-030–TC-032, TC-039; [test_procedure_operations.py](../tests/test_procedure_operations.py), [test_service_provisioning.py](../tests/test_service_provisioning.py), [api.integration.test.ts](../web/tests/api.integration.test.ts), [test_reporting_setup.py](../tests/test_reporting_setup.py). | **Covered / not rerun.** Native/API/browser restrictions exist. External provider/proxy/Redis deployment and dedicated financial publisher/BI permissions remain unverified. |
+| FR-07 | The system shall restrict what users can view or change based on their role. | `UserAccount`, `UserRolePolicy`, `DatabasePrincipal`, `RoleProcedurePermission`, `PrincipalDelegation`, `sp_ResolveActor`; native roles allow SELECT/authorized EXECUTE, no business DML. [OIDC routes](../web/src/lib/server/oidc-routes.ts), [workflow authentication](../web/src/lib/server/workflow-auth.ts), [encrypted Redis sessions](../web/src/lib/server/session-store.ts), [read authorization](../web/src/lib/server/read-authorization.ts), and [service provisioner](../scripts/provision_service.py) enforce independent gates. | TC-021–TC-023, TC-027–TC-028, TC-030–TC-032, TC-039; [test_procedure_operations.py](../tests/test_procedure_operations.py), [test_service_provisioning.py](../tests/test_service_provisioning.py), [api.integration.test.ts](../web/tests/api.integration.test.ts), [test_reporting_setup.py](../tests/test_reporting_setup.py). | **Covered / not rerun.** Native/API/browser restrictions exist. External deployment certification and dedicated financial publisher/BI permissions remain unverified. |
 | FR-08 | The system shall create an audit-log entry for creates, updates, completions, cancellations, approvals, finalizations, status changes, technician reassignments, inventory adjustments, and parts-usage changes involving protected operational records. Each entry shall include the responsible user, timestamp, action, affected entity, affected record identifier, and relevant old and new values. | `AuditLog` operational triggers, 17 mirrored histories, `TemporalEvent`, protected operation/temporal contexts; `vw_AuditTrail`, `sp_ListAuditTrail`, service wrapper `sp_ListAuditTrailForActor`. [Audit API](../web/src/app/api/audit/route.ts), [history API](../web/src/app/api/history/route.ts), [temporal API](../web/src/app/api/audit-trail/route.ts), [audit workspace](../web/src/components/audit-workspace.tsx), and [temporal UI](../web/src/components/temporal-trail.tsx). | TC-013, TC-022, TC-024–TC-025, TC-027–TC-028, TC-030, TC-032; [test_temporal_history.py](../tests/test_temporal_history.py), [test_error_handling.py](../tests/test_error_handling.py), [test_acceptance.py](../tests/test_acceptance.py), [api.integration.test.ts](../web/tests/api.integration.test.ts). | **Covered / not rerun.** Successful changes have transactional evidence. Rejected-attempt logging is best effort; snapshot unknowns remain unknown; master/policy changes use temporal history. |
-| FR-09 | The system shall provide reports showing common repairs and revenue from parts. | RQ-03 counts completed repairs; RQ-06 sums captured `PartsUsage.UnitSellingPriceAtTimeOfUse`. [DuckDB model](../sql/warehouse/schema.sql): `analytics.FactInvoice`, `FactRepair`, `FactPartsUsage`, `DimAppointment`, `DimPart`, `DimDate`, `DimRegion`; independent quarterly aggregates. [warehouse_model.py](../scripts/warehouse_model.py), [load_warehouse.py](../scripts/load_warehouse.py), [sweep_warehouse.py](../scripts/sweep_warehouse.py), and [warehouse_sweeps.py](../scripts/warehouse_sweeps.py) reconcile/load/publish `QuarterlyFinancials` and `FinancialPublication` in separate [MySQL reporting](../sql/reporting/financial.sql). | TC-020, TC-034–TC-038; [test_acceptance.py](../tests/test_acceptance.py), `test_revenue_report_uses_captured_prices_after_current_prices_change`; [test_warehouse_model.py](../tests/test_warehouse_model.py), [test_warehouse_sweeps.py](../tests/test_warehouse_sweeps.py). | **Covered / not rerun.** Core reports and extension reconciliation/retry have tests. Region is Unknown, actual labor cost is NULL; actual BI and current scale verification are pending. |
+| FR-09 | The system shall provide reports showing common repairs and revenue from parts. | RQ-03 counts completed repairs; RQ-06 sums captured `PartsUsage.UnitSellingPriceAtTimeOfUse`. [DuckDB model](../sql/warehouse/schema.sql): `analytics.FactInvoice`, `FactRepair`, `FactPartsUsage`, `DimAppointment`, `DimPart`, `DimDate`, `DimRegion`; independent quarterly aggregates. `ServiceAppointment.RegionID` and `Repair.ActualLaborCost` supply service geography and recorded labor expense through Manager-only `sp_SetAppointmentRegion` / `sp_RecordRepairLaborCost`. [warehouse_model.py](../scripts/warehouse_model.py), [load_warehouse.py](../scripts/load_warehouse.py), [sweep_warehouse.py](../scripts/sweep_warehouse.py), and [warehouse_sweeps.py](../scripts/warehouse_sweeps.py) reconcile/load/publish `QuarterlyFinancials` and `FinancialPublication` in separate [MySQL reporting](../sql/reporting/financial.sql). | TC-020, TC-034–TC-038; [test_acceptance.py](../tests/test_acceptance.py), `test_revenue_report_uses_captured_prices_after_current_prices_change`; [test_warehouse_model.py](../tests/test_warehouse_model.py), [test_warehouse_sweeps.py](../tests/test_warehouse_sweeps.py), [test_regional_financials.py](../tests/test_regional_financials.py), [test_demo_seed.py](../tests/test_demo_seed.py). | **Covered / not rerun.** Core reports, regional/labor-cost corrections, missing-cost coverage, and reconciled changed/no-op publication have tests. Unknown/NULL remains explicit when source evidence is missing; actual BI and current scale verification are pending. |
 | FR-10 | The system shall allow service advisors to create repair estimates and invoices for vehicle service appointments. | `RepairEstimate`, `Invoice` reference `ServiceAppointment` and creating `UserAccount`; unique AppointmentID per document type; `sp_CreateRepairEstimate`, `sp_CreateInvoice`. [Estimates page](../web/src/app/estimates/page.tsx), [invoices page](../web/src/app/invoices/page.tsx), and shared maintenance create/read actions; invoices require a completed appointment. | TC-015–TC-016, TC-029, TC-032; [test_procedure_operations.py](../tests/test_procedure_operations.py), estimate/invoice lifecycle methods; [test_estimate_workflow.py](../tests/test_estimate_workflow.py), [test_invoice_workflow.py](../tests/test_invoice_workflow.py), [gui-setup.integration.test.ts](../web/tests/gui-setup.integration.test.ts). | **Covered / not rerun.** Advisor creation/retrieval, valid parents, uniqueness, and provenance have coverage. |
 | FR-11 | The system shall allow authorized users to create, view, and update part inventory records, including part number, part name, quantity on hand, unit cost, unit selling price, and minimum inventory level. | `Part` has unique PartNumber and nonnegative stock/cost/price/minimum checks; Manager `sp_CreatePart`, `sp_UpdatePart`, `sp_AdjustPartInventory`. [Parts page](../web/src/app/parts/page.tsx) and shared metadata editor expose role-appropriate fields/actions; adjustment requires a reason. | TC-014, TC-020, TC-029, TC-032; [test_procedure_operations.py](../tests/test_procedure_operations.py), `test_inventory_operations_are_manager_only_and_preserve_reasons_and_constraints`; [gui-setup.integration.test.ts](../web/tests/gui-setup.integration.test.ts). | **Covered / not rerun.** Manager writes and advisor reads follow the FRD current-procedure clarification; original role-list wording is not a grant of advisor inventory writes. |
 | FR-12 | The system shall validate available inventory before recording parts usage and shall prevent parts usage from creating a negative quantity on hand. | `sp_CompleteRepair` validates positive usage and locks current `Part` stock in PartID order before consumption; `PartsUsage` FKs/quantity checks and `Part.QuantityOnHand >= 0` guard integrity. Shared repair form/API delegates authoritative stock checks to MySQL. | TC-010–TC-011, TC-032; [test_acceptance.py](../tests/test_acceptance.py), exact-stock/rejected-completion tests; [test_repair_financial_concurrency.py](../tests/test_repair_financial_concurrency.py), shared-last-stock test; [workflow-browser.integration.test.ts](../web/tests/workflow-browser.integration.test.ts), stock-failure recovery. | **Covered / not rerun.** Insufficient/exact stock, invalid quantities, and concurrent consumption are covered. |
@@ -1238,8 +1243,9 @@ server-side filtering, bounded paging, and record drill-down.
   [setup_gui.py](../scripts/setup_gui.py), and the reviewed
   [schema contract](../sql/schema_contract.json) support every operational row.
   TC-026–TC-028 link to fresh-build, validation, and GUI-provisioning suites;
-  [07_tests.sql](../sql/07_tests.sql) supplies 52 installation assertions alongside
-  282-object verification. These are prerequisites, not proof of each workflow.
+  [07_tests.sql](../sql/07_tests.sql) supplies 77 default-demo installation assertions
+  (54 with the fixtures-only profile) alongside 287-object verification. These
+  are prerequisites, not proof of each workflow.
   Current builds are fresh-only; retired upgrade options are rejected, not
   current migration implementations.
 - **Warehouse/reporting extensions:** TC-033 supplements appointment reporting;
@@ -1254,9 +1260,10 @@ server-side filtering, bounded paging, and record drill-down.
   appointment insert-watermark pipeline. [publish_financials](../scripts/warehouse_sweeps.py)
   commits reporting separately after DuckDB; retry is recoverable, not a
   distributed transaction. DuckDB relationships are validated before commit;
-  PK/UNIQUE/CHECK constraints are physical. No automatic warehouse migration,
-  actual region assignment, labor expense, cash-receipt ledger, or profit
-  calculation is implied. These extensions have no independent FRD IDs.
+  PK/UNIQUE/CHECK constraints are physical. The [regional financial extension](regional-financial-reporting.md)
+  implements reasoned Manager region/labor-expense corrections; missing evidence
+  remains Unknown/NULL. No automatic warehouse migration, cash-receipt ledger,
+  or net-profit calculation is implied. These extensions have no independent FRD IDs.
 - **Evidence boundaries:** TC-001's three-record demonstration and TC-018's
   report-level parts reconciliation are planned supplements. The real-browser
   TC-032 audit has [previously reported local evidence](workflow-audit.md), whereas
@@ -1272,9 +1279,10 @@ server-side filtering, bounded paging, and record drill-down.
 
 ### Confirmed wording discrepancies retained for review
 
-The [Testing Plan coverage findings](testing-plan.md#8-coverage-gaps) agree with
-current implementation on the following boundaries. Other TDD sections and the
-Testing Plan are preserved by this matrix-only update:
+The [Testing Plan coverage findings](testing-plan.md#8-coverage-gaps) retain an
+earlier source baseline. Its Unknown/NULL-only regional/labor-cost statements
+predate the extension now traced under FR-09. Other TDD sections and the Testing
+Plan are preserved by this matrix-only update:
 
 - Section 4's single-schema/UI-outside-scope wording predates the implemented
   GUI, DuckDB, and separate MySQL reporting architecture. The matrix includes
@@ -1293,10 +1301,10 @@ Testing Plan are preserved by this matrix-only update:
   appointment automatically. Rejection logging is best effort, and repeated
   non-unique creates have no general idempotency guarantee.
 - Section 13's 322-test inventory, 12 schema-validation tests, and 219
-  IndicatorValue fixture rows are stale: source inspection identifies 395 Python
-  methods, 14 schema-validation tests, and a current SQL assertion of 448 rows.
-  Earlier GUI setup counts are historical; current setup has 349 GUI catalog
-  rows, 33 service EXECUTEs, and 57 delegations. Counts describe inventory/configuration,
+  IndicatorValue fixture rows are stale: source inspection identifies 414 Python
+  test-method definitions, 14 schema-validation tests, and a current SQL assertion
+  of 463 indicator rows. Earlier GUI setup counts are historical; current setup
+  has 362 GUI catalog rows, 35 service EXECUTEs, and 59 delegations. Counts describe inventory/configuration,
   not new execution results; the matrix uses the Testing Plan's attributed evidence.
 
 ### Security and cross-cutting verification
