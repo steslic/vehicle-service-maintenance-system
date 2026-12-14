@@ -658,24 +658,38 @@ appointment table or write any MySQL reporting rows.
 
 ## 7. Query the reporting database
 
-The authoritative Power BI-style SELECT is
-[sql/reporting/power_bi_pull.sql](../sql/reporting/power_bi_pull.sql), which selects
-date, status, count and refresh timestamp from
-`vsm_dev_reporting_regional.AppointmentCounts`. Execute it with the developer password:
+Run these commands from the repository root in the same Terminal used for setup.
+Define this connection helper once; it reuses the selected MySQL executable and
+socket and privately prompts for the existing `vsm_developer` password on each call:
 
 ```bash
-sed "s/vsm_dev_reporting_dec6/$REPORTING_DATABASE/g" sql/reporting/power_bi_pull.sql | \
-  "$MYSQL_BIN" --no-defaults --protocol=SOCKET --socket="$DEV_SOCKET" \
-    --user=vsm_developer --password
+demo_mysql() {
+  "$MYSQL_BIN" --no-defaults --no-login-paths --protocol=SOCKET \
+    --socket="$DEV_SOCKET" --user=vsm_developer --password "$@"
+}
+```
 
-"$MYSQL_BIN" --no-defaults --protocol=SOCKET --socket="$DEV_SOCKET" \
-  --user=vsm_developer --password --execute="SELECT COALESCE(SUM(AppointmentCount),0)
-    AS TotalAppointments FROM vsm_dev_reporting_regional.AppointmentCounts;"
+Keep this Terminal open: the helper and connection variables belong to that shell
+session. Both reporting commands below select `$REPORTING_DATABASE` explicitly,
+format the results as tables and read each report in a consistent, read-only
+transaction. They are the same commands used in the existing-installation walkthrough.
+
+### Appointment reporting queries
+
+Show the date/status counts from the standalone
+[appointment pull](../sql/reporting/power_bi_pull.sql), plus their total:
+
+```bash
+demo_mysql --database="$REPORTING_DATABASE" --table --execute="
+  START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;
+  SELECT AppointmentDate, Status, AppointmentCount, RefreshedAtUTC
+    FROM AppointmentCounts ORDER BY AppointmentDate, Status;
+  SELECT COALESCE(SUM(AppointmentCount),0) AS TotalAppointments FROM AppointmentCounts;
+  COMMIT;"
 ```
 
 The reporting database is the BI source; neither query reads the ODS or DuckDB.
-The template schema name is substituted with the selected reporting database. This prototype uses a
-SQL pull rather than a configured Power BI connector.
+This prototype uses a SQL pull rather than a configured Power BI connector.
 
 ### Dimensional warehouse queries
 
@@ -702,13 +716,22 @@ not multiply invoice value by repairs or parts rows.
 
 ### Financial reporting queries
 
-After a successful sweep, the authoritative MySQL financial pull is
-[financial_power_bi_pull.sql](../sql/reporting/financial_power_bi_pull.sql):
+After a successful sweep, show the same financial columns as the standalone
+[financial pull](../sql/reporting/financial_power_bi_pull.sql), followed by its
+publication metadata in the same read-only snapshot:
 
 ```bash
-sed "s/vsm_dev_reporting_dec6/$REPORTING_DATABASE/g" sql/reporting/financial_power_bi_pull.sql | \
-  "$MYSQL_BIN" --no-defaults --protocol=SOCKET --socket="$DEV_SOCKET" \
-    --user=vsm_developer --password
+demo_mysql --database="$REPORTING_DATABASE" --table --execute="
+  START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY;
+  SELECT CalendarYear, CalendarQuarter, RegionCode, RegionName, InvoiceCount,
+         FinalizedInvoiceValue, PartsUsageCount, CapturedPartsCost, CapturedPartsSalesValue,
+         CapturedPartsSalesValue-CapturedPartsCost AS CapturedPartsSpread,
+         ActualLaborCost, CompletedRepairCount, MissingLaborCostCount,
+         ActivityContribution, WarehouseRevision, PublishedUTC
+    FROM QuarterlyFinancials ORDER BY QuarterKey, RegionKey;
+  SELECT SourceDatabase, WarehouseInstanceID, Revision, SourceSnapshotStartedUTC,
+         SourceSnapshotFinishedUTC, PublishedUTC FROM FinancialPublication;
+  COMMIT;"
 ```
 
 The first SELECT reads quarterly finalized invoice value and captured parts
@@ -907,9 +930,11 @@ and follow the reference; do not edit metadata or remove lock/WAL files.
 
 ### 4. Show appointment and quarterly financial reports — read-only
 
-These are the [appointment SQL](../sql/reporting/power_bi_pull.sql) and
-[financial SQL](../sql/reporting/financial_power_bi_pull.sql), using your selected
-reporting database instead of the sample name:
+These are the same reporting commands used in fresh-installation step 7. They
+show the [appointment pull](../sql/reporting/power_bi_pull.sql) plus its total and
+all columns from the [financial pull](../sql/reporting/financial_power_bi_pull.sql),
+using your selected reporting database. Each command reads a consistent,
+read-only snapshot and formats its results as tables:
 
 ```bash
 demo_mysql --database="$REPORTING_DATABASE" --table --execute="
@@ -924,7 +949,8 @@ demo_mysql --database="$REPORTING_DATABASE" --table --execute="
   SELECT CalendarYear, CalendarQuarter, RegionCode, RegionName, InvoiceCount,
          FinalizedInvoiceValue, PartsUsageCount, CapturedPartsCost, CapturedPartsSalesValue,
          CapturedPartsSalesValue-CapturedPartsCost AS CapturedPartsSpread,
-         ActualLaborCost, WarehouseRevision, PublishedUTC
+         ActualLaborCost, CompletedRepairCount, MissingLaborCostCount,
+         ActivityContribution, WarehouseRevision, PublishedUTC
     FROM QuarterlyFinancials ORDER BY QuarterKey, RegionKey;
   SELECT SourceDatabase, WarehouseInstanceID, Revision, SourceSnapshotStartedUTC,
          SourceSnapshotFinishedUTC, PublishedUTC FROM FinancialPublication;
