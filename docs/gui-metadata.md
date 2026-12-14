@@ -175,6 +175,67 @@ record and catalog, validates values, resolves the opaque action and binds trust
 identity/assignment/status parameters. Changed action definitions invalidate stale
 form IDs. Stored-procedure names cannot be supplied through this GUI contract.
 
+## Filter validation in React and the API
+
+`IndicatorValue.Description` supplies JSON descriptors in `gui_filter_<view>`;
+`DisplayOrder` supplies their order. `gui_filters` supplies help, submit labels
+and pagination mode. `server/filter-metadata.ts` resolves these descriptors and
+their current indicator choices for `/api/metadata/filters`. React's shared
+`components/filter-form.tsx` renders them and uses `lib/filter-contract.ts` for
+validation and URL construction. Paths in this section are relative to `web/src`.
+The corresponding `app/api/<view>/route.ts` handlers delegate to
+`server/appointments.ts`, `server/operational-lists.ts` (repairs/parts/invoices),
+`server/audit.ts`, `server/history.ts`, `server/temporal-trail.ts` and
+`server/dashboard.ts`. These readers invoke descriptor validation before their
+existing parameterized query builders or approved procedure call.
+
+The data APIs now read and enforce the same current descriptors **after read
+authorization, on the same connection and snapshot as the protected query**.
+They reuse the shared validator, apply choice defaults, then reparse through
+the existing typed server parsers. Out-of-range values, unavailable choices,
+incomplete keys and unmet dependencies return HTTP 400 before count/page queries
+or the temporal procedure call. Missing or invalid metadata returns HTTP 503.
+A browser with stale descriptors must reload its filter options. Previously,
+most data APIs enforced only fixed type/database limits and could accept values
+that React rejected; dashboard date bounds were already checked separately.
+
+The current seed defines these filters; it introduces no January 2026 minimum:
+
+| Area / metadata namespace | Filters and applicable constraints |
+| --- | --- |
+| Appointments / `gui_filter_appointments` | Optional `date`: valid UTC calendar date, inclusive `1000-01-01`–`9999-12-30`. Optional `status`: current `appointment_status` choice. |
+| Repairs / `gui_filter_repairs` | Optional `date`: same bounds. `dateField`: `gui_repair_date_field` choice, defaults to `repair`, active only with `date`. Optional `status`: `repair_status` choice. |
+| Parts / `gui_filter_parts` | `lowInventory`: `gui_inventory_filter` choice, defaults to `false`; `true` applies the existing stock predicate. |
+| Invoices / `gui_filter_invoices` | Optional `date`: same bounds. Optional `status`: `invoice_status` choice. |
+| Dashboard | Uses only the appointment date descriptor. Omitted date still selects the current UTC day. |
+| Operational audit / `gui_filter_audit` | Optional `entityType` / `action`: `audit_entity` / `audit_action` choices. Optional `entityId`: requires an entity and the `gui_keys/audit` numeric bounds (`1`–`2147483647`). Optional `auditId` and numeric `actorUserId`: same bounds. Actor may also be `unknown`. Optional `from` / `to`: same date bounds, with `from.notAfter = to`. |
+| Version history / `gui_filter_history` | Entity choice restricted to approved history sources; UI default `Repair`, while direct API requests still require `entityType`. Optional `recordId`: complete entity key from `gui_keys_<entity>`. Numeric key bounds are `1`–`2147483647`, except signed `EstimateLineItem.LineNumber` (`-2147483648`–`2147483647`). Optional actor and dates match operational audit, including unknown attribution and `notAfter`. |
+| Temporal events / `gui_filter_audit-trail` | Same entity/key/date rules as history; `allowUnknown = false` for the optional actor. Exact BIGINT cursor and page size remain separate server contracts. |
+
+Filter descriptors support `choice`, `date`, `integer`, `actor` and `record`.
+They have no free-text type, generic `required` flag or `maxLength` property.
+A choice without `emptyLabel` needs an allowed value or its configured default
+when active. Other filters remain optional. A record key may be wholly empty;
+once supplied, every component must be present and within its own bounds.
+Actor mode “Specific user ID” requires an ID in React; an omitted API actor means
+all users. Explicit dependent API filters without their parent are rejected;
+disabled React controls omit them. Unsupported descriptor properties fail closed.
+
+Existing transport/database limits remain additional checks: operational status
+30 characters, audit action 50, audit entity 100, structured history key 256;
+positive IDs, valid calendar dates, ordered from/to ranges, approved history entities and fixed repair
+date-column mappings cannot be widened by metadata. Pagination, sorting, query
+identifiers, parameterized values and technician assignment scopes are unchanged.
+The separate maintenance search box has a code-owned 100-character `q` limit in
+`components/maintenance-app.tsx` and `server/maintenance.ts`; it has no filter
+descriptor and is not a metadata-driven field.
+
+Fresh application builds include this enforcement. Existing databases already
+contain the needed descriptors: no metadata update, new grant, migration or
+historical-record rewrite is needed. An existing presentation needs an approved
+web application deployment to use the new validation; editing source alone does
+not update its running build.
+
 ## APIs and runtime authorization
 
 `GET /api/metadata/screens?resource=<supported-view>` supplies the layout. Existing

@@ -4,7 +4,8 @@ import type { Pagination } from "./pagination";
 import { safeCount } from "./read-snapshot";
 import { authorizedReadSnapshot } from "./read-authorization";
 import type { ReadAccess } from "./read-policy";
-import { operationalWhere, type OperationalFilters } from "./operational-filters";
+import { operationalWhere, parseOperationalFilters, type OperationalFilters } from "./operational-filters";
+import { configuredFilterParameters } from "./filter-metadata";
 import type { Appointment } from "../operational-contract";
 import { recordReadSource } from "./record-schema";
 import { gridOrder } from "./grid-sort";
@@ -13,6 +14,7 @@ export type { Appointment } from "../operational-contract";
 
 export async function listAppointments({ page, pageSize, offset }: Pagination, access: ReadAccess<"appointments">, filters: OperationalFilters = {}) {
   return authorizedReadSnapshot("appointments", access, async (connection, scope) => {
+    filters = {...filters, ...parseOperationalFilters(await configuredFilterParameters(connection, "appointments", filters), "appointments")};
     const source = recordReadSource("appointments", scope);
     const { clauses, values } = operationalWhere(filters, "AppointmentDateTime");
     if (scope.scope === "assigned") { clauses.unshift("TechnicianID = ?"); values.unshift(scope.technicianId!); }

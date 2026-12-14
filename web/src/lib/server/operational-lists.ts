@@ -5,7 +5,8 @@ import { authorizedReadSnapshot } from "./read-authorization";
 import type { ReadAccess } from "./read-policy";
 import { safeCount } from "./read-snapshot";
 import type { Pagination } from "./pagination";
-import { operationalWhere, type OperationalFilters } from "./operational-filters";
+import { operationalWhere, parseOperationalFilters, type OperationalFilters } from "./operational-filters";
+import { configuredFilterParameters } from "./filter-metadata";
 import { recordSchemas, recordReadSource } from "./record-schema";
 import { gridOrder } from "./grid-sort";
 import { assignedRecordFilter } from "./assigned-records";
@@ -28,6 +29,7 @@ export async function listOperational<R extends keyof Records>(
   resource: R, { page, pageSize, offset }: Pagination, access: ReadAccess<R>, filters: OperationalFilters,
 ): Promise<Page<Records[R]>> {
   return authorizedReadSnapshot(resource, access, async (connection, scope) => {
+    filters = {...filters, ...parseOperationalFilters(await configuredFilterParameters(connection, resource, filters), resource)};
     const source = sources[resource];
     const readSource = recordReadSource(resource, scope);
     const column = resource === "repairs" && filters.dateField === "completion" ? "CompletionDateTime" : source.date;

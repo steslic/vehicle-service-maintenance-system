@@ -1,3 +1,5 @@
+import { fixtureGuiCatalog } from "./support/gui-fixtures";
+import * as guiMetadata from "../src/lib/server/gui-metadata";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,6 +17,8 @@ import { parseHistoryFilters } from "../src/lib/server/history-filters";
 import { historySources } from "../src/lib/server/history-sources";
 
 beforeEach(() => {
+  // Catalog transport is isolated here; filter-validation tests exercise its real SQL read.
+  vi.spyOn(guiMetadata, "readGuiCatalog").mockResolvedValue(fixtureGuiCatalog());
   // Mocked identity and SQL responses; production policy and query projections run normally.
   access.mockImplementation((_request, resource) => Promise.resolve({ userId: 7, resource }));
   database.getConnection.mockResolvedValue(database);

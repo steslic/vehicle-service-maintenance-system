@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fixtureGuiRows } from "./support/gui-fixtures";
+import * as guiMetadata from "../src/lib/server/gui-metadata";
+import { fixtureGuiCatalog, fixtureGuiRows } from "./support/gui-fixtures";
 
 // Identity verification is mocked here; production read policy and SQL scope run normally.
 const access = vi.hoisted(() => vi.fn());
@@ -23,11 +24,12 @@ beforeEach(() => {
   database.commit.mockResolvedValue(undefined);
   database.rollback.mockResolvedValue(undefined);
 });
-afterEach(() => vi.resetAllMocks());
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 const request = (query = "") => new Request(`http://localhost/api/appointments${query}`);
 
 describe("appointments handler and query foundation", () => {
+  beforeEach(() => { vi.spyOn(guiMetadata, "readGuiCatalog").mockResolvedValue(fixtureGuiCatalog()); });
   it("binds the authorized technician to BOTH count and page in the same snapshot", async () => {
     database.query.mockResolvedValueOnce([[], []]).mockResolvedValueOnce([[{ userId: 7, roleType: "Technician", technicianId: 8 }], []]);
     database.execute.mockResolvedValueOnce([[{ total: 4 }], []]).mockResolvedValueOnce([[], []]);
@@ -180,7 +182,10 @@ describe("dashboard handler and query foundation", () => {
 describe.each([
   ["appointments", () => appointments(request())],
   ["dashboard", () => dashboard(new Request("http://localhost/api/dashboard"))],
-] as const)("%s failure responses", (_name, get) => {
+] as const)("%s failure responses", (name, get) => {
+  beforeEach(() => {
+    if (name === "appointments") vi.spyOn(guiMetadata, "readGuiCatalog").mockResolvedValue(fixtureGuiCatalog());
+  });
   it.each([
     ["ER_TABLEACCESS_DENIED_ERROR", 403, "FORBIDDEN"],
     ["ER_COLUMNACCESS_DENIED_ERROR", 403, "FORBIDDEN"],

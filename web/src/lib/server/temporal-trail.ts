@@ -6,6 +6,7 @@ import { parseHistoryFilters } from "./history-filters";
 import { historySources } from "./history-sources";
 import { singleFilter } from "./search-filters";
 import { authorizedTemporalReadSnapshot } from "./read-authorization";
+import { configuredFilterParameters } from "./filter-metadata";
 import type { ReadAccess } from "./read-policy";
 
 const code = "INVALID_AUDIT_QUERY";
@@ -51,6 +52,7 @@ function project(value: unknown, fields: readonly string[]): ChangeValues | null
 export async function listTemporalTrail(filters: Filters, access: ReadAccess<"audit">): Promise<TemporalEventPage> {
   try {
     return await authorizedTemporalReadSnapshot(access, async (connection, scope) => {
+      filters = {...filters, ...parseHistoryFilters(await configuredFilterParameters(connection, "audit-trail", filters))};
       const source = historySources[filters.entityType];
       const recordKey = filters.recordId ? Object.fromEntries(source.keys.map(key => [key, filters.recordId![key]])) : null;
       const through = filters.to ? new Date(new Date(`${filters.to}T00:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10) : null;

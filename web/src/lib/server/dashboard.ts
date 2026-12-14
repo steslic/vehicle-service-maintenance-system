@@ -5,8 +5,7 @@ import { authorizedReadSnapshot } from "./read-authorization";
 import type { ReadAccess } from "./read-policy";
 import type { Dashboard, StatusCount as PublicStatusCount } from "../operational-contract";
 import { readGuiCatalog, invalidGui, type GuiCatalog } from "./gui-metadata";
-import { buildFilterMetadata } from "./filter-metadata";
-import { ApiError } from "./api-errors";
+import { buildFilterMetadata, checkFilterParameters } from "./filter-metadata";
 
 type StatusCount = RowDataPacket & { status: string; count: number | string };
 type Summary = RowDataPacket & {
@@ -40,8 +39,8 @@ export async function getDashboard(access: ReadAccess<"dashboard">, selectedDate
     const appointmentFilters = buildFilterMetadata("appointments", catalog);
     const field = appointmentFilters.fields.find(field => field.key === "date");
     if (!field || field.kind !== "date" || !field.min || !field.max) invalidGui();
-    if (date < field.min || date > field.max) throw new ApiError(400, "INVALID_FILTER", "Choose a report date within the configured range.");
     const filters = { ...appointmentFilters, fields: [field] };
+    checkFilterParameters(filters, new URLSearchParams({date}));
     const [summary] = await connection.execute<Summary[]>(
       {
         sql: `SELECT

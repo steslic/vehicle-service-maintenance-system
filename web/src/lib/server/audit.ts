@@ -1,7 +1,8 @@
 import "server-only";
 import type { RowDataPacket } from "mysql2/promise";
 import { ApiError } from "./api-errors";
-import type { AuditFilters } from "./audit-filters";
+import { parseAuditFilters, type AuditFilters } from "./audit-filters";
+import { configuredFilterParameters } from "./filter-metadata";
 import type { Pagination } from "./pagination";
 import { safeCount } from "./read-snapshot";
 import { authorizedReadSnapshot } from "./read-authorization";
@@ -51,6 +52,7 @@ function changeDetails(value: unknown): Record<string, string | number> | null {
 /** Operational log, including rejections; not the separate temporal version trail. */
 export async function listAuditHistory(filters: AuditFilters, { page, pageSize, offset }: Pagination, access: ReadAccess<"audit">) {
   return authorizedReadSnapshot("audit", access, async (connection) => {
+    filters = {...filters, ...parseAuditFilters(await configuredFilterParameters(connection, "audit", filters))};
     if (filters.entityType !== undefined) {
       const [entities] = await connection.execute<RowDataPacket[]>(
         {

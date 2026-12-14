@@ -46,10 +46,9 @@ function integer(value: string, field: IntegerFilter) {
   return Number(value);
 }
 
-/** Keep the existing API query contracts. Metadata shapes inputs; every API
- * still independently validates filters and current read authorization. */
-export function filterDestination(metadata: FilterMetadata, current: URLSearchParams, values: Record<string, string>,
-  { path = `/${metadata.view}`, pagination = true }: { path?: string; pagination?: boolean } = {}) {
+/** Shared descriptor validation for generated controls and authorized API reads.
+ * SQL-compatible types, parameter mappings and permissions remain server-owned. */
+export function validatedFilterValues(metadata: FilterMetadata, values: Record<string, string>) {
   const next = new URLSearchParams();
   for (const field of metadata.fields) {
     const value = values[field.key] ?? "";
@@ -77,6 +76,27 @@ export function filterDestination(metadata: FilterMetadata, current: URLSearchPa
       }
     }
   }
+  return next;
+}
+
+/** Validate only approved filter parameters, not pagination, sort or actor hints.
+ * Unlike a disabled React control, an explicitly supplied dependent API filter
+ * must not be silently discarded when its parent is absent. */
+export function validateFilterParameters(metadata: FilterMetadata, params: URLSearchParams) {
+  for (const key of params.keys()) {
+    if (!metadata.fields.some(field => field.key === key) || params.getAll(key).length !== 1 || !params.get(key)?.trim()) invalid("filter");
+  }
+  const initial = initialFilterValues(metadata, params);
+  if (initial.error) throw new Error(initial.error);
+  for (const field of metadata.fields) {
+    if (params.has(field.key) && field.kind === "choice" && field.dependsOn && !initial.values[field.dependsOn]) invalid(field.label);
+  }
+  return validatedFilterValues(metadata, initial.values);
+}
+
+export function filterDestination(metadata: FilterMetadata, current: URLSearchParams, values: Record<string, string>,
+  { path = `/${metadata.view}`, pagination = true }: { path?: string; pagination?: boolean } = {}) {
+  const next = validatedFilterValues(metadata, values);
   const preserved = !pagination ? [] : metadata.pagination === "offset" ? ["sort", "direction", "pageSize"] : ["pageSize"];
   for (const key of preserved) if (current.has(key)) next.set(key, current.get(key)!);
   if (pagination && metadata.pagination === "offset") next.set("page", "1");

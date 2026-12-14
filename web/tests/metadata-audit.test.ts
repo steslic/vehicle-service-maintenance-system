@@ -1,3 +1,5 @@
+import { fixtureGuiCatalog } from "./support/gui-fixtures";
+import * as guiMetadata from "../src/lib/server/gui-metadata";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Identity verification and SQL responses are mocked; production policy runs normally.
@@ -18,6 +20,8 @@ import { GET as audit } from "../src/app/api/audit/route";
 import { parseAuditFilters } from "../src/lib/server/audit-filters";
 
 beforeEach(() => {
+  // Catalog transport is isolated here; filter-validation tests exercise its real SQL read.
+  vi.spyOn(guiMetadata, "readGuiCatalog").mockResolvedValue(fixtureGuiCatalog());
   access.metadata.mockResolvedValue({ userId: 7, resource: "metadata" });
   access.audit.mockImplementation((_request, resource) => Promise.resolve({ userId: 7, resource }));
   database.getConnection.mockResolvedValue(database);
@@ -235,14 +239,12 @@ describe("audit history read foundation", () => {
     expect(JSON.stringify(body)).not.toContain("private driver");
   });
 
-  it.each(["UnknownCatalogEntity", "Repair' OR '1'='1"])("validates %s through a bound catalog lookup", async (entity) => {
+  it.each(["UnknownCatalogEntity", "Repair' OR '1'='1"])("rejects %s against the current catalog before querying audit records", async (entity) => {
     database.execute.mockResolvedValueOnce([[], []]);
     const response = await audit(auditRequest(`?entityType=${encodeURIComponent(entity)}`));
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { code: "INVALID_AUDIT_FILTER" } });
-    expect(database.execute.mock.calls[0][1]).toEqual(["audit_entity", entity]);
-    expect(database.execute.mock.calls[0][0].sql).not.toContain(entity);
-    expect(database.execute).toHaveBeenCalledOnce();
+    expect(database.execute).not.toHaveBeenCalled();
     expect(database.rollback).toHaveBeenCalledOnce();
   });
 

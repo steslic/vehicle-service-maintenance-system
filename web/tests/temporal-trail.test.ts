@@ -1,3 +1,5 @@
+import { fixtureGuiCatalog } from "./support/gui-fixtures";
+import * as guiMetadata from "../src/lib/server/gui-metadata";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const access = vi.hoisted(() => vi.fn());
@@ -9,12 +11,14 @@ import { parseTemporalTrailFilters } from "../src/lib/server/temporal-trail";
 
 let role: string;
 beforeEach(() => {
+  // Catalog transport is isolated here; filter-validation tests exercise its real SQL read.
+  vi.spyOn(guiMetadata, "readGuiCatalog").mockResolvedValue(fixtureGuiCatalog());
   role = "Manager";
   access.mockResolvedValue({ userId: 7, resource: "audit" });
   db.getConnection.mockResolvedValue(db);
   db.query.mockImplementation(() => Promise.resolve([[{ userId: 7, roleType: role, technicianId: role === "Technician" ? 1 : null }], []]));
 });
-afterEach(() => vi.resetAllMocks());
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 const request = (query = "entityType=Repair") => new Request(`https://app.invalid/api/audit-trail?${query}`);
 const event = { EventID: "9007199254740993", EntityType: "Repair", RecordIdentifier: { RepairID: 11 }, OperationType: "Update",
   ChangedAttributes: ["Status", "RepairDescription"], ResponsibleUserID: 2, EventTimestamp: "2026-12-03 12:00:00.000001",

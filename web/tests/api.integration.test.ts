@@ -783,6 +783,34 @@ describe("GUI appointment creation through the existing stored procedure", () =>
 });
 
 describe("filter metadata using real policy and reference values", () => {
+  it.each([
+    ["appointments", appointments, "appointments", "date", {}],
+    ["repairs", repairs, "repairs", "date", {}],
+    ["invoices", invoices, "invoices", "date", {}],
+    ["dashboard", dashboard, "appointments", "date", {}],
+    ["audit", audit, "audit", "from", {}],
+    ["history", history, "history", "to", {entityType:"Repair"}],
+    ["audit-trail", temporalTrail, "audit-trail", "from", {entityType:"Repair"}],
+  ] as const)("enforces live %s bounds on direct requests, with no client validation", async (path, get, view, key, base) => {
+    const domain = `gui_filter_${view}`;
+    const [original] = await administrator.execute<RowDataPacket[]>(
+      "SELECT Description FROM IndicatorValue WHERE IndicatorName=? AND ValueCode=?", [domain, key]);
+    const descriptor = JSON.parse(original[0].Description);
+    const call = async (value: string) => get(await apiRequest(`${path}?${new URLSearchParams({...base, [key]:value})}`, "manager"));
+    try {
+      await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName=? AND ValueCode=?",
+        [JSON.stringify({...descriptor, min:"2026-12-10", max:"2026-12-20"}), domain, key]);
+      for (const date of ["2026-12-09", "2026-12-21"]) expect((await call(date)).status).toBe(400);
+      for (const date of ["2026-12-10", "2026-12-20"]) expect((await call(date)).status).toBe(200);
+      await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName=? AND ValueCode=?",
+        [JSON.stringify({...descriptor, min:"2026-12-09", max:"2026-12-20"}), domain, key]);
+      expect((await call("2026-12-09")).status).toBe(200);
+    } finally {
+      await administrator.execute("UPDATE IndicatorValue SET Description=? WHERE IndicatorName=? AND ValueCode=?",
+        [original[0].Description, domain, key]);
+    }
+  });
+
   it.each(["appointments", "repairs", "parts", "invoices", "audit", "history", "audit-trail"])("describes %s controls with current manager read authorization", async view => {
     const response = await filterMetadata(await apiRequest(`metadata/filters?view=${view}`, "manager"));
     expect(response.status).toBe(200); const body = await response.json();
@@ -808,14 +836,18 @@ describe("filter metadata using real policy and reference values", () => {
     for (const subject of ["advisor", "technician"]) for (const view of ["audit", "history", "audit-trail"]) expect((await filterMetadata(await apiRequest(`metadata/filters?view=${view}`, subject))).status).toBe(403);
     expect((await filterMetadata(new Request("https://app.example.invalid/api/metadata/filters?view=audit"))).status).toBe(401);
   });
-  it("fails closed on missing catalog SELECT for every generated filter while preserving existing history readers", async () => {
+  it("fails closed on missing catalog SELECT for generated filters and the protected data readers", async () => {
     const schema = `\`${process.env.MYSQL_DATABASE}\``;
     await administrator.query(`REVOKE SELECT (IndicatorName,ValueCode) ON ${schema}.IndicatorValue FROM 'shop_service_calls'@'%'`);
     await closeDatabasePool();
     try {
       expect((await filterMetadata(await apiRequest("metadata/filters?view=appointments", "manager"))).status).toBe(503);
       expect((await filterMetadata(await apiRequest("metadata/filters?view=history", "manager"))).status).toBe(503);
-      expect((await history(await apiRequest("history?entityType=Repair", "manager"))).status).toBe(200);
+      for (const [path, get] of [["appointments", appointments], ["repairs", repairs], ["parts", parts],
+        ["invoices", invoices], ["audit", audit], ["history?entityType=Repair", history],
+        ["audit-trail?entityType=Repair", temporalTrail]] as const) {
+        expect((await get(await apiRequest(path, "manager"))).status).toBe(503);
+      }
     } finally {
       await administrator.query(`GRANT SELECT (IndicatorName,ValueCode) ON ${schema}.IndicatorValue TO 'shop_service_calls'@'%'`);
       await closeDatabasePool();

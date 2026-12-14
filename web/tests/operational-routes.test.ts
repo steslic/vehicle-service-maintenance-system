@@ -1,3 +1,5 @@
+import { fixtureGuiCatalog } from "./support/gui-fixtures";
+import * as guiMetadata from "../src/lib/server/gui-metadata";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => vi.fn());
@@ -12,13 +14,15 @@ import { GET as dashboard } from "../src/app/api/dashboard/route";
 
 let role: string;
 beforeEach(() => {
+  // Catalog transport is isolated here; filter-validation tests exercise its real SQL read.
+  vi.spyOn(guiMetadata, "readGuiCatalog").mockResolvedValue(fixtureGuiCatalog());
   role = "Manager";
   auth.mockImplementation((_req, resource) => Promise.resolve({ userId: 1, resource }));
   db.getConnection.mockResolvedValue(db);
   db.query.mockImplementation(({ sql }) => Promise.resolve([sql.includes("FROM UserAccount") ? [{ userId: 1, roleType: role, technicianId: role === "Technician" ? 8 : null }] : [], []]));
   db.execute.mockResolvedValueOnce([[{ total: "7" }], []]).mockResolvedValueOnce([[], []]);
 });
-afterEach(() => vi.resetAllMocks());
+afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe("protected operational count/page queries", () => {
   it.each([

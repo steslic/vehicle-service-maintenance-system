@@ -1,6 +1,7 @@
 import "server-only";
 import type { RowDataPacket } from "mysql2/promise";
-import type { HistoryFilters } from "./history-filters";
+import { parseHistoryFilters, type HistoryFilters } from "./history-filters";
+import { configuredFilterParameters } from "./filter-metadata";
 import { historySources } from "./history-sources";
 import type { Pagination } from "./pagination";
 import { safeCount } from "./read-snapshot";
@@ -47,6 +48,7 @@ function historyId(value: string): string {
 export async function listTemporalHistory(filters: HistoryFilters, { page, pageSize, offset }: Pagination, access: ReadAccess<"history">) {
   const source = historySources[filters.entityType];
   return authorizedReadSnapshot("history", access, async (connection) => {
+    filters = {...filters, ...parseHistoryFilters(await configuredFilterParameters(connection, "history", filters))};
     const keys: readonly string[] = source.keys;
     const conditions = filters.recordId ? keys.map(key => `h.\`${key}\` = ?`) : [];
     const values: (string | number)[] = filters.recordId ? keys.map(key => filters.recordId![key]) : [];
