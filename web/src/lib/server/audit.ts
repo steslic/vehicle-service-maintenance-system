@@ -19,6 +19,7 @@ import { reviewedRejection } from "../audit-rejections";
 const changeFields = [
   "Status", "AppointmentDateTime", "EstimatedDuration", "CompletionDateTime",
   "QuantityOnHand", "QuantityUsed", "CompletionMode", "RegionID", "ActualLaborCost",
+  "InvoiceID", "EstimateID", "LineNumber", "Quantity",
 ] as const;
 
 function changeProjection(column: "PreviousValue" | "NewValue"): string {

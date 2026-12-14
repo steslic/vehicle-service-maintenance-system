@@ -9,6 +9,7 @@ import { FilterForm } from "../src/components/filter-form";
 import { fixtureFilterMetadata } from "./support/filter-metadata-fixtures";
 import { AccessProvider } from "../src/components/access-provider";
 import type { AuditEvent, HistoryVersion } from "../src/lib/audit-contract";
+import { auditedOperations, rejectionReasons } from "../src/lib/audit-rejections";
 
 const navigation = vi.hoisted(() => ({ query: "", push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(navigation.query), useRouter: () => ({ push: navigation.push }) }));
@@ -45,6 +46,26 @@ describe("audit and version grids", () => {
     const changes = renderToStaticMarkup(<ChangeComparison before={{ Status: "Open" }} after={{ Status: "Closed", Email: "private@example.invalid", Error: "private-driver" }} />);
     expect(changes).not.toMatch(/private@example|private-driver/);
   });
+  it.each([
+    ["Create", null, { InvoiceID: 17, Quantity: 2 }],
+    ["Update", { InvoiceID: 17, Quantity: 2 }, { InvoiceID: 17, Quantity: 3 }],
+    ["Delete", { InvoiceID: 17, Quantity: 3 }, null],
+  ] as const)("displays safe invoice-line %s values with readable labels", (action, previousValue, newValue) => {
+    const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")}
+      data={{ records: [{ ...event, entityType: "InvoiceLineItem", action, previousValue, newValue }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
+    container.innerHTML = html;
+    const rows = [...container.querySelectorAll("details tbody tr")].map(row => [...row.children].map(cell => cell.textContent));
+    expect(rows).toContainEqual(["Invoice ID", previousValue ? "17" : "Not included", newValue ? "17" : "Not included"]);
+    expect(rows).toContainEqual(["Quantity", previousValue ? String(previousValue.Quantity) : "Not included", newValue ? String(newValue.Quantity) : "Not included"]);
+    expect(html).not.toContain("No approved before/after details");
+  });
+  it.each([[null, null], [{}, {}], [{ Description: "private prose", UnitPrice: 25 }, { Error: "private driver error" }]])(
+    "uses an accurate fallback when a historical entry has no approved details", (before, after) => {
+      const html = renderToStaticMarkup(<ChangeComparison before={before} after={after} />);
+      expect(html).toContain("No approved before/after details are available for this entry.");
+      expect(html).not.toMatch(/private|were published|<table/);
+    },
+  );
   it("separates the recorded attempted operation, rejection status and reviewed reason", () => {
     const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [{ ...event, action: "Rejected", rejection: { operation: "sp_CompleteRepair", reason: "INSUFFICIENT_STOCK" }, previousValue: null, newValue: null }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
     for (const text of ["Complete repair", "Rejection status", "Rejected", "Insufficient parts inventory."]) expect(html).toContain(text);
@@ -53,8 +74,17 @@ describe("audit and version grids", () => {
   it("does not invent missing metadata or render unknown, mismatched or untrusted rejection descriptions", () => {
     for (const rejection of [undefined, { operation: "private-attempt", reason: "private-error" }, { operation: "sp_CreateCustomer", reason: "INSUFFICIENT_STOCK" }]) {
       const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [{ ...event, action: "Rejected", rejection, previousValue: null, newValue: null }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);
-      expect(html).toContain("Attempted operation unavailable"); expect(html).toContain("Not available for publication"); expect(html).not.toMatch(/private-attempt|private-error|Insufficient parts inventory/);
+      expect(html).toContain("Attempted operation unavailable"); expect(html).toContain("A specific rejection reason is unavailable for this recorded attempt."); expect(html).not.toMatch(/private-attempt|private-error|Insufficient parts inventory/);
     }
+  });
+  it.each(Object.entries(rejectionReasons))("renders the fixed reviewed reason %s without request values", (reason, definition) => {
+    const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{records:[{
+      ...event, action:"Rejected", entityType:auditedOperations[definition.operation][0],
+      rejection:{operation:definition.operation,reason},previousValue:{Status:"private-before"},newValue:{Error:"private-error"},
+    }],total:1,page:1,pageSize:25}} params={new URLSearchParams()} />);
+    container.innerHTML=html;
+    expect(container.textContent).toContain(`Reason: ${definition.label}`);
+    expect(container.textContent).not.toMatch(/private-|Not available for publication|A specific rejection reason is unavailable/);
   });
   it("keeps a business Reject action distinct from a rejected attempt", () => {
     const html = renderToStaticMarkup(<AuditGrid screen={fixtureGuiCatalog().screen("audit")} data={{ records: [{ ...event, action: "Reject", rejection: { operation: "sp_CompleteRepair", reason: "INSUFFICIENT_STOCK" } }], total: 1, page: 1, pageSize: 25 }} params={new URLSearchParams()} />);

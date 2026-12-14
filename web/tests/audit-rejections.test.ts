@@ -4,6 +4,8 @@ import { auditedOperations, rejectionLabels, reviewedRejection } from "../src/li
 import { recordedReasonRules, rejectedSummaryProjection } from "../src/lib/server/audit-rejections";
 
 const procedures = readFileSync(new URL("../../sql/04_procedures.sql", import.meta.url), "utf8");
+const triggers = readFileSync(new URL("../../sql/05_triggers_roles.sql", import.meta.url), "utf8");
+const signalMessages = new Set([...(procedures + triggers).matchAll(/MESSAGE_TEXT\s*=\s*'((?:''|[^'])*)'/g)].map(match => match[1].replaceAll("''", "'")));
 describe("recorded rejection display boundary", () => {
   it("matches only the existing fixed procedure/entity pairs passed by business handlers", () => {
     const calls = [...procedures.matchAll(/CALL sp_(?:TryRecordRejectedDiagnostic|RecordRejectedDiagnostic|RecordRejectedAttempt)\([^,]+,\s*'(sp_\w+)',\s*'(\w+)'/g)];
@@ -15,7 +17,7 @@ describe("recorded rejection display boundary", () => {
   });
   it("uses exact existing SIGNAL literals and fixed public explanations for the reviewed reasons", () => {
     for (const rule of recordedReasonRules) {
-      expect(procedures).toContain(`MESSAGE_TEXT = '${rule.message}'`);
+      expect(signalMessages.has(rule.message), `${rule.operation}: ${rule.message}`).toBe(true);
       const entity = auditedOperations[rule.operation][0];
       expect(rejectionLabels(entity, { operation: rule.operation, reason: rule.code }).reason).not.toBeNull();
     }

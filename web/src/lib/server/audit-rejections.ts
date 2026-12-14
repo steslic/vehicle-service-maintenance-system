@@ -7,9 +7,16 @@ import { auditedOperations, type AuditedOperation } from "../audit-rejections";
 export const recordedReasonRules = [
   { operation: "sp_CreateServiceAppointment", message: "Invalid appointment information", code: "INVALID_APPOINTMENT" },
   { operation: "sp_CreateServiceAppointment", message: "Vehicle already has a conflicting appointment", code: "SCHEDULING_CONFLICT" },
+  { operation: "sp_CreateServiceAppointment", message: "Technician already has a conflicting appointment", code: "SCHEDULING_CONFLICT" },
+  { operation: "sp_CreateServiceAppointment", message: "Vehicle does not belong to the customer", code: "VEHICLE_CUSTOMER_MISMATCH" },
   { operation: "sp_CompleteRepair", message: "Insufficient parts inventory", code: "INSUFFICIENT_STOCK" },
   { operation: "sp_CompleteRepair", message: "Repair must be In Progress to be completed", code: "WORKFLOW_REQUIREMENTS" },
   { operation: "sp_CompleteRepair", message: "Appointment must be In Progress to complete a repair", code: "WORKFLOW_REQUIREMENTS" },
+  { operation: "sp_CompleteRepair", message: "Each part needs an integer partId and a positive integer qty", code: "INVALID_PART_USAGE" },
+  { operation: "sp_CompleteRepair", message: "Recording user is not authorized to complete this repair", code: "REPAIR_COMPLETION_DENIED" },
+  { operation: "sp_FinalizeInvoice", message: "Invoice total must equal the sum of its line items", code: "INVOICE_TOTAL_MISMATCH" },
+  { operation: "sp_CreateInvoice", message: "Invoices require a completed appointment", code: "INVOICE_APPOINTMENT_INCOMPLETE" },
+  { operation: "sp_SetServiceAppointmentStatus", message: "Appointment has open repairs: complete or cancel them first", code: "APPOINTMENT_HAS_OPEN_REPAIRS" },
 ] as const satisfies readonly { operation: AuditedOperation; message: string; code: string }[];
 const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
 const procedure = "JSON_UNQUOTE(JSON_EXTRACT(a.NewValue, '$.Procedure'))";

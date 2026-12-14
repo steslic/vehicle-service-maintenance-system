@@ -263,6 +263,39 @@ reads needs the GUI catalog rows plus SELECT on `IndicatorValue.Description`
 and `DisplayOrder` via the `gui` profile. Additional transition permissions are
 separate from this read-only repair.
 
+## Operational audit line-item details
+
+The invoice-line audit triggers in `sql/05_triggers_roles.sql` already record
+`InvoiceID` and `Quantity`, alongside private description/price fields, through
+`sp_WriteAuditLog` into `AuditLog.PreviousValue` / `NewValue`. Previously,
+`web/src/lib/server/audit.ts` omitted both safe fields from its SQL and response
+allowlist, leaving empty details even though the shared `ChangeComparison`
+renderer already supported them. The reader now includes `InvoiceID`, `Quantity`
+and the corresponding estimate-line `EstimateID` / `LineNumber`. Existing label
+formatting displays “Invoice ID”, “Quantity”, “Estimate ID” and “Line Number”.
+
+Descriptions, customer prices, contacts, raw errors and arbitrary/nested JSON
+remain excluded. Rejected events still withhold all request/change values.
+Manager authorization, filtering, pagination and the stored triggers are unchanged.
+Old entries need no rewrite: absent values stay absent. An empty approved
+projection now says “No approved before/after details are available for this entry.”
+
+Fresh web builds include this display fix. The running production presentation
+needs the updated web application built and its web process restarted; restarting
+the old build alone will not install the fix. No database, grant, metadata or
+historical-record update is needed. Deployment requires separate approval.
+
+## Operational rejection reasons
+
+The audit reader maps exact recorded procedure/entity/SIGNAL-message combinations
+to fixed public codes, then the shared renderer resolves their reviewed labels.
+This includes invoice-total mismatches, incomplete appointments, open repairs,
+technician scheduling conflicts, vehicle/customer mismatches and invalid parts
+usage. Raw driver text, arbitrary request reasons and mismatched combinations
+remain excluded. A diagnostic without a reviewed mapping displays “A specific
+rejection reason is unavailable for this recorded attempt.” Existing history is
+interpreted on read; this web-only change needs no metadata, grant or record update.
+
 ## Operational audit actor names
 
 The existing metadata-selected `actorUserId` column displays the actor's current

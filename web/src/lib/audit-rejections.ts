@@ -22,6 +22,12 @@ export const rejectionReasons = {
   SCHEDULING_CONFLICT: { label: "Scheduling conflict.", operation: "sp_CreateServiceAppointment" },
   INSUFFICIENT_STOCK: { label: "Insufficient parts inventory.", operation: "sp_CompleteRepair" },
   WORKFLOW_REQUIREMENTS: { label: "Workflow requirements were not met.", operation: "sp_CompleteRepair" },
+  INVOICE_TOTAL_MISMATCH: { label: "Invoice total does not match its line items. Update the total before finalizing.", operation: "sp_FinalizeInvoice" },
+  INVOICE_APPOINTMENT_INCOMPLETE: { label: "Complete the appointment before creating its invoice.", operation: "sp_CreateInvoice" },
+  APPOINTMENT_HAS_OPEN_REPAIRS: { label: "Complete or cancel the appointment's open repairs before completing the appointment.", operation: "sp_SetServiceAppointmentStatus" },
+  VEHICLE_CUSTOMER_MISMATCH: { label: "The selected vehicle does not belong to the selected customer.", operation: "sp_CreateServiceAppointment" },
+  INVALID_PART_USAGE: { label: "Each part needs a valid part ID and a positive whole-number quantity.", operation: "sp_CompleteRepair" },
+  REPAIR_COMPLETION_DENIED: { label: "The recorded user was not authorized to complete this repair.", operation: "sp_CompleteRepair" },
 } as const;
 export type AuditRejection = { operation: string | null; reason: string | null };
 

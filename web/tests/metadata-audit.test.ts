@@ -207,10 +207,44 @@ describe("audit history read foundation", () => {
     expect(body.records[0].newValue).toEqual({ QuantityUsed: 0 });
   });
 
+  it.each([
+    ["InvoiceLineItem", { InvoiceID: 17, Quantity: 2 }],
+    ["EstimateLineItem", { EstimateID: 19, LineNumber: -1, Quantity: 2 }],
+  ])("publishes approved %s line values from object and historical JSON-string payloads", async (entityType, details) => {
+    database.execute.mockResolvedValueOnce([[{ total: 1 }], []]).mockResolvedValueOnce([[{
+      ...record, entityType, action: "Update",
+      previousValue: JSON.stringify({ ...details, Quantity: 1, Description: "private-before", UnitPrice: 25, LineTotal: 25 }),
+      newValue: { ...details, Description: "private-after", UnitPrice: 25, LineTotal: 50, Error: "private SQL",
+        Email: "private@example.invalid", Reason: "private-reason", Unexpected: { Quantity: 999 } },
+    }], []]);
+    const response = await audit(auditRequest());
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.records[0].previousValue).toEqual({ ...details, Quantity: 1 });
+    expect(body.records[0].newValue).toEqual(details);
+    expect(JSON.stringify(body)).not.toMatch(/private|Description|UnitPrice|LineTotal|Unexpected|Error|Email|Reason/);
+    const sql = database.execute.mock.calls[1][0].sql;
+    for (const field of Object.keys(details)) for (const column of ["PreviousValue", "NewValue"]) {
+      expect(sql).toContain(`JSON_EXTRACT(a.${column}, '$.${field}')`);
+    }
+    expect(sql).not.toMatch(/\$\.(Description|UnitPrice|LineTotal|Email)/);
+  });
+
+  it("keeps missing historical line values empty and drops nested approved fields", async () => {
+    database.execute.mockResolvedValueOnce([[{ total: 1 }], []]).mockResolvedValueOnce([[{
+      ...record, entityType: "InvoiceLineItem", action: "Create", previousValue: null,
+      newValue: JSON.stringify({ Description: "private legacy line", InvoiceID: { Error: "private" }, Quantity: [2] }),
+    }], []]);
+    const body = await (await audit(auditRequest())).json();
+    expect(body.records[0]).toMatchObject({ previousValue: null, newValue: {} });
+    expect(JSON.stringify(body)).not.toContain("private");
+  });
+
   it("never returns change/request details for a rejected attempt or invents its actor", async () => {
     database.execute.mockResolvedValueOnce([[{ total: 1 }], []])
       .mockResolvedValueOnce([[{ ...record, action: "Rejected", actorUserId: null,
-        newValue: { Status: "unvalidated secret", RequestedUserID: 1, Error: "private SQL" } }], []]);
+        newValue: { Status: "unvalidated secret", InvoiceID: 17, Quantity: 2, EstimateID: 19, LineNumber: 1,
+          RequestedUserID: 1, Error: "private SQL" } }], []]);
     const body = await (await audit(auditRequest())).json();
     expect(body.records[0]).toMatchObject({ action: "Rejected", actor: null, previousValue: null, newValue: null });
     expect(JSON.stringify(body)).not.toMatch(/unvalidated|private|RequestedUserID/);

@@ -32,6 +32,8 @@ import * as oidc from "openid-client";
 import { oidcClient } from "../src/lib/server/oidc-client";
 import { getDatabasePool, closeDatabasePool } from "../src/lib/server/db";
 import { historySources } from "../src/lib/server/history-sources";
+import { recordedReasonRules } from "../src/lib/server/audit-rejections";
+import { auditedOperations } from "../src/lib/audit-rejections";
 import { administrator, apiRequest, book, issuer, manager, native, scalar, startFixture, stopFixture, technician, token } from "./support/api-fixture";
 
 
@@ -396,6 +398,42 @@ describe("real MySQL reads under the production authorization policy", () => {
     expect(body.records[0]).toMatchObject({ entityType: "Repair", entityId: id });
     expect((await history(await apiRequest("history?entityType=Repair", "technician"))).status).toBe(403);
     expect((await history(await apiRequest("history?entityType=Repair&recordId=0", "manager"))).status).toBe(400);
+  });
+
+  it("publishes safe trigger-recorded invoice-line creation, update and deletion details without rewriting audit rows", async () => {
+    const { appointment, repair } = await openRepair();
+    await applied("sp_CompleteRepair", "Repair", repair, { technicianId: 1, parts: [] }, "technician");
+    await applied("sp_SetServiceAppointmentStatus", "ServiceAppointment", appointment, { status: "Completed" });
+    const invoice = await native("CALL sp_CreateInvoice(?,UTC_DATE(),25,NULL)", [appointment]);
+    const previousAuditId = Number(await scalar("SELECT COALESCE(MAX(AuditLogID),0) FROM AuditLog"));
+    await native("CALL sp_CreateInvoiceLineItem(?,'Private audit fixture line',2,12.50,NULL)", [invoice]);
+    // This procedure returns InvoiceID before InvoiceLineItemID; native() reads
+    // the first result column, so resolve the actual new line key explicitly.
+    const line = Number(await scalar("SELECT InvoiceLineItemID FROM InvoiceLineItem WHERE InvoiceID=? ORDER BY InvoiceLineItemID DESC LIMIT 1", [invoice]));
+    await native("CALL sp_UpdateInvoiceLineItem(?,'Private audit fixture update',3,12.50,NULL)", [line]);
+    await native("CALL sp_DeleteInvoiceLineItem(?,NULL)", [line]);
+    const query = "SELECT * FROM AuditLog WHERE AffectedEntity='InvoiceLineItem' AND AffectedRecordID=? ORDER BY AuditLogID";
+    const [stored] = await administrator.execute<RowDataPacket[]>(query, [line]);
+    // Limit lifecycle assertions to this fixture's events, preserving older history.
+    const created = stored.filter(entry => entry.AuditLogID > previousAuditId);
+    expect(created).toHaveLength(3);
+    expect(created[0].NewValue).toMatchObject({ InvoiceID: invoice, Quantity: 2, Description: "Private audit fixture line", UnitPrice: 12.5 });
+    const path = `audit?entityType=InvoiceLineItem&entityId=${line}&sort=auditId&direction=asc&pageSize=100`;
+    const response = await audit(await apiRequest(path, "manager"));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.total).toBe(stored.length);
+    expect(body.records.filter((entry: {auditId:number}) => entry.auditId > previousAuditId)
+      .map((entry: {action:string;previousValue:unknown;newValue:unknown}) =>
+      ({action:entry.action, before:entry.previousValue, after:entry.newValue}))).toEqual([
+      {action:"Create", before:null, after:{InvoiceID:invoice,Quantity:2}},
+      {action:"Update", before:{InvoiceID:invoice,Quantity:2}, after:{InvoiceID:invoice,Quantity:3}},
+      {action:"Delete", before:{InvoiceID:invoice,Quantity:3}, after:null},
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/Private audit|Description|UnitPrice|LineTotal|Error|SessionAccount|ContextID/);
+    for (const subject of ["advisor", "technician"]) expect((await audit(await apiRequest(path, subject))).status).toBe(403);
+    const [unchanged] = await administrator.execute<RowDataPacket[]>(query, [line]);
+    expect(unchanged).toEqual(stored);
   });
 
   it("searches complete composite history keys and orders equal snapshot timestamps deterministically", async () => {
@@ -856,6 +894,35 @@ describe("filter metadata using real policy and reference values", () => {
 });
 
 describe("safe rejected-event summaries (disposable database only)", () => {
+  it.each(recordedReasonRules)("maps the reviewed recorded rejection $operation / $code", async rule => {
+    const entity=auditedOperations[rule.operation][0];
+    const [insert]=await administrator.execute("INSERT INTO AuditLog(UserID,Timestamp,Action,AffectedEntity,AffectedRecordID,NewValue) VALUES(NULL,UTC_TIMESTAMP(),'Rejected',?,NULL,?)",
+      [entity,JSON.stringify({Procedure:rule.operation,Error:rule.message,Description:"private request",Reason:"private reason"})]);
+    const id=(insert as unknown as {insertId:number}).insertId;
+    const response=await audit(await apiRequest(`audit?auditId=${id}`,"manager"));
+    expect(response.status).toBe(200);
+    const body=await response.json();
+    expect(body.records[0]).toMatchObject({rejection:{operation:rule.operation,reason:rule.code},previousValue:null,newValue:null});
+    expect(JSON.stringify(body)).not.toContain(rule.message);
+    expect(JSON.stringify(body)).not.toMatch(/private request|private reason|Description|ErrorMessage|RequestedUserID/);
+  });
+
+  it("explains an actual rejected invoice finalization without changing the stored rejection", async () => {
+    const {appointment,repair}=await openRepair();
+    await applied("sp_CompleteRepair","Repair",repair,{technicianId:1,parts:[]},"technician");
+    await applied("sp_SetServiceAppointmentStatus","ServiceAppointment",appointment,{status:"Completed"});
+    const invoice=await native("CALL sp_CreateInvoice(?,UTC_DATE(),25,NULL)",[appointment]);
+    await native("CALL sp_CreateInvoiceLineItem(?,'Private mismatched invoice fixture',1,26,NULL)",[invoice]);
+    expect((await action("sp_FinalizeInvoice","Invoice",invoice)).status).toBe(409);
+    const [stored]=await administrator.execute<RowDataPacket[]>("SELECT * FROM AuditLog WHERE Action='Rejected' AND AffectedEntity='Invoice' AND AffectedRecordID=? ORDER BY AuditLogID DESC LIMIT 1",[invoice]);
+    expect(stored).toHaveLength(1);
+    const id=stored[0].AuditLogID;
+    const response=await audit(await apiRequest(`audit?auditId=${id}`,"manager"));
+    expect(response.status).toBe(200);
+    expect((await response.json()).records[0]).toMatchObject({rejection:{operation:"sp_FinalizeInvoice",reason:"INVOICE_TOTAL_MISMATCH"},previousValue:null,newValue:null});
+    const [unchanged]=await administrator.execute<RowDataPacket[]>("SELECT * FROM AuditLog WHERE AuditLogID=?",[id]);
+    expect(unchanged).toEqual(stored);
+  });
   it("shows the actual failed completion operation and a reviewed stock reason, without rejected changes", async () => {
     const { repair } = await openRepair();
     const stock = Number(await scalar("SELECT QuantityOnHand FROM Part WHERE PartID=1"));
@@ -881,6 +948,10 @@ describe("safe rejected-event summaries (disposable database only)", () => {
       { value: { Procedure: "sp_CompleteRepair", Error: ["Insufficient parts inventory"] }, entity: "Repair", expected: { operation: "sp_CompleteRepair", reason: null } },
       { value: { Procedure: "sp_CompleteRepair", Error: "insufficient parts inventory" }, entity: "Repair", expected: { operation: "sp_CompleteRepair", reason: null } },
       { value: { Error: "Insufficient parts inventory", Status: "private-state" }, entity: "Repair", expected: { operation: null, reason: null } },
+      { value: { Procedure: "sp_FinalizeInvoice", Error: "Invoice total must equal the sum of its line items: private diagnostic" }, entity: "Invoice", expected: { operation: "sp_FinalizeInvoice", reason: null } },
+      { value: { Procedure: "sp_FinalizeInvoice", Error: "Invoice total must equal the sum of its line items" }, entity: "Repair", expected: { operation: null, reason: null } },
+      { value: { Procedure: "sp_CreateInvoice", Error: "Invoice total must equal the sum of its line items" }, entity: "Invoice", expected: { operation: "sp_CreateInvoice", reason: null } },
+      { value: { Procedure: "sp_FinalizeInvoice", Error: "private diagnostic", Reason: "INVOICE_TOTAL_MISMATCH" }, entity: "Invoice", expected: { operation: "sp_FinalizeInvoice", reason: null } },
     ];
     for (const specimen of specimens) {
       const [insert] = await administrator.execute("INSERT INTO AuditLog(UserID,Timestamp,Action,AffectedEntity,AffectedRecordID,NewValue) VALUES(NULL,UTC_TIMESTAMP(),'Rejected',?,NULL,?)", [specimen.entity, JSON.stringify(specimen.value)]);

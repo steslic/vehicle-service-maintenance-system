@@ -28,7 +28,7 @@ export function ChangeComparison({ before, after }: { before: ChangeValues | nul
   return keys.length ? <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Published before and after values</caption>
     <thead><tr><th scope="col" className="p-2">Field</th><th scope="col" className="p-2">Before</th><th scope="col" className="p-2">After</th></tr></thead>
     <tbody>{keys.map(key => <tr key={key} className="border-t border-slate-200"><th scope="row" className="p-2 font-medium">{fieldLabel(key)}</th><td className="p-2">{value(before, key)}</td><td className="p-2">{value(after, key)}</td></tr>)}</tbody>
-  </table></div> : <p className="mt-3 text-sm text-slate-500">No reviewed change values were published.</p>;
+  </table></div> : <p className="mt-3 text-sm text-slate-500">No approved before/after details are available for this entry.</p>;
 }
 
 export function TrailFilters({ view, params }: { view: "audit" | "history"; params: URLSearchParams }) {
@@ -54,7 +54,7 @@ export function AuditGrid({ data, params, screen, onExpire }: { data?: Page<Audi
     { key: "entityId", render: row => row.entityId ?? "Not recorded" },
     { key: "changes", render: row => <details className="min-w-64"><summary className="cursor-pointer font-semibold text-teal-800">View event #{row.auditId}</summary>
       <p className="mt-3">{operationalActor(row.actor)} · {row.action === "Rejected" ? rejectionLabels(row.entityType, row.rejection).operation ?? "Attempted operation unavailable" : row.action} · {row.timestamp} UTC</p>
-      {row.action === "Rejected" ? <><p className="mt-2">Reason: {rejectionLabels(row.entityType, row.rejection).reason ?? "Not available for publication."}</p>
+      {row.action === "Rejected" ? <><p className="mt-2">Reason: {rejectionLabels(row.entityType, row.rejection).reason ?? "A specific rejection reason is unavailable for this recorded attempt."}</p>
         <p className="mt-2 text-sm text-slate-500">Request values and change details are withheld.</p></> : <ChangeComparison before={row.previousValue} after={row.newValue} />}
     </details> },
   ];
